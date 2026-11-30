@@ -382,11 +382,8 @@ export class ImportService {
     const view = await this.store.view(userId);
     if (!view) return null;
     const stamp = await this.ports.targets.stamp(view.batch_id).catch(() => null);
-    const writing = view.qualities.find((quality) => quality.state === 'writing');
-    const written = new Map<string, number>();
-    if (writing) written.set(writing.name, (await this.store.segments(view.id, writing.name)).length);
     const rate = view.state === 'receiving' ? (this.options.receiving?.bytesPerSecond(view.id) ?? null) : null;
-    return summaryOf(view, userId, { batchLabel: stamp?.label ?? null, written, receivingBytesPerSecond: rate });
+    return summaryOf(view, userId, { batchLabel: stamp?.label ?? null, receivingBytesPerSecond: rate });
   }
 
   /** For the export and the archive: whether the import holds the place the three share, in the sentence that says which. */
@@ -1269,7 +1266,7 @@ export class ImportService {
 function summaryOf(
   view: ImportView,
   userId: string | null,
-  extras: { batchLabel: string | null; written: ReadonlyMap<string, number>; receivingBytesPerSecond: number | null },
+  extras: { batchLabel: string | null; receivingBytesPerSecond: number | null },
 ): ImportSummary {
   const qualities: ImportQuality[] = [...view.qualities].sort(byPosition).map((quality) => ({
     name: quality.name,
@@ -1280,10 +1277,13 @@ function summaryOf(
     state: quality.state,
     preparedSeconds: quality.prepared_seconds,
     segmentsTotal: quality.segments_total,
+    // While a quality is written its posts are its segments posted, since its playlist goes out later.
     segmentsWritten:
       quality.state === 'verifying' || quality.state === 'done'
         ? (quality.segments_total ?? 0)
-        : (extras.written.get(quality.name) ?? 0),
+        : quality.state === 'writing'
+          ? Math.min(quality.posts, quality.segments_total ?? quality.posts)
+          : 0,
     bytes: quality.bytes,
     chunksPosted: quality.chunks_posted,
     chunksSynced: quality.chunks_synced,
