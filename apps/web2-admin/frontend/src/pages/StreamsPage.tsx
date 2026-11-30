@@ -122,7 +122,7 @@ export function StreamsPage() {
   const [now, setNow] = useState(() => Date.now());
   // The time each live test has run, worked out again while one is live.
   const liveClock = useLiveClock(streams?.some(isLiveTest) ?? false);
-  const { current: upload, openPanel: openUpload } = useImport();
+  const { current: upload, openPanel: openUpload, streamsCreated } = useImport();
 
   const load = useCallback(() => {
     setError(null);
@@ -169,11 +169,12 @@ export function StreamsPage() {
 
   useEffect(load, [load]);
 
-  // An upload started from here makes a stream, and one that finishes gives it a recording: the list shows both.
+  // "Upload a video" makes a stream, even when its upload is then refused, and an upload that finishes gives its
+  // stream a recording: the list shows both.
   const uploadMark = upload ? `${upload.id}@${upload.state === 'done' ? 'done' : 'on'}` : null;
   useEffect(() => {
-    if (uploadMark !== null) load();
-  }, [uploadMark, load]);
+    if (uploadMark !== null || streamsCreated > 0) load();
+  }, [uploadMark, streamsCreated, load]);
 
   const confirmDelete = async () => {
     if (!toDelete) return;

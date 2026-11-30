@@ -67,6 +67,8 @@ export interface ImportContextValue {
   dismiss: () => Promise<void>;
   /** Whether this tab holds the file of the import on the server, so Resume needs no file picked. */
   holdsFile: boolean;
+  /** How many upload streams this tab created, so the stream list reads itself again after each, a refused start's too. */
+  streamsCreated: number;
 }
 
 const nothing = async () => undefined;
@@ -90,6 +92,7 @@ const ImportContext = createContext<ImportContextValue>({
   cancel: nothing,
   dismiss: nothing,
   holdsFile: false,
+  streamsCreated: 0,
 });
 
 export function useImport(): ImportContextValue {
@@ -111,6 +114,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const [sending, setSending] = useState<Sending | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [heldFor, setHeldFor] = useState<string | null>(null);
+  const [streamsCreated, setStreamsCreated] = useState(0);
   const file = useRef<{ importId: string; file: File } | null>(null);
   const abort = useRef<AbortController | null>(null);
   const meter = useRef(new RateMeter());
@@ -242,6 +246,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     async (title: string, choice: UploadChoice) => {
       // The video's date is the day it is uploaded; the stream's form changes it, as any stream's.
       const stream = await createUploadStream({ title, description: '', scheduledStartTime: new Date().toISOString() });
+      setStreamsCreated((count) => count + 1);
       try {
         await begin(stream.id, choice);
       } catch (error) {
@@ -328,6 +333,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       cancel,
       dismiss,
       holdsFile,
+      streamsCreated,
     }),
     [
       current,
@@ -347,6 +353,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       cancel,
       dismiss,
       holdsFile,
+      streamsCreated,
     ],
   );
   return <ImportContext.Provider value={value}>{children}</ImportContext.Provider>;
