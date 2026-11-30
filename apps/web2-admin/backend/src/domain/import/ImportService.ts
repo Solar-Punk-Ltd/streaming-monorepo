@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   IMPORT_ACTIVE_STATES,
   IMPORT_LADDER,
+  IMPORT_PART_MAX_BYTES,
   IMPORT_SOURCE_QUALITY,
   importChunksEstimate,
   importRungsUnder,
@@ -12,9 +13,11 @@ import {
   type ImportAction,
   type ImportActionRequest,
   type ImportFileCheck,
+  type ImportOptionsResponse,
   type ImportPauseReason,
   type ImportQuality,
   type ImportQualityBy,
+  type ImportRefusal,
   type ImportState,
   type ImportSummary,
 } from '@streaming-monorepo/web2-admin-common';
@@ -25,7 +28,7 @@ import { describeActor, type OperatorActor, type SystemActor } from '../actor.js
 import { ArchiveNodeError } from '../archive/ArchiveNode.js';
 import { recordAudit, type AuditAction, type AuditLog } from '../AuditLog.js';
 import { withoutCatalogueNode } from '../catalogueNodeText.js';
-import { ImportNotFoundError, ImportRefusedError } from '../errors/index.js';
+import { ImportNotFoundError, ImportRefusedError, StreamNotFoundError } from '../errors/index.js';
 import { formatBytes, type DiskSpace } from '../export/ExportService.js';
 import { Logger } from '../Logger.js';
 import {
@@ -109,6 +112,21 @@ export interface ImportTargets {
   stamp(batchId: string): Promise<ImportStamp | null>;
   /** Why the catalogue node's chequebook cannot pay for the push: under the archive's floor. Null passes. */
   fundsProblem(): Promise<string | null>;
+  /** How many archive stamps the manager lists as writable: a start names one of them. */
+  writableStamps(): Promise<number>;
+}
+
+/** The part of the import that receives the file. */
+export interface ImportReceiver {
+  /** The largest file a start takes now, in bytes, or null when the disk cannot be read. */
+  maxBytes(): Promise<number | null>;
+}
+
+/** The export and the archive, which share the one place, and the export's kept file, which a start deletes. */
+export interface ImportJobs {
+  exportHoldingPlace(): Promise<string | null>;
+  archiveHoldingPlace(): Promise<string | null>;
+  keptExport(): Promise<boolean>;
 }
 
 export interface ImportPorts {
@@ -118,6 +136,8 @@ export interface ImportPorts {
   node: ImportNode;
   writers: ImportWriters;
   targets: ImportTargets;
+  receiver: ImportReceiver;
+  jobs: ImportJobs;
   audit: AuditLog;
 }
 
@@ -357,6 +377,80 @@ export class ImportService {
   async importHoldingPlace(): Promise<string | null> {
     const view = await this.store.view(null);
     return view && IMPORT_ACTIVE_STATES.includes(view.state) ? busyMessage(view) : null;
+  }
+
+  /**
+   * What the upload panel offers for one stream: the largest file a start takes now, the qualities it may name, whether
+   * it deletes a kept export file, and why none can start now, if so. The start decides again.
+   */
+  async optionsFor(streamId: string, userId: string | null): Promise<ImportOptionsResponse> {
+    const stream = await this.ports.streams.findById(streamId);
+    if (!stream) throw new StreamNotFoundError(streamId);
+    const [current, maxBytes, replacesExport] = await Promise.all([
+      this.current(userId),
+      this.ports.receiver.maxBytes().catch(() => null),
+      this.ports.jobs.keptExport().catch(() => false),
+    ]);
+    const tallest = IMPORT_LADDER[IMPORT_LADDER.length - 1]!;
+    return {
+      streamId: stream.id,
+      title: stream.title,
+      refusal: await this.refusalFor(stream, current, maxBytes),
+      current,
+      maxBytes,
+      partMaxBytes: IMPORT_PART_MAX_BYTES,
+      // The file's own and every lower rung; the check drops the rungs that are not under the file's top rung.
+      qualities: [
+        { name: IMPORT_SOURCE_QUALITY, label: 'Source', required: true },
+        ...importRungsUnder(tallest.width, tallest.height).map((name) => ({ name, label: name, required: false })),
+      ],
+      replacesExport,
+    };
+  }
+
+  private async refusalFor(
+    stream: StreamRow,
+    current: ImportSummary | null,
+    maxBytes: number | null,
+  ): Promise<ImportRefusal | null> {
+    if (!stream.upload) {
+      return {
+        problem: 'not_upload_stream',
+        message: 'Only an upload stream takes an uploaded video; this stream is broadcast on a stage.',
+      };
+    }
+    if (stream.manifest_index !== null) {
+      return {
+        problem: 'has_recording',
+        message: 'This stream holds its recording already. Another video is another stream.',
+      };
+    }
+    if (current && IMPORT_ACTIVE_STATES.includes(current.state)) {
+      return {
+        problem: 'busy',
+        message: busyMessage({
+          stream_title: current.streamTitle,
+          state: current.state,
+          started_by: current.startedBy,
+        }),
+      };
+    }
+    const other = (await this.ports.jobs.exportHoldingPlace()) ?? (await this.ports.jobs.archiveHoldingPlace());
+    if (other) return { problem: 'busy', message: other };
+    const tools = await this.ports.media.check();
+    if (tools) return { problem: 'no_ffmpeg', message: tools };
+    const node = await this.ports.targets.node();
+    if ('problem' in node) return { problem: 'no_node', message: node.problem };
+    if ((await this.ports.targets.writableStamps()) === 0) {
+      return {
+        problem: 'no_stamp',
+        message: 'The manager lists no archive stamp that can be written. Buy one on the Stamps tab.',
+      };
+    }
+    if (maxBytes !== null && maxBytes <= 0) {
+      return { problem: 'disk', message: 'The server has no room for a file now. Free some disk, then try again.' };
+    }
+    return null;
   }
 
   // --- what a user does --------------------------------------------------------

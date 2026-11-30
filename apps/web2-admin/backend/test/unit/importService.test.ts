@@ -29,6 +29,9 @@ let targets: FakeTargets;
 let audit: InMemoryAuditLog;
 let service: ImportService;
 let stream: StreamRow;
+let maxBytes: number | null;
+/** The other jobs as the options read them: the sentence of an export or an archive holding the place, and a kept file. */
+const others = { export: null as string | null, archive: null as string | null, kept: false };
 
 function makeService(over: Partial<ImportServiceOptions> = {}): ImportService {
   return new ImportService(
@@ -39,6 +42,12 @@ function makeService(over: Partial<ImportServiceOptions> = {}): ImportService {
       node,
       writers: (admit) => new RecordingWriter(node, store, { admit }),
       targets,
+      receiver: { maxBytes: async () => maxBytes },
+      jobs: {
+        exportHoldingPlace: async () => others.export,
+        archiveHoldingPlace: async () => others.archive,
+        keptExport: async () => others.kept,
+      },
       audit,
     },
     {
@@ -141,6 +150,10 @@ beforeEach(async () => {
   targets.stamps.set(STAMP, { capacityChunks: 1_000_000, label: 'Launch archive', problem: null });
   targets.stamps.set(OTHER_STAMP, { capacityChunks: 1_000_000, label: 'Second archive', problem: null });
   audit = new InMemoryAuditLog();
+  maxBytes = 50e9;
+  others.export = null;
+  others.archive = null;
+  others.kept = false;
   service = makeService();
 });
 
@@ -765,5 +778,85 @@ describe('ImportService: what the panel reads', () => {
     }
     assert.deepEqual(offered('done'), ['dismiss']);
     assert.deepEqual(importActionsFor({ state: 'done', pause_reason: null }, true), []);
+  });
+});
+
+describe('ImportService: what the upload panel offers before a start', () => {
+  /** An upload stream with no import, as "Upload a video" creates one. */
+  function uploadStream(over: Partial<StreamRow> = {}): StreamRow {
+    const row = streamRow({
+      status: 'draft',
+      manifest_index: null,
+      stage_id: null,
+      upload: true,
+      title: 'Trailer',
+      ...over,
+    });
+    streams.rows.set(row.id, row);
+    return row;
+  }
+
+  it("offers the file's own quality and every lower rung, the largest file, and says a start deletes a kept export file", async () => {
+    others.kept = true;
+    const options = await service.optionsFor(uploadStream().id, TEST_OPERATOR.userId);
+    assert.equal(options.refusal, null);
+    assert.equal(options.title, 'Trailer');
+    assert.equal(options.maxBytes, 50e9);
+    assert.equal(options.partMaxBytes, 8 * 1024 * 1024);
+    assert.deepEqual(
+      options.qualities.map((quality) => [quality.name, quality.required]),
+      [
+        ['source', true],
+        ['720p', false],
+        ['480p', false],
+        ['360p', false],
+      ],
+    );
+    assert.equal(options.replacesExport, true);
+    assert.equal(options.current, null);
+  });
+
+  it('says why none can start, in order: the stream, the place, ffmpeg, the node, the stamps, the disk', async () => {
+    const refusal = async (row: StreamRow) => (await service.optionsFor(row.id, null)).refusal?.problem ?? null;
+    assert.equal(await refusal(uploadStream({ upload: false })), 'not_upload_stream');
+    assert.equal(await refusal(uploadStream({ manifest_index: 0 })), 'has_recording');
+
+    const free = uploadStream();
+    others.archive = 'The archive of "Keynote" is copying, started by test-operator.';
+    assert.deepEqual((await service.optionsFor(free.id, null)).refusal, {
+      problem: 'busy',
+      message: 'The archive of "Keynote" is copying, started by test-operator.',
+    });
+    others.archive = null;
+    media.tools = 'The server has no ffmpeg.';
+    assert.equal(await refusal(free), 'no_ffmpeg');
+    media.tools = null;
+    targets.nodeProblem = 'The manager has not designated a catalogue node yet.';
+    assert.equal(await refusal(free), 'no_node');
+    targets.nodeProblem = null;
+    for (const [batch, stamp] of targets.stamps) targets.stamps.set(batch, { ...stamp, problem: 'It has run out.' });
+    assert.equal(await refusal(free), 'no_stamp');
+    targets.stamps.set(STAMP, { capacityChunks: 1e6, label: 'Launch archive', problem: null });
+    maxBytes = 0;
+    assert.equal(await refusal(free), 'disk');
+    maxBytes = null;
+    assert.equal(await refusal(free), null, 'a disk that cannot be read refuses nothing here; the start decides');
+  });
+
+  it('is busy while an upload holds the place, and names it', async () => {
+    node.gate = new Gate();
+    await upload(['source']);
+    await service.fileReceived(IMPORT_ID);
+    await until(() => node.gate!.waiting === 1, 'the first post');
+    const options = await service.optionsFor(uploadStream().id, null);
+    assert.equal(options.refusal?.problem, 'busy');
+    assert.match(options.refusal?.message ?? '', /The upload of "Launch" is writing to Swarm/);
+    assert.equal(options.current?.state, 'writing');
+    node.gate.open();
+    await service.settled();
+  });
+
+  it('answers that the stream is not found for an id no stream has', async () => {
+    await assert.rejects(service.optionsFor('00000000-0000-4000-8000-00000000ffff', null), /Stream not found/);
   });
 });
