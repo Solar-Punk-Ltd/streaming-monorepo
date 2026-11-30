@@ -2,6 +2,7 @@ import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { sameFeedOwner } from '@streaming-monorepo/contracts';
 import {
   IMPORT_ACTIVE_STATES,
   IMPORT_LADDER,
@@ -721,6 +722,7 @@ export class ImportService {
    */
   private async checkStep(row: ImportRow, signal: AbortSignal): Promise<void> {
     const stream = await this.streamOf(row);
+    this.checkOwner(row, stream);
     const tools = await this.ports.media.check();
     if (tools) throw new ImportPause('problem', tools);
     let probe: VideoProbe;
@@ -935,7 +937,10 @@ export class ImportService {
     const writer = this.ports.writers(async () => undefined);
     await this.withRetries(() => writer.writePlaylists(target, row, stream.topic, qualities, signal), signal);
     if (!(await this.awaitSynced(row, target, signal))) return false;
-    await this.finish(row, stream, target, signal);
+    // The stream as it is at the last step, which takes the recording only while it belongs to the import's address.
+    const current = await this.streamOf(row);
+    this.checkOwner(row, current);
+    await this.finish(row, current, target, signal);
     return true;
   }
 
@@ -1090,6 +1095,18 @@ export class ImportService {
     const stream = await this.ports.streams.findById(row.stream_id);
     if (!stream) throw new MovedOn();
     return stream;
+  }
+
+  /**
+   * Pauses when the stream belongs to another address than the one the import writes its feeds under, which the start
+   * made its owner: the stream would not find the recording.
+   */
+  private checkOwner(row: ImportRow, stream: StreamRow): void {
+    if (sameFeedOwner(stream.owner, row.feed_owner)) return;
+    throw new ImportPause(
+      'problem',
+      `"${stream.title}" now belongs to another address than the one this upload writes under, so the stream would not find its recording. Cancel the upload, and start it again.`,
+    );
   }
 
   /** The node to write through now, or a pause that says why there is none. */

@@ -2312,7 +2312,9 @@ this way.
   re-encoded. A rung that is not under the file's top rung is dropped. The
   archive stamp's room is held against all of them before anything is cut:
   the file's own bytes for a copied quality, the rung's bitrate and the sound
-  over the video's length for a re-encoded one.
+  over the video's length for a re-encoded one. The check, and the last step
+  again, pause the import as `problem` when its stream has come to belong to
+  another address than the one the import writes its feeds under.
 - **One quality at a time.** A quality is cut into the buffer, the stamp's room
   is checked again with the bytes of its segments, and its segments are posted
   under a Bee tag of its own through the push window
