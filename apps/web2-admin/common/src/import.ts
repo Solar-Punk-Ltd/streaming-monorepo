@@ -203,6 +203,10 @@ export interface ImportQuality {
   preparedSeconds: number;
   /** Set once prepared. */
   segmentsTotal: number | null;
+  /**
+   * The segments posted so far: 0 before its turn, the posts under its tag while it is `writing`, and all of them,
+   * `segmentsTotal`, from `verifying` on.
+   */
   segmentsWritten: number;
   /** The bytes of its segments on the server, set once prepared. */
   bytes: number | null;

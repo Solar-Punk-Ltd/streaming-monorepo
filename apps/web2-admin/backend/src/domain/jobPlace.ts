@@ -43,3 +43,10 @@ export const IMPORT_HOLDS_PLACE_SQL = `SELECT 1 FROM stream_imports WHERE state 
 export interface ImportPlace {
   importHoldingPlace(): Promise<string | null>;
 }
+
+/**
+ * The ids whose folders under `EXPORT_DIR` are kept: the export's row and the import's. The two jobs share the
+ * folder, and each sweeps it for what a deleted job left behind. Both sweeps keep exactly these, so neither deletes
+ * the other's buffer.
+ */
+export const JOB_FOLDER_IDS_SQL = `SELECT id FROM stream_exports UNION ALL SELECT id FROM stream_imports`;

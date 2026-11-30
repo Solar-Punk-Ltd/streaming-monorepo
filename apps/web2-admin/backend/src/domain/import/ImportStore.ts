@@ -56,7 +56,10 @@ export interface ImportQualityRow {
   segments_total: number | null;
   bytes: number | null;
   tag_uid: number | null;
-  /** The posts the import made under the tag, a segment or a playlist each: where the posting carries on. */
+  /**
+   * The posts the import made under the tag, a segment or a playlist each: where the posting carries on. While the
+   * quality is `writing` it is the segments posted so far, which is what the summary's `segmentsWritten` shows.
+   */
   posts: number;
   /**
    * The tag's `split`, which counts chunks, many to a post, as last read. Once the last post is answered it is the
@@ -207,10 +210,24 @@ export interface ImportStore {
   /** Adds a segment to the ledger. A sequence already there keeps its row. */
   addSegment(segment: ImportSegmentRow): Promise<void>;
   /**
-   * Onto another archive stamp: sets the batch, and puts every quality back to `waiting` with its tag, counts,
-   * ledger and slot cleared, so the whole recording is written to the one stamp.
+   * Forgets what one quality has done, so it is cut and posted again from its first segment: back to `waiting`, with
+   * its tag, its counts, what was read of its segments (`prepared_seconds`, `segments_total`, `bytes`, the two
+   * bandwidths, `bucket_sum_before`), its ledger and its slot cleared, as the archive's `restartItem` does. Its plan
+   * stays: how it is made, its picture size, its name in the recording and its feed. The other qualities stay as they
+   * are. For a tag the node no longer knows, for a node that lost count, and for segments the buffer no longer holds.
+   */
+  resetQuality(id: string, quality: string): Promise<void>;
+  /**
+   * Onto another archive stamp: sets the batch, and resets every quality as `resetQuality` does one, so the whole
+   * recording is written to the one stamp.
    */
   changeStamp(id: string, batchId: string): Promise<void>;
+  /**
+   * The ids whose folders under `EXPORT_DIR` a sweep keeps: the export's row and the import's
+   * (`JOB_FOLDER_IDS_SQL`). The import's sweep and the export's both delete an id-named folder only when it is none
+   * of these.
+   */
+  keptFolders(): Promise<string[]>;
   /**
    * The last step, in one transaction: the stream takes `manifest_index`, `duration_seconds` and `ended_at`; a
    * ladder's qualities become its `stream_renditions`; each quality gets its complete `stream_archives` row on the
