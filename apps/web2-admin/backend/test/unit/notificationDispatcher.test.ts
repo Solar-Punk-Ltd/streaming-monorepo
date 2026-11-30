@@ -19,11 +19,15 @@ import {
   type NotificationChannelKind,
 } from '@streaming-monorepo/web2-admin-common';
 
+import type { OperatorActor } from '../../src/domain/actor.js';
 import { NotificationDispatcher, lateNoticeText } from '../../src/domain/notifications/NotificationDispatcher.js';
+import { NotificationService } from '../../src/domain/notifications/NotificationService.js';
 import type { OutgoingNotice } from '../../src/domain/notifications/Notifier.js';
+import type { SentNoticeStore } from '../../src/domain/notifications/SentNoticeStore.js';
 import { channelSecretKeyFrom, sealChannelSecret } from '../../src/domain/notifications/channelSecrets.js';
 
-import { InMemoryNotificationStore } from './support/notificationFakes.js';
+import { InMemoryAuditLog } from './support/fakes.js';
+import { InMemoryNotificationStore, InMemorySentNoticeStore } from './support/notificationFakes.js';
 
 const KEY = channelSecretKeyFrom('ab'.repeat(32));
 const SECRETS = {
@@ -95,7 +99,7 @@ async function save(store: InMemoryNotificationStore, ...kinds: NotificationChan
   }
 }
 
-function setUp(options: { key?: Buffer | null } = {}) {
+function setUp(options: { key?: Buffer | null; sent?: SentNoticeStore; now?: () => Date } = {}) {
   const store = new InMemoryNotificationStore();
   const channels = new FakeChannels();
   const log = logger();
@@ -104,7 +108,8 @@ function setUp(options: { key?: Buffer | null } = {}) {
     key: options.key === undefined ? KEY : options.key,
     channelFrom: channels.factory,
     logger: log,
-    now: () => NOW,
+    now: options.now ?? (() => NOW),
+    sent: options.sent,
   });
   return { store, channels, log, dispatcher };
 }
@@ -384,6 +389,201 @@ describe('NotificationDispatcher.retryWaiting', () => {
   it('answers nothing done with no notice waiting', async () => {
     const { dispatcher } = setUp();
     assert.deepEqual(await dispatcher.retryWaiting(NOW, () => true), { sent: 0, dropped: 0, waiting: 0 });
+  });
+});
+
+describe('the record of sent notices', () => {
+  const SUBJECTS = ['auto-top-up/warning/wallet_xbzz/', 'auto-top-up/warning/topup_failed/0x01'];
+
+  function minutesOn(minutes: number): Date {
+    return new Date(NOW.getTime() + minutes * 60 * 1000);
+  }
+
+  /** A dispatcher over a record in memory, on a clock the test moves with `at`. */
+  function recording() {
+    const sent = new InMemorySentNoticeStore();
+    let clock = NOW;
+    const setup = setUp({ sent, now: () => clock });
+    return {
+      ...setup,
+      sent,
+      at: (moment: Date) => {
+        clock = moment;
+      },
+    };
+  }
+
+  it('records a row for each channel that was on: sent, or failed with its reason', async () => {
+    const { store, channels, sent, dispatcher } = recording();
+    await save(store, 'email', 'slack', 'telegram');
+    await store.setEnabled('slack', false);
+    channels.behaviour.telegram = 'fail';
+    const raisedAt = new Date(NOW.getTime() - HOUR_MS);
+    await dispatcher.notify(notice({ raisedAt, subjects: SUBJECTS }));
+
+    const row = {
+      title: 'Stamp auto top-up: a top-up failed',
+      text: 'The catalogue batch could not be topped up.',
+      subjects: SUBJECTS,
+      raisedAt,
+      attempts: 1,
+      firstAt: NOW,
+      at: NOW,
+    };
+    assert.deepEqual(
+      sent.rows.map(({ id: _id, ...recorded }) => recorded),
+      [
+        { ...row, channel: 'email', state: 'sent', error: null },
+        {
+          ...row,
+          channel: 'telegram',
+          state: 'failed',
+          error: 'The telegram service answered 500: down for the test.',
+        },
+      ],
+    );
+  });
+
+  it('counts a notice a channel failed and then took on one row, with attempts 2', async () => {
+    const { store, channels, sent, dispatcher } = recording();
+    await save(store, 'email', 'telegram');
+    channels.behaviour.telegram = 'fail';
+    await dispatcher.notify(notice({ subjects: SUBJECTS }));
+    channels.behaviour.telegram = 'take';
+    await dispatcher.retryWaiting(minutesOn(10), () => true);
+
+    const telegram = sent.rows.filter((row) => row.channel === 'telegram');
+    assert.equal(telegram.length, 1);
+    assert.equal(telegram[0]?.state, 'sent');
+    assert.equal(telegram[0]?.error, null);
+    assert.equal(telegram[0]?.attempts, 2);
+    assert.deepEqual(telegram[0]?.firstAt, NOW);
+    assert.deepEqual(telegram[0]?.at, minutesOn(10));
+    assert.equal(telegram[0]?.text, lateNoticeText('The catalogue batch could not be topped up.', NOW));
+    assert.equal(sent.rows.filter((row) => row.channel === 'email').length, 1);
+  });
+
+  it('counts a retry that failed, and one whose channel could not be opened, on that same row', async () => {
+    const { store, channels, log, sent, dispatcher } = recording();
+    await save(store, 'email', 'telegram');
+    channels.behaviour.telegram = 'fail';
+    await dispatcher.notify(notice({ subjects: SUBJECTS }));
+    await dispatcher.retryWaiting(minutesOn(10), () => true);
+    const keyless = new NotificationDispatcher({
+      store,
+      key: null,
+      channelFrom: channels.factory,
+      logger: log,
+      now: () => minutesOn(20),
+      sent,
+    });
+    await keyless.retryWaiting(minutesOn(20), () => true);
+
+    const telegram = sent.rows.filter((row) => row.channel === 'telegram');
+    assert.equal(telegram.length, 1);
+    assert.equal(telegram[0]?.state, 'failed');
+    assert.equal(telegram[0]?.attempts, 3);
+    assert.match(telegram[0]?.error ?? '', /BRAND_WALLET_SECRET/);
+    assert.deepEqual(telegram[0]?.at, minutesOn(20));
+  });
+
+  it('counts a notice no channel took and that its sender sends again on the one row each channel has of it', async () => {
+    const { store, channels, sent, dispatcher, at } = recording();
+    await save(store, 'email', 'telegram');
+    channels.behaviour.email = 'fail';
+    channels.behaviour.telegram = 'fail';
+    await dispatcher.notify(notice({ subjects: SUBJECTS }));
+    at(minutesOn(10));
+    await dispatcher.notify(notice({ raisedAt: minutesOn(10), subjects: [...SUBJECTS].reverse() }));
+
+    assert.deepEqual(
+      sent.rows.map((row) => [row.channel, row.state, row.attempts, row.raisedAt, row.firstAt, row.at]),
+      [
+        ['email', 'failed', 2, minutesOn(10), NOW, minutesOn(10)],
+        ['telegram', 'failed', 2, minutesOn(10), NOW, minutesOn(10)],
+      ],
+    );
+
+    channels.behaviour.email = 'take';
+    channels.behaviour.telegram = 'take';
+    at(minutesOn(20));
+    await dispatcher.notify(notice({ raisedAt: minutesOn(20), subjects: SUBJECTS }));
+    assert.deepEqual(
+      sent.rows.map((row) => [row.channel, row.state, row.attempts, row.error]),
+      [
+        ['email', 'sent', 3, null],
+        ['telegram', 'sent', 3, null],
+      ],
+    );
+  });
+
+  it('records a notice sent again after its channel took it, as a daily repeat is, on a new row', async () => {
+    const { store, sent, dispatcher, at } = recording();
+    await save(store, 'telegram');
+    await dispatcher.notify(notice({ subjects: SUBJECTS }));
+    at(minutesOn(24 * 60));
+    await dispatcher.notify(notice({ raisedAt: minutesOn(24 * 60), subjects: SUBJECTS }));
+
+    assert.deepEqual(
+      sent.rows.map((row) => [row.state, row.attempts, row.at]),
+      [
+        ['sent', 1, NOW],
+        ['sent', 1, minutesOn(24 * 60)],
+      ],
+    );
+  });
+
+  it('sends and keeps as before when the record cannot be written, and logs each try it lost', async () => {
+    const broken: SentNoticeStore = {
+      recordTry: async () => {
+        throw new Error('the database did not answer');
+      },
+      page: async () => [],
+    };
+    const plain = setUp();
+    const failing = setUp({ sent: broken });
+    for (const { store, channels } of [plain, failing]) {
+      await save(store, 'email', 'telegram');
+      channels.behaviour.telegram = 'fail';
+    }
+
+    assert.deepEqual(await failing.dispatcher.notify(notice()), await plain.dispatcher.notify(notice()));
+    assert.deepEqual(failing.store.waitingRows, plain.store.waitingRows);
+    assert.equal(failing.channels.sent.length, 2);
+    failing.channels.behaviour.telegram = 'take';
+    assert.deepEqual(await failing.dispatcher.retryWaiting(minutesOn(10), () => true), {
+      sent: 1,
+      dropped: 0,
+      waiting: 0,
+    });
+
+    const lost = failing.log.lines.filter((line) => line.includes('could not be recorded'));
+    assert.equal(lost.length, 3, 'email and Telegram in the notice, Telegram in the retry');
+    assert.match(lost[0] ?? '', /the database did not answer/);
+  });
+
+  it('records no test notice', async () => {
+    const { store, channels, sent, dispatcher } = recording();
+    await save(store, 'telegram');
+    const service = new NotificationService({
+      store,
+      secretKey: KEY,
+      channelFrom: channels.factory,
+      audit: new InMemoryAuditLog(),
+      now: () => NOW.getTime(),
+    });
+    const alice: OperatorActor = {
+      kind: 'operator',
+      userId: '00000000-0000-4000-8000-0000000000a1',
+      username: 'alice',
+    };
+    const tested = await service.test(alice, 'telegram');
+    assert.equal(tested.sent, true);
+    assert.equal(channels.sent.length, 1);
+    assert.deepEqual(sent.rows, []);
+
+    await dispatcher.notify(notice());
+    assert.equal(sent.rows.length, 1, 'a notice through the dispatcher is recorded beside it');
   });
 });
 
