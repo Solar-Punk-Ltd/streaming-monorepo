@@ -36,6 +36,11 @@ brand key, the key it signs the catalogue with.
 - **The owner.** A stream with no stage has the brand key's address as its owner, and an upload
   stream is one. So the owner on its catalogue entry is the owner of the feeds the viewer plays, as
   for every stream.
+- **The key that signs is the owner.** A start gives the stream the brand key's address as it is
+  then, which a stream may take while it holds no recording, and the import signs as that address.
+  Every playlist is written for a slot of that owner, and the writer refuses, before it posts
+  anything, when its key signs as another address. So an upload stream made before the brand key
+  changed gets a recording its entry can be read by.
 - **One writer per feed.** The admin is the only writer of an upload stream's feeds, and writes each
   slot once. A stage's uploader is answered about the streams of its own stage alone, and an upload
   stream has none.
@@ -194,14 +199,21 @@ user decides. The panel comes to front once per pause for the user who started i
 | `problem` | anything else, such as ffmpeg stopping or a tag that stopped moving     | Try again, Cancel                  |
 
 - **Tag.** Each quality gets one Bee tag, and every post of the quality carries it, the playlist
-  included. A quality is on Swarm when the tag's `split` equals the posts the import made and its
-  `synced` and `seen` together equal its `split`, which is the archive's rule.
+  included. One post is a whole segment, which the node splits into chunks, and the tag's `split`
+  counts the chunks. A quality is on Swarm when the node has answered every post of it and the tag's
+  `synced` and `seen` together equal its `split`. The import saves the `split` it reads after the
+  last post. A later reading under it means the node lost count, and a tag the node no longer knows
+  cannot say what reached Swarm: either way the quality takes a new tag and is posted again from its
+  first segment, which costs pushes and no room. The count of posts the import keeps says where the
+  posting carries on.
 - **Push window.** The import stops posting while a tag's `split` is more than
   `ARCHIVE_PUSH_WINDOW_CHUNKS` ahead of what reached Swarm, so the node's push queue stays short for
   the catalogue's own writes.
-- **Room.** Before a quality is posted, the import compares the stamp's room with an upper bound of
-  the chunks the quality takes, from the bytes of its segments. A stamp that lacks it pauses the
-  import as `batch` before anything of that quality is spent.
+- **Room.** At `checking`, once the video's length is read, the import compares the stamp's room
+  with an upper bound for every quality picked, from each rung's bitrate and the length, and the
+  file's own bytes for a copy. A stamp that lacks it pauses the import as `batch` before anything is
+  posted. Before each quality is posted the import compares again, with the bytes of the quality's
+  own segments. The panel's figure before a start is a guess from the file's size.
 - **Resume.** The ledger is the list of segments posted. After a pause or a restart of the admin,
   receiving carries on at the offset held, a quality being prepared is prepared again from its
   start, and a quality being posted carries on after its last segment in the ledger. A segment

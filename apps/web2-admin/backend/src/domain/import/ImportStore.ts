@@ -56,8 +56,14 @@ export interface ImportQualityRow {
   segments_total: number | null;
   bytes: number | null;
   tag_uid: number | null;
+  /** The posts the import made under the tag, a segment or a playlist each: where the posting carries on. */
   posts: number;
+  /**
+   * The tag's `split`, which counts chunks, many to a post, as last read. Once the last post is answered it is the
+   * count a later reading is held against: a `split` under it means the node lost count.
+   */
   chunks_posted: number;
+  /** The tag's `synced` and `seen` together, as last read. The quality is on Swarm when it equals `chunks_posted`. */
   chunks_synced: number;
   bandwidth: number | null;
   avg_bandwidth: number | null;
@@ -88,6 +94,7 @@ export interface NewImport {
   streamId: string;
   file: ImportFile;
   batchId: string;
+  /** The brand key's address as it is at the start: the import signs as it, and the stream takes it as its owner. */
   feedOwner: string;
   anchor: Date;
   /** The qualities named, the file's own first. */
@@ -98,7 +105,9 @@ export interface NewImport {
 
 /**
  * What a create did. It runs under the one lock the jobs share (`TAKE_JOB_PLACE_LOCK_SQL`), looks at the export's
- * and the archive's tables under it, and inserts only when neither holds the place and no import does.
+ * and the archive's tables under it, and inserts only when neither holds the place and no import does. With the
+ * insert, in the same transaction, the stream takes `feedOwner` as its owner, which it may while it holds no
+ * recording; a stream that holds one is refused before a create.
  */
 export type ImportCreated =
   | {
