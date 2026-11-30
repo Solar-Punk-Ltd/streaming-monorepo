@@ -467,7 +467,8 @@ wallet, so there is no password, only a confirm dialog.
   costs. Under them the picked depth's life at today's price, the node's wallet, and what it is
   short of, with Fund it, which opens Balance with the batch's cost plus 10% of it, less what the
   wallet holds, entered; while the wallet is all that keeps the batch from being bought, Next stays
-  on and opens the funding wizard, which comes back to the confirm. A rung's batch is mutable or immutable; the catalogue's is immutable. A confirm
+  on, closes the dialog and opens the funding wizard, which buys the batch as chosen in its own modal: this confirm,
+  priced again, then the purchase's lines. A rung's batch is mutable or immutable; the catalogue's is immutable. A confirm
   step names the batch, the exact cost and what follows, and there is no password: the node pays. A
   refusal shows in the dialog, and the view is read again; the dialog's offer is built from that
   reading, so a moved price is quoted anew and a batch that changed on the row is named as it is
@@ -528,9 +529,12 @@ wallet, so there is no password, only a confirm dialog.
 - While the only problems are a node short of xBZZ or holding no xDAI, Top up or Dilute stays on
   and opens the funding wizard (`docs/architecture/funding.md`, "The funding wizard"). It says
   what each node needs and whether the brand wallet holds it, sends it behind the password, reads
-  the nodes every 10 seconds until each holds its target, and then its Run button closes it and
-  hands the operation to the tab's own dialog, which reads the price again. Closing it stops
-  nothing. Any other problem turns the button off.
+  the nodes every 10 seconds until each holds its target, and then runs the operation in the same
+  modal: the tab's own confirm step, read again at today's price (`useStampConfirm`), its progress
+  (`StampProgress`), and Done with each transaction's link (`StampRun` in
+  `components/funding/WizardRuns.tsx`). A node short again at that price takes it back to What's
+  needed with only the difference. Closing it stops nothing, and the tab reads its view again. Any
+  other problem turns the button off.
 - The dialog reads the view again and lists each batch with its days and cost, or its new depth.
   Each top-up carries the price the page quoted, and the API refuses it if postage costs more by
   then, so a top-up never costs more than the dialog said.
@@ -545,7 +549,8 @@ balance. Each node pays from its own wallet, so there is no password, only a con
 - The target is in xBZZ, at least 1. Each ticked row then shows its move: a deposit from the node's
   wallet when it is under the target, a withdrawal into the node's wallet when it is over, or no
   change. Fund all works as on the Stamps tab, with exactly what a deposit lacks and no margin, and
-  Apply opens the funding wizard as Top up does.
+  Apply opens the funding wizard as Top up does, which runs the moves in its modal through
+  `useChequebookConfirm` and `ChequebookProgress` (`ChequebookRun`).
 - The dialog lists each move with every digit, and says each move is worked out again from the
   balance read when it is sent and never moves more than listed. A busy node keeps paying its
   peers, so its balance lands near the target, not on it.

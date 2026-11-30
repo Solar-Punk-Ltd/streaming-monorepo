@@ -132,8 +132,8 @@ changes the amount, not when funding is asked for.
 An operation whose only problems are funding ones, a node short of xBZZ or holding no xDAI, keeps
 its button on: the Stamps tab's Top up or Dilute, the Chequebooks tab's Apply, and Buy new's Next.
 The button opens the funding wizard, a dialog that funds the short nodes from the brand wallet and
-then hands the operation back to its tab. Any other problem still turns the button off. The wizard
-takes five steps:
+then runs the operation, all in the one modal. Any other problem still turns the button off. The
+wizard takes five steps:
 
 1. **What's needed:** each node and what it needs, as Fund all would enter it. The wizard counts each
    node's target from the balances it reads as it opens: what the node held, plus what it needs.
@@ -146,15 +146,18 @@ takes five steps:
 3. **Arrival:** the wizard reads the nodes every 10 seconds until each holds its target. After 2
    minutes it says the funds are slow to arrive, and Send what is still missing sends only the
    difference.
-4. **Run:** the wizard's button named after the operation closes the wizard and hands the operation
-   to its tab's own dialog, which reads the price again and confirms it. A node that is short again
-   at the new price opens the wizard again, with just the difference.
-5. **Done:** the tab's own dialog and progress show the results, with each transaction's link on
-   Gnosis Chain's block explorer.
+4. **Run:** in the wizard, the operation's own confirm step, as its tab's dialog shows it: the
+   batches, chequebook moves or batch to buy, read again with today's price, what each comes to,
+   and the button that asks for it. Then the operation's progress, as its tab shows it. A node that
+   is short again at today's price takes the wizard back to What's needed with just the
+   difference, in the same modal.
+5. **Done:** once the operation has come to its end, the wizard says so under its results: each
+   transaction's link on Gnosis Chain's block explorer for a stamp operation or a chequebook move,
+   and the purchase's lines for Buy new.
 
-Closing the wizard never stops a send or an operation: each shows on its tab, and opening the wizard
-again picks up a send still on its way. Fund all and Fund it stay, for funding by hand on the
-Balance tab.
+Closing the wizard at any step never stops a send or an operation: the tab reads its view again
+and shows each, and opening the wizard again picks up a send still on its way. Fund all and Fund it
+stay, for funding by hand on the Balance tab.
 
 The Stamps and Chequebooks tabs take Select all and Clear, and a checkbox before each group's name
 ticks or clears that group. The Balance tab takes Clear all only.
@@ -177,7 +180,8 @@ at today's price, what the batch holds before its fullest bucket fills (Swarm's 
 an unencrypted batch without erasure coding, not its `2^depth` chunks), the paying node's wallet,
 and what the wallet is short of.
 A short wallet is filled on the Balance tab with Fund it, with the price margin, or through the
-funding wizard, which Next opens while the wallet is all that keeps the batch from being bought
+funding wizard, which Next opens while the wallet is all that keeps the batch from being bought,
+and which then buys the batch as chosen in its own modal
 ([The funding wizard](#the-funding-wizard)). A confirm comes before the purchase and no password,
 since the node pays from its own wallet. A price that moved between the dialog and the confirm
 refuses the purchase with the new cost.
