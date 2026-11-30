@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BATCH_PURCHASE_APPLY_TEXT,
@@ -43,6 +43,19 @@ import {
   xbzz as xbzzPlur,
 } from './fundingFixtures';
 import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
+import { drawRun } from './wizardRun';
+import { PURCHASE_DONE } from '../components/funding/WizardRuns';
+
+/** The view with rung-720p, which Buy new buys for, holding `plur` of xBZZ. */
+function withRungXbzz(view: FundingView, plur: string): FundingView {
+  return {
+    ...view,
+    stages: view.stages.map((stage) => ({
+      ...stage,
+      nodes: stage.nodes.map((node) => (node.nodeId === 'stage-1:720p' ? { ...node, xbzzPlur: plur } : node)),
+    })),
+  };
+}
 
 const FUNDING = '/api/funding';
 const ARCHIVE_STAMPS = '/api/archive/stamps';
@@ -609,9 +622,60 @@ describe('the funding wizard, from Buy new', () => {
     // The batch's cost plus 10% of it, less the 5 xBZZ the wallet holds, rounded up.
     expect([...(request?.needs.values() ?? [])]).toEqual([{ fundPlur: xbzzPlur('0.741'), noGas: false }]);
     expect(screen.queryByRole('dialog', { name: 'Buy this batch?' })).not.toBeInTheDocument();
+    // The wizard buys it, so Buy new's own dialog closes.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 
-    act(() => request?.proceed());
-    expect(await screen.findByRole('dialog', { name: 'Buy this batch?' })).toBeInTheDocument();
+  it("buys the batch in the wizard once the node holds it: the dialog's confirm priced afresh, the purchase, done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let view = buyView();
+    let purchases: BatchPurchase[] = [];
+    const fetchMock = serve({ view: () => view, purchases: () => purchases });
+    const { onWizard, dialog } = await openBuyNew();
+    fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
+    fireEvent.click(dialog.getByRole('button', { name: /^Next/ }));
+    const request = onWizard.mock.calls[0]![0];
+
+    // The node now holds what the batch needs; the wizard prices it afresh.
+    view = withRungXbzz(buyView(), xbzzPlur('100'));
+    cleanup();
+    const run = drawRun(request);
+
+    expect(await run.findByRole('heading', { name: 'Buy this batch?' })).toBeInTheDocument();
+    purchases = [makePurchase({ depth: 22, state: 'buying' })];
+    fireEvent.click(run.getByRole('button', { name: /^Buy for/ }));
+
+    expect(await run.findByRole('group', { name: 'Purchase for rung-720p' })).toBeInTheDocument();
+    expect(bodyOf(fetchMock, PURCHASES)).toMatchObject({
+      purpose: 'rung',
+      nodeId: 'stage-1:720p',
+      depth: 22,
+      days: 30,
+      replacesBatchId: BATCH.expired,
+    });
+    expect(run.queryByText(PURCHASE_DONE)).not.toBeInTheDocument();
+
+    purchases = [makePurchase({ depth: 22, state: 'done', batchId: `0x${'12'.repeat(32)}` })];
+    await act(() => vi.advanceTimersByTimeAsync(BATCH_PURCHASE_POLL_MS));
+    expect(await run.findByText(PURCHASE_DONE)).toBeInTheDocument();
+    expect(run.onStep.mock.calls.map(([step]) => step)).toEqual(['progress', 'done']);
+    expect(run.onShort).not.toHaveBeenCalled();
+  });
+
+  it('goes back to Send with what the batch needs at the fresh price when the node is short again', async () => {
+    serve();
+    const { onWizard, dialog } = await openBuyNew();
+    fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
+    fireEvent.click(dialog.getByRole('button', { name: /^Next/ }));
+    const request = onWizard.mock.calls[0]![0];
+
+    cleanup();
+    const run = drawRun(request);
+    await waitFor(() => expect(run.onShort).toHaveBeenCalledTimes(1));
+    expect([...run.onShort.mock.calls[0]![0]]).toEqual([
+      ['stage-1:720p', { fundPlur: xbzzPlur('0.741'), noGas: false }],
+    ]);
+    expect(run.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
   });
 
   it('keeps Next off for any other problem, the wallet short as well', async () => {

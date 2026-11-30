@@ -25,7 +25,7 @@ import type { FollowedBulk } from './BulkProgress';
 import { FundingFrame, useFundingView } from './FundingFrame';
 import { SendDialog } from './SendDialog';
 import { TransferProgress } from './TransferProgress';
-import type { FundingWizardRequest } from './wizard';
+import type { FundingWizardRequest, WizardRunStep } from './wizard';
 import { arrivalOf, walletShortfall, wizardTargets, type NodeTarget } from './wizardPlan';
 
 /** How often the wizard reads the view again while it waits for a send to arrive on the nodes. */
@@ -41,17 +41,29 @@ export const WIZARD_STEPS = ["What's needed", 'Send', 'Arrival', 'Run', 'Done'] 
 export const EARLIER_SEND =
   'A send from the brand wallet is still on its way. The wizard waits for it before it sends.';
 
+/** Said over the operation's confirm step: what it lists is read afresh. */
+export const RUN_FRESH = "What it asks for below is read again now, at today's price.";
+
 /** Said once a send takes long to show on the nodes. */
 export const SLOW_ARRIVAL =
   'The manager does not read all of it on the nodes yet. A transfer can take a few minutes to show, and one that failed never does: check the transfers above before you send what is still missing.';
 
 /**
  * Where the wizard is: what is needed and the send (`needs`), the send's transfers on their way (`sending`), waiting
- * until the nodes hold what they need (`arriving`), and the operation ready to ask for (`ready`).
+ * until the nodes hold what they need (`arriving`), and the operation itself (`run`): its confirm step, its progress,
+ * and done.
  */
-type Stage = { kind: 'needs' } | { kind: 'sending' } | { kind: 'arriving'; since: number } | { kind: 'ready' };
+type Stage =
+  | { kind: 'needs' }
+  | { kind: 'sending' }
+  | { kind: 'arriving'; since: number }
+  | { kind: 'run'; step: WizardRunStep };
 
-const ACTIVE_STEP: Readonly<Record<Stage['kind'], number>> = { needs: 0, sending: 1, arriving: 2, ready: 3 };
+/** The step the stepper marks: Run for the operation's confirm step and progress, every step done once it ended. */
+function activeStep(stage: Stage): number {
+  if (stage.kind === 'run') return stage.step === 'done' ? WIZARD_STEPS.length : 3;
+  return { needs: 0, sending: 1, arriving: 2 }[stage.kind];
+}
 
 function amountOf(value: string, kind: FundingTransferKind): string {
   return `${formatUnits(value, TOKENS[kind].decimals)} ${TOKENS[kind].name}`;
@@ -154,14 +166,15 @@ function requestIdOf(request: FundingWizardRequest): number {
 
 /**
  * The funding wizard: what an operation's nodes need, sent from the brand wallet through the Balance tab's own send,
- * followed until its transfers settle, then waited for until the nodes hold it, then the operation, asked for on its
- * tab, whose own dialog and progress take it from there. The tab reads the price again, and a node short again opens
- * the wizard again with the difference.
+ * followed until its transfers settle, then waited for until the nodes hold it, then the operation itself, all in the
+ * one modal: its confirm step at the price read afresh, as its tab's dialog draws it, its progress, and done, with each
+ * transaction on the block explorer. A node short again at that price takes the wizard back to Send with the
+ * difference alone.
  *
  * It reads the view as it opens, and counts what each node is to hold from that reading. A send already on its way is
- * followed first, so the wizard never races it. Closing it at any step is safe: what was sent or asked for carries on
- * and shows on the tabs, and opening it again starts from what is still missing. Each request starts it afresh, the
- * one the operation's flow hands over as the wizard closes among them.
+ * followed first, so the wizard never races it. Closing it at any step is safe: what was sent or asked for carries on,
+ * the tab reads its view again (`onClosed`) and shows it, and opening it again starts from what is still missing.
+ * Each request starts it afresh.
  */
 export function FundingWizard({ request, onClose }: { request: FundingWizardRequest; onClose: () => void }) {
   return <Wizard key={requestIdOf(request)} request={request} onClose={onClose} />;
@@ -189,7 +202,7 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
       setFollowed({ bulkId: view.openBulkId, items: [], settled: false });
       setStage({ kind: 'sending' });
     } else if (request.needs.size === 0) {
-      setStage({ kind: 'ready' });
+      setStage({ kind: 'run', step: 'confirm' });
     }
   }, [view, targets, request.needs]);
 
@@ -199,7 +212,7 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
     [view, targets, stage.kind],
   );
   useEffect(() => {
-    if (arrival && arrival.missing.size === 0 && !arrival.unread) setStage({ kind: 'ready' });
+    if (arrival && arrival.missing.size === 0 && !arrival.unread) setStage({ kind: 'run', step: 'confirm' });
   }, [arrival]);
 
   useEffect(() => {
@@ -220,17 +233,26 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
 
   const slow = stage.kind === 'arriving' && now - stage.since >= ARRIVAL_SLOW_MS;
 
-  const run = () => {
+  // The operation found a node short again at the price it read: back to Send with what that reading says it lacks.
+  const onShort = useCallback((missing: ReadonlyMap<string, FundNeed>, reading: FundingView) => {
+    setNeeds(missing);
+    setTargets(wizardTargets(reading, missing));
+    setFollowed(null);
+    setStage({ kind: 'needs' });
+  }, []);
+  const onStep = useCallback((step: WizardRunStep) => setStage({ kind: 'run', step }), []);
+
+  const close = () => {
+    request.onClosed();
     onClose();
-    request.proceed();
   };
 
   return (
-    <Dialog open onClose={onClose} maxWidth="md" fullWidth aria-labelledby="funding-wizard-title">
+    <Dialog open onClose={close} maxWidth="md" fullWidth aria-labelledby="funding-wizard-title">
       <DialogTitle id="funding-wizard-title">{`Fund the nodes for “${request.action}”`}</DialogTitle>
       <DialogContent>
         <Stack spacing={2}>
-          <Stepper activeStep={ACTIVE_STEP[stage.kind]} alternativeLabel>
+          <Stepper activeStep={activeStep(stage)} alternativeLabel>
             {WIZARD_STEPS.map((label) => (
               <Step key={label}>
                 <StepLabel>{label}</StepLabel>
@@ -281,24 +303,18 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
             </Stack>
           ) : null}
 
-          {stage.kind === 'ready' ? (
-            <Stack spacing={1}>
-              <Typography variant="body2">
-                The nodes hold what “{request.action}” needs. It reads the price again as it is asked for, and asks for
-                your password as it always does. Its progress, with each transaction on the block explorer, shows on its
-                tab.
-              </Typography>
-              <Stack direction="row">
-                <Button variant="contained" onClick={run}>
-                  {request.action}
-                </Button>
-              </Stack>
+          {stage.kind === 'run' ? (
+            <Stack spacing={2}>
+              {stage.step === 'confirm' ? (
+                <Typography variant="body2">{`The nodes hold what “${request.action}” needs. ${RUN_FRESH}`}</Typography>
+              ) : null}
+              {request.run({ onShort, onStep })}
             </Stack>
           ) : null}
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Close</Button>
+        <Button onClick={close}>Close</Button>
       </DialogActions>
 
       {sending && view ? (

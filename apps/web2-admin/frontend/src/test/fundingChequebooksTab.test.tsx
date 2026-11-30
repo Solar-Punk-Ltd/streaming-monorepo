@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FundingChequebookItem, FundingView } from '@streaming-monorepo/web2-admin-common';
 
@@ -51,6 +51,12 @@ import {
   xbzz,
 } from './fundingFixtures';
 import { jsonError, jsonOk, mockFetch, renderWithProviders, type Route } from './helpers';
+import { drawRun, fundedStage } from './wizardRun';
+import { RUN_DONE } from '../components/funding/WizardRuns';
+
+/** The chequebook operations the page asked for. */
+const posted = (fetchMock: ReturnType<typeof mockFetch>) =>
+  fetchMock.mock.calls.filter(([url, init]) => String(url) === CHEQUEBOOKS && init?.method === 'POST');
 
 const FUNDING = '/api/funding';
 const CHEQUEBOOKS = '/api/funding/chequebook-operations';
@@ -1016,10 +1022,58 @@ describe('the funding wizard, from the Chequebooks tab', () => {
     expect([...(request?.needs.keys() ?? [])]).toEqual(['stage-1:bee']);
     expect(request?.needs.get('stage-1:bee')).toMatchObject({ fundPlur: xbzz('0.501'), noGas: false });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 
-    // Once the node holds it, the wizard asks for the moves, which opens the tab's own confirm.
-    act(() => request?.proceed());
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  it("runs the moves in the wizard once the node holds it: the tab's confirm read afresh, their progress, done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let view = makeChequebookView();
+    const sent = makeChequebookItem({ amountPlur: xbzz('5.0004'), targetPlur: xbzz('7.0004') });
+    const confirmed = { ...sent, state: 'confirmed' as const, txHash: TX_HASH, settled: true };
+    const fetchMock = serve(
+      () => view,
+      [
+        { path: CHEQUEBOOKS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
+        { path: CHEQUEBOOKS, respond: () => jsonOk({ items: [confirmed] }) },
+      ],
+    );
+    const onWizard = await openChequebooksAlone();
+    typeTarget('7.0004');
+    tick('stage-1-uploader');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    const request = onWizard.mock.calls[0]![0];
+
+    // The node now holds what the deposit needs; the wizard draws the moves as it reads them afresh.
+    view = fundedStage(makeChequebookView());
+    cleanup();
+    const run = drawRun(request);
+
+    expect(await run.findByRole('heading', { name: /^Bring 1 chequebook to 7\.0004 xBZZ\?$/ })).toBeInTheDocument();
+    expect(run.getByRole('table', { name: 'Chequebook operations to ask for' })).toBeInTheDocument();
+    fireEvent.click(run.getByRole('button', { name: 'Apply' }));
+
+    expect(await run.findByRole('table', { name: 'Chequebook operations sent' })).toBeInTheDocument();
+    expect(posted(fetchMock)).toHaveLength(1);
+    expect(run.queryByText(RUN_DONE)).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS));
+    expect(await run.findByText(RUN_DONE)).toBeInTheDocument();
+    expect(run.getByRole('link', { name: /0xabababab/ })).toHaveAttribute('href', `${EXPLORER_TX_URL}${TX_HASH}`);
+    expect(run.onStep.mock.calls.map(([step]) => step)).toEqual(['progress', 'done']);
+    expect(run.onShort).not.toHaveBeenCalled();
+  });
+
+  it('goes back to Send with exactly what the deposit lacks when the node is short again', async () => {
+    serve(() => makeChequebookView());
+    const onWizard = await openChequebooksAlone();
+    typeTarget('7.0004');
+    tick('stage-1-uploader');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    const request = onWizard.mock.calls[0]![0];
+
+    cleanup();
+    const run = drawRun(request);
+    await waitFor(() => expect(run.onShort).toHaveBeenCalledTimes(1));
+    expect(run.onShort.mock.calls[0]![0].get('stage-1:bee')).toMatchObject({ fundPlur: xbzz('0.501'), noGas: false });
+    expect(run.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
   });
 
   it('stays off for any other problem', async () => {

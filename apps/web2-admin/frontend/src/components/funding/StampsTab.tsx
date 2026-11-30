@@ -40,6 +40,7 @@ import {
 } from './stamps';
 import { SelectAllBar, withTicks } from './Ticks';
 import type { FundingWizardRequest } from './wizard';
+import { StampRun } from './WizardRuns';
 
 /** Said while a stamp bulk is still on its way, so a second one does not start before the first has settled. */
 const WAIT_FOR_STAMPS = 'Wait for the stamp operations above to finish.';
@@ -192,7 +193,7 @@ function StampBar({
   blocked: string | null;
   onGo: () => void;
   onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
-  onWizard: (request: FundingWizardRequest) => void;
+  onWizard: (action: string, needs: ReadonlyMap<string, FundNeed>) => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
   const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
@@ -216,7 +217,7 @@ function StampBar({
           <Button
             variant="contained"
             disabled={problems.length > 0 && !wizard}
-            onClick={wizard ? () => onWizard({ action, needs, proceed: onGo }) : onGo}
+            onClick={wizard ? () => onWizard(action, needs) : onGo}
           >
             {action}
           </Button>
@@ -456,6 +457,28 @@ export function StampsTab({
     load();
   };
 
+  /**
+   * Opens the funding wizard for the operation as ticked now, which it then asks for and follows in its own modal. Its
+   * send clears the ticks, as the dialog's does, and its closing reads the view again, which finds what it asked for.
+   */
+  const openWizard = (action: string, needs: ReadonlyMap<string, FundNeed>) =>
+    onWizard({
+      action,
+      needs,
+      run: (props) => <StampRun selection={selection} onSent={clearTicks} {...props} />,
+      onClosed: load,
+    });
+
+  /** Buy new's wizard, which the dialog makes: the purchase it asks for shows on the row once the view is read again. */
+  const wizardForBuy = (request: FundingWizardRequest) =>
+    onWizard({
+      ...request,
+      onClosed: () => {
+        request.onClosed();
+        load();
+      },
+    });
+
   return (
     <Stack spacing={3}>
       <FundingFrame read={read} readLine={(ago) => `Batches as the manager read them ${ago}.`} />
@@ -549,7 +572,7 @@ export function StampsTab({
               blocked={followed && !followed.settled ? WAIT_FOR_STAMPS : null}
               onGo={openConfirm}
               onFund={onFund}
-              onWizard={onWizard}
+              onWizard={openWizard}
             />
           ) : null}
           {marks.controls ? (
@@ -568,7 +591,7 @@ export function StampsTab({
           onConfirm={(choice) => void buyNew.confirm(choice)}
           onClose={buyNew.close}
           onFund={onFund}
-          onWizard={onWizard}
+          onWizard={wizardForBuy}
         />
       ) : null}
 

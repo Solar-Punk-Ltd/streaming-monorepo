@@ -27,6 +27,7 @@ import {
 import { FundingFrame, useFundingView } from './FundingFrame';
 import { SelectAllBar, withTicks } from './Ticks';
 import type { FundingWizardRequest } from './wizard';
+import { ChequebookRun } from './WizardRuns';
 
 /** Said while a chequebook bulk is still on its way, so a second one does not start before the first has settled. */
 export const WAIT_FOR_CHEQUEBOOKS = 'Wait for the chequebook operations above to finish.';
@@ -130,7 +131,7 @@ function ChequebookBar({
   blocked: string | null;
   onGo: () => void;
   onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
-  onWizard: (request: FundingWizardRequest) => void;
+  onWizard: (needs: ReadonlyMap<string, FundNeed>) => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
   const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
@@ -151,7 +152,7 @@ function ChequebookBar({
           <Button
             variant="contained"
             disabled={problems.length > 0 && !wizard}
-            onClick={wizard ? () => onWizard({ action: 'Apply', needs, proceed: onGo }) : onGo}
+            onClick={wizard ? () => onWizard(needs) : onGo}
           >
             Apply
           </Button>
@@ -240,6 +241,18 @@ export function ChequebooksTab({
     load();
   };
 
+  /**
+   * Opens the funding wizard for the moves as ticked now, which it then asks for and follows in its own modal. Its
+   * send clears the ticks, as the dialog's does, and its closing reads the view again, which finds what it asked for.
+   */
+  const openWizard = (needs: ReadonlyMap<string, FundNeed>) =>
+    onWizard({
+      action: 'Apply',
+      needs,
+      run: (props) => <ChequebookRun selection={selection} onSent={clearTicks} {...props} />,
+      onClosed: load,
+    });
+
   return (
     <Stack spacing={3}>
       <FundingFrame read={read} readLine={(ago) => `Chequebooks as the manager read them ${ago}.`} />
@@ -286,7 +299,7 @@ export function ChequebooksTab({
               blocked={followed && !followed.settled ? WAIT_FOR_CHEQUEBOOKS : null}
               onGo={openConfirm}
               onFund={onFund}
-              onWizard={onWizard}
+              onWizard={openWizard}
             />
           ) : null}
         </>

@@ -4,6 +4,7 @@
  * they do, and closing and opening it again. Over a fetch that answers the funding view and the transfers.
  */
 import { useState } from 'react';
+import { Button, Stack, Typography } from '@mui/material';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FundingTransferItem } from '@streaming-monorepo/web2-admin-common';
@@ -14,11 +15,12 @@ import {
   ARRIVAL_SLOW_MS,
   EARLIER_SEND,
   FundingWizard,
+  RUN_FRESH,
   SLOW_ARRIVAL,
   WIZARD_STEPS,
 } from '../components/funding/FundingWizard';
 import { TRANSFER_POLL_MS } from '../components/funding/TransferProgress';
-import type { FundingWizardRequest } from '../components/funding/wizard';
+import type { FundingWizardRequest, WizardRunProps } from '../components/funding/wizard';
 import { arrivalOf, walletShortfall, wizardTargets } from '../components/funding/wizardPlan';
 import { makeItem, makeNode, makeView, WALLET, xbzz } from './fundingFixtures';
 import { jsonOk, mockFetch, renderWithProviders } from './helpers';
@@ -71,8 +73,39 @@ function serve(view: () => View, transfers: () => FundingTransferItem[] = () => 
   ]);
 }
 
+/** The step the wizard's stepper marks as the one under way. */
+const activeStepLabel = () => document.querySelector('.MuiStepLabel-label.Mui-active')?.textContent ?? null;
+
+/** The steps the wizard's stepper marks as done. */
+const completedStepLabels = () =>
+  [...document.querySelectorAll('.MuiStepLabel-label.Mui-completed')].map((label) => label.textContent);
+
+/** What the operation in the wizard finds short again: the uploader lacks 0.1 xBZZ at the price it read. */
+const DIFFERENCE: ReadonlyMap<string, FundNeed> = new Map([['stage-1:bee', { fundPlur: xbzz('0.1'), noGas: false }]]);
+
+/**
+ * An operation as the wizard draws it once the nodes hold what they need: its confirm step, and buttons that stand for
+ * asking for it, its coming to its end, and its finding a node short again at the fresh price.
+ */
+function FakeOperation({ onShort, onStep }: WizardRunProps) {
+  return (
+    <Stack>
+      <Typography>The operation&apos;s confirm step</Typography>
+      <Button onClick={() => onStep('progress')}>Ask for it</Button>
+      <Button onClick={() => onStep('done')}>It ended</Button>
+      <Button onClick={() => onShort(DIFFERENCE, ARRIVED())}>Short again</Button>
+    </Stack>
+  );
+}
+
 function request(over: Partial<FundingWizardRequest> = {}): FundingWizardRequest {
-  return { action: ACTION, needs: NEEDS, proceed: vi.fn(), ...over };
+  return {
+    action: ACTION,
+    needs: NEEDS,
+    run: (props) => <FakeOperation {...props} />,
+    onClosed: vi.fn(),
+    ...over,
+  };
 }
 
 const posts = (fetchMock: ReturnType<typeof mockFetch>) =>
@@ -167,7 +200,7 @@ describe('the funding wizard', () => {
     expect(await screen.findByRole('table', { name: 'Transfers sent' })).toBeInTheDocument();
   });
 
-  it('waits for the transfers, then for the nodes to hold what was sent, then asks for the operation', async () => {
+  it('waits for the transfers, then for the nodes to hold what was sent, then runs the operation in the modal', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let view = BEFORE();
     let settled = false;
@@ -175,25 +208,43 @@ describe('the funding wizard', () => {
       () => view,
       () => sentItems(settled),
     );
-    const order: string[] = [];
-    const proceed = vi.fn(() => order.push('proceed'));
-    const onClose = vi.fn(() => order.push('close'));
-    renderWithProviders(<FundingWizard request={request({ proceed })} onClose={onClose} />);
+    const onClose = vi.fn();
+    renderWithProviders(<FundingWizard request={request()} onClose={onClose} />);
     await send();
 
     settled = true;
     await act(() => vi.advanceTimersByTimeAsync(TRANSFER_POLL_MS));
     expect(await screen.findByText(/The transfers have settled\./)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: ACTION })).not.toBeInTheDocument();
+    expect(screen.queryByText("The operation's confirm step")).not.toBeInTheDocument();
 
     await act(() => vi.advanceTimersByTimeAsync(ARRIVAL_POLL_MS));
-    expect(screen.queryByRole('button', { name: ACTION })).not.toBeInTheDocument();
+    expect(screen.queryByText("The operation's confirm step")).not.toBeInTheDocument();
 
     view = ARRIVED();
     await act(() => vi.advanceTimersByTimeAsync(ARRIVAL_POLL_MS));
-    fireEvent.click(await screen.findByRole('button', { name: ACTION }));
-    expect(proceed).toHaveBeenCalledTimes(1);
-    expect(order).toEqual(['close', 'proceed']);
+    const dialog = await wizard();
+    expect(await dialog.findByText("The operation's confirm step")).toBeInTheDocument();
+    expect(dialog.getByText(`The nodes hold what “${ACTION}” needs. ${RUN_FRESH}`)).toBeInTheDocument();
+    expect(activeStepLabel()).toBe('Run');
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Ask for it' }));
+    expect(activeStepLabel()).toBe('Run');
+    expect(dialog.queryByText(RUN_FRESH, { exact: false })).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'It ended' }));
+    expect(completedStepLabels()).toEqual([...WIZARD_STEPS]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('goes back to Send with just the difference, in the same modal, when the operation finds a node short again', async () => {
+    serve(ARRIVED);
+    renderWithProviders(<FundingWizard request={request({ needs: new Map() })} onClose={vi.fn()} />);
+    const dialog = await wizard();
+    fireEvent.click(await dialog.findByRole('button', { name: 'Short again' }));
+
+    expect(await needRows()).toEqual(['stage-1-uploader0.1 xBZZ—']);
+    expect(activeStepLabel()).toBe("What's needed");
+    expect(dialog.getByRole('button', { name: 'Send' })).toBeEnabled();
+    expect(dialog.queryByText("The operation's confirm step")).not.toBeInTheDocument();
   });
 
   it('says so when the nodes take long to hold it, and offers to send only what is still missing', async () => {
@@ -230,12 +281,15 @@ describe('the funding wizard', () => {
   it('closes midway without stopping the send, and opens again on what is still running', async () => {
     const fetchMock = serve(BEFORE, () => sentItems(false));
     const onClose = vi.fn();
-    const { unmount } = renderWithProviders(<FundingWizard request={request()} onClose={onClose} />);
+    const closing = request();
+    const { unmount } = renderWithProviders(<FundingWizard request={closing} onClose={onClose} />);
     await send();
     await screen.findByRole('table', { name: 'Transfers sent' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+    // The tab reads its view again, which finds what was asked for.
+    expect(closing.onClosed).toHaveBeenCalledTimes(1);
     unmount();
     // Besides reads, only the send itself was asked for: nothing undoes or holds back the send.
     const writes = fetchMock.mock.calls
@@ -251,27 +305,37 @@ describe('the funding wizard', () => {
     expect(await screen.findByText(EARLIER_SEND)).toBeInTheDocument();
   });
 
-  it('opens again with just the difference when the operation finds a node short again', async () => {
-    const difference = new Map([['stage-1:bee', { fundPlur: xbzz('0.1'), noGas: false }]]);
-    /** The page's part: the wizard drawn from the request it holds, which `proceed` replaces with the difference. */
+  it('closes while the operation runs without stopping it', async () => {
+    const fetchMock = serve(ARRIVED);
+    const onClose = vi.fn();
+    const running = request({ needs: new Map() });
+    renderWithProviders(<FundingWizard request={running} onClose={onClose} />);
+    const dialog = await wizard();
+    fireEvent.click(await dialog.findByRole('button', { name: 'Ask for it' }));
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(running.onClosed).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET') !== 'GET')).toEqual([]);
+  });
+
+  it('starts afresh for each request, even under the same action', async () => {
+    /** The page's part: the wizard drawn from the request it holds. */
     function Page() {
-      const [current, setCurrent] = useState<FundingWizardRequest | null>(null);
-      const again = request({ needs: difference });
-      return current === null ? (
-        <button
-          type="button"
-          onClick={() => setCurrent(request({ needs: new Map(), proceed: () => setCurrent(again) }))}
-        >
-          open
-        </button>
-      ) : (
-        <FundingWizard request={current} onClose={() => setCurrent(null)} />
+      const [current, setCurrent] = useState<FundingWizardRequest>(() => request({ needs: new Map() }));
+      return (
+        <>
+          <button type="button" onClick={() => setCurrent(request({ needs: DIFFERENCE }))}>
+            another
+          </button>
+          <FundingWizard request={current} onClose={() => undefined} />
+        </>
       );
     }
     serve(ARRIVED);
     renderWithProviders(<Page />);
-    fireEvent.click(screen.getByRole('button', { name: 'open' }));
-    fireEvent.click(await screen.findByRole('button', { name: ACTION }));
+    expect(await screen.findByText("The operation's confirm step")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'another', hidden: true }));
 
     expect(await needRows()).toEqual(['stage-1-uploader0.1 xBZZ—']);
   });
