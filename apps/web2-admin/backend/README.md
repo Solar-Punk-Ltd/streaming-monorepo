@@ -109,30 +109,32 @@ Deploying to a server is a different compose file and a script:
 The API reads its settings from the environment, or from `.env` in this folder.
 [.env.sample](.env.sample) documents each one beside its line. The summary:
 
-| Var                                   | Default            | Meaning                                                                                                                                                                                                                                           |
-| ------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `WEB2_ADMIN_PORT` / `WEB2_ADMIN_HOST` | `9877` / `0.0.0.0` | where to listen (the manager API uses 9876)                                                                                                                                                                                                       |
-| `DATABASE_URL`                        | required           | `postgres://web2admin:web2admin@127.0.0.1:5433/web2admin`                                                                                                                                                                                         |
-| `FEED_GATEWAY`                        | `bee`              | `fake` swaps in an in-memory gateway (see below)                                                                                                                                                                                                  |
-| `FEED_PRIVATE_KEY`                    | required           | 0x + 64 hex. The brand key: signs the stream list feed, and is `owner` on a stream with no stage. A stream on a stage has its stage's                                                                                                             |
-| `FEED_TOPIC`                          | `swarm-stream`     | raw topic of that feed                                                                                                                                                                                                                            |
-| `VIEWER_BASE_URL`                     | empty              | branded viewer built for this feed, for "open player catalogue" links, and the viewer address a test stream's page fills in                                                                                                                       |
-| `INTERNAL_API_TOKEN`                  | required           | 32+ chars. The registrar token the manager pushes stages with on `/api/internal`. No uploader is given it, and the uploader's routes refuse it                                                                                                    |
-| `CATALOGUE_MOVE_ENABLED`              | `true`             | lets an operator move the catalogue's history onto another batch from the Stages page. `false` or `0` turns the move off                                                                                                                          |
-| `STREAM_RESTART_WINDOW_MINUTES`       | `30`               | how long after a stream ends it can go live again on its key: a whole number of minutes from 0 to 10080, or the start stops. Then the admin changes the key. 0 changes it as soon as the stream ends: [Finalizing a stream](#finalizing-a-stream) |
-| `EXPORT_DIR`                          | a temporary folder | where exported recordings are kept, one folder per export named by its id; only such folders are ever deleted in it. The production compose file sets it to the `exports` volume: [Exporting a recording](#exporting-a-recording)                 |
-| `EXPORT_PARALLEL_READS`               | `6`                | how many segments an export reads from the catalogue node at once, a whole number from 1 to 32, or the start stops                                                                                                                                |
-| `ARCHIVE_PARALLEL_CHUNKS`             | `16`               | chunks an archive reads and posts at once, 1 to 64: [Archiving a recording](#archiving-a-recording)                                                                                                                                               |
-| `ARCHIVE_PUSH_WINDOW_CHUNKS`          | `2000`             | how far a quality's posts may run ahead of what Bee has pushed, 100 to 100000                                                                                                                                                                     |
-| `ARCHIVE_CHEQUEBOOK_FLOOR_BZZ`        | `0.1`              | under what the catalogue node's chequebook can pay, in BZZ, an archive pauses for `funds`; `0` never pauses                                                                                                                                       |
-| `ARCHIVE_TTL_WARNING_DAYS`            | `30`               | under what time left an archive stamp is shown with a warning, 1 to 365 days                                                                                                                                                                      |
-| `ARCHIVE_BUY_DEFAULT_DAYS`            | `30`               | how long a new archive stamp lasts unless the user says otherwise, 2 to 3650 days                                                                                                                                                                 |
-| `BRAND_WALLET_SECRET`                 | empty              | 64 hex (32 bytes). The brand wallet's key is encrypted under it, and the notification channels' secrets under a key derived from it ([Notifications](#notifications)). The first start creates the wallet. Required with `MANAGER_API_URL`        |
-| `MANAGER_API_URL`                     | empty              | the manager's address for its funding API: https, or plain http to this host only. Read as `MANAGER_FUNDING_URL` when unset. Empty: funding is not set up                                                                                         |
-| `MANAGER_API_TOKEN`                   | with the URL       | 32+ chars, printable ASCII, no space: the manager's `MANAGER_API_TOKEN`. Read as `MANAGER_FUNDING_TOKEN` when unset. Refused without the URL. Never logged                                                                                        |
-| `WEB2_ADMIN_VERSION`                  | unset              | the build's label, which `deploy/deploy.sh` builds into the image. Never in the env file: [The build it runs](#the-build-it-runs)                                                                                                                 |
-| `WEB2_ADMIN_COMMIT`                   | unset              | the build's commit, built in the same way. `GET /api/version` answers both                                                                                                                                                                        |
-| `POSTGRES_PASSWORD`                   | `web2admin`        | read by the compose files, not by the API: the database's password, written into the `DATABASE_URL` they set                                                                                                                                      |
+| Var                                   | Default            | Meaning                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `WEB2_ADMIN_PORT` / `WEB2_ADMIN_HOST` | `9877` / `0.0.0.0` | where to listen (the manager API uses 9876)                                                                                                                                                                                                                                                                                                                    |
+| `DATABASE_URL`                        | required           | `postgres://web2admin:web2admin@127.0.0.1:5433/web2admin`                                                                                                                                                                                                                                                                                                      |
+| `FEED_GATEWAY`                        | `bee`              | `fake` swaps in an in-memory gateway (see below)                                                                                                                                                                                                                                                                                                               |
+| `FEED_PRIVATE_KEY`                    | required           | 0x + 64 hex. The brand key: signs the stream list feed, and is `owner` on a stream with no stage. A stream on a stage has its stage's                                                                                                                                                                                                                          |
+| `FEED_TOPIC`                          | `swarm-stream`     | raw topic of that feed                                                                                                                                                                                                                                                                                                                                         |
+| `VIEWER_BASE_URL`                     | empty              | branded viewer built for this feed, for "open player catalogue" links, and the viewer address a test stream's page fills in                                                                                                                                                                                                                                    |
+| `INTERNAL_API_TOKEN`                  | required           | 32+ chars. The registrar token the manager pushes stages with on `/api/internal`. No uploader is given it, and the uploader's routes refuse it                                                                                                                                                                                                                 |
+| `CATALOGUE_MOVE_ENABLED`              | `true`             | lets an operator move the catalogue's history onto another batch from the Stages page. `false` or `0` turns the move off                                                                                                                                                                                                                                       |
+| `STREAM_RESTART_WINDOW_MINUTES`       | `30`               | how long after a stream ends it can go live again on its key: a whole number of minutes from 0 to 10080, or the start stops. Then the admin changes the key. 0 changes it as soon as the stream ends: [Finalizing a stream](#finalizing-a-stream)                                                                                                              |
+| `EXPORT_DIR`                          | a temporary folder | where exported recordings are kept, one folder per export named by its id, and where an uploaded video waits while it is cut, in a folder named by its import; only such folders are ever deleted in it. The production compose file sets it to the `exports` volume: [Exporting a recording](#exporting-a-recording), [Uploading a video](#uploading-a-video) |
+| `EXPORT_PARALLEL_READS`               | `6`                | how many segments an export reads from the catalogue node at once, a whole number from 1 to 32, or the start stops                                                                                                                                                                                                                                             |
+| `ARCHIVE_PARALLEL_CHUNKS`             | `16`               | chunks an archive reads and posts at once, 1 to 64: [Archiving a recording](#archiving-a-recording)                                                                                                                                                                                                                                                            |
+| `ARCHIVE_PUSH_WINDOW_CHUNKS`          | `2000`             | how far a quality's posts may run ahead of what Bee has pushed, 100 to 100000                                                                                                                                                                                                                                                                                  |
+| `ARCHIVE_CHEQUEBOOK_FLOOR_BZZ`        | `0.1`              | under what the catalogue node's chequebook can pay, in BZZ, an archive pauses for `funds`; `0` never pauses                                                                                                                                                                                                                                                    |
+| `ARCHIVE_TTL_WARNING_DAYS`            | `30`               | under what time left an archive stamp is shown with a warning, 1 to 365 days                                                                                                                                                                                                                                                                                   |
+| `ARCHIVE_BUY_DEFAULT_DAYS`            | `30`               | how long a new archive stamp lasts unless the user says otherwise, 2 to 3650 days                                                                                                                                                                                                                                                                              |
+| `IMPORT_MAX_BYTES`                    | unset              | the largest file an upload takes, in bytes. Unset, the free disk alone decides: [Uploading a video](#uploading-a-video)                                                                                                                                                                                                                                        |
+| `IMPORT_FFMPEG_THREADS`               | `0`                | the threads ffmpeg takes to cut and encode an uploaded video, 0 to 64; 0 leaves it to ffmpeg                                                                                                                                                                                                                                                                   |
+| `BRAND_WALLET_SECRET`                 | empty              | 64 hex (32 bytes). The brand wallet's key is encrypted under it, and the notification channels' secrets under a key derived from it ([Notifications](#notifications)). The first start creates the wallet. Required with `MANAGER_API_URL`                                                                                                                     |
+| `MANAGER_API_URL`                     | empty              | the manager's address for its funding API: https, or plain http to this host only. Read as `MANAGER_FUNDING_URL` when unset. Empty: funding is not set up                                                                                                                                                                                                      |
+| `MANAGER_API_TOKEN`                   | with the URL       | 32+ chars, printable ASCII, no space: the manager's `MANAGER_API_TOKEN`. Read as `MANAGER_FUNDING_TOKEN` when unset. Refused without the URL. Never logged                                                                                                                                                                                                     |
+| `WEB2_ADMIN_VERSION`                  | unset              | the build's label, which `deploy/deploy.sh` builds into the image. Never in the env file: [The build it runs](#the-build-it-runs)                                                                                                                                                                                                                              |
+| `WEB2_ADMIN_COMMIT`                   | unset              | the build's commit, built in the same way. `GET /api/version` answers both                                                                                                                                                                                                                                                                                     |
+| `POSTGRES_PASSWORD`                   | `web2admin`        | read by the compose files, not by the API: the database's password, written into the `DATABASE_URL` they set                                                                                                                                                                                                                                                   |
 
 There is no ingest setting, no Bee node and no postage batch among these. Each
 stream's OBS details come from the stage it is broadcast on, as the manager
@@ -2215,6 +2217,76 @@ The audit log records `archive.start`, `archive.pause`, `archive.resume`,
 before as `previousBatchId`. `archive.start` lists in `furtherCopies` the
 qualities it copies that are archived on another stamp already. The log names
 the stamp the same way.
+
+## Uploading a video
+
+A user uploads a video file into an upload stream, a stream of its own with no
+stage, and the admin turns it into a recording on Swarm that viewers play as
+they play any recorded stream. The code calls it an import, as the opposite of
+an export. `src/domain/import/` is the code;
+[the design](../../../docs/architecture/vod-upload.md) says why it is shaped
+this way.
+
+- **One job at a time.** An import takes the place an export and an archive
+  take ([The one place](#the-one-place)), from its start until it is done, a
+  user's pause included, because its file waits in the buffer.
+  `stream_imports` (migration 038) holds at most one row.
+- **The buffer.** The file waits in `EXPORT_DIR/<import id>/upload`, with the
+  segments of one quality beside it while that quality is cut and posted. An
+  import keeps 10% of the disk free, as an export does. At boot, and with no
+  import on the server, the folders neither the export nor the import names
+  are deleted.
+- **The check.** Once the file is whole, ffprobe reads it, and each quality
+  picked is planned: the file's own, copied when it can be, and the lower rungs
+  re-encoded. A rung that is not under the file's top rung is dropped. The
+  archive stamp's room is held against all of them before anything is cut:
+  the file's own bytes for a copied quality, the rung's bitrate and the sound
+  over the video's length for a re-encoded one.
+- **One quality at a time.** A quality is cut into the buffer, the stamp's room
+  is checked again with the bytes of its segments, and its segments are posted
+  under a Bee tag of its own through the push window
+  (`ARCHIVE_PUSH_WINDOW_CHUNKS`). They leave the buffer before the next quality
+  is cut. A lower quality is cut where the file's own segments start, so every
+  quality has the same segments.
+- **On Swarm.** A quality is on Swarm when its tag's `synced` and `seen`
+  together equal its `split`. A tag the node forgot, or a `split` under the one
+  read after the last post, has the quality cut and posted again. Then each
+  quality's playlist and, for a ladder, the master are written into slot 0 of
+  their feeds, signed with the brand key, and the store's last step gives the
+  stream its recording, its renditions and an archive row per quality on the
+  stamp. The buffer is emptied.
+
+An import never fails. Anything that stops it pauses it with a reason, and a
+user decides.
+
+| Pause reason | When                                                                                                                        | What a user can do                |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `user`       | someone pressed Pause                                                                                                       | resume, cancel                    |
+| `file`       | the file is no video the admin can take, in ffprobe's words                                                                 | replace the file, cancel          |
+| `disk`       | the free disk is short of a quality's segments, or ffmpeg ran out of room                                                   | resume, cancel                    |
+| `batch`      | the stamp lacks the room, is full, or can be written no longer                                                              | use another stamp, resume, cancel |
+| `node`       | the catalogue node does not answer, or none is designated                                                                   | resume, cancel                    |
+| `funds`      | the catalogue node's chequebook is under `ARCHIVE_CHEQUEBOOK_FLOOR_BZZ`                                                     | resume once it is funded, cancel  |
+| `problem`    | anything else, in the message: ffmpeg failed, a quality came out with another number of segments, a tag that stopped moving | resume, cancel                    |
+
+**Use another stamp** writes the whole recording onto it, every quality from
+its first segment, with the file still in the buffer. **Cancel** deletes the
+import's row and its buffer; the chunks already posted stay on the stamp for
+the stamp's life, and the stream takes a new upload. A restart carries on with
+an import left working, after the last segment in its ledger.
+
+| Method | Path                           | Answer                                                                                                                                                                                                                                                                        |
+| ------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/streams/:id/import`      | `ImportOptionsResponse`: the largest file a start takes now, the qualities it may name, whether it deletes a kept export file, and why none can start                                                                                                                         |
+| POST   | `/api/streams/:id/import`      | `ImportStartRequest` in: the file's name, size and last change, the archive stamp and the qualities. `ImportCurrentResponse` out. `409 import_refused` with the problem when none can start                                                                                   |
+| GET    | `/api/import`                  | `ImportCurrentResponse`: the import on the server, as the user asking sees it, or null                                                                                                                                                                                        |
+| PUT    | `/api/import/:id/file?offset=` | one part of the file, 8 MiB at most. `ImportPartAnswer` out; a part at another offset is answered `409 import_offset` with the offset the next part starts at                                                                                                                 |
+| POST   | `/api/import/:id/actions`      | `ImportActionRequest` in: `pause`, `resume`, `replace_file`, `use_stamp`, `cancel` or `dismiss`. `ImportCurrentResponse` out, null after a cancel. `409 import_refused` (`not_now`, `no_stamp`) for an action that cannot be done now, `404 import_not_found` once it is gone |
+
+The audit log records `import.start`, `import.pause`, `import.resume`,
+`import.replace_file`, `import.use_stamp`, `import.cancel` and `import.done`,
+each with the stream, the file's name and size, and the stamp. A pause the
+import decided on is an `import.pause` by the system, with its reason.
 
 ## Lost recordings
 
