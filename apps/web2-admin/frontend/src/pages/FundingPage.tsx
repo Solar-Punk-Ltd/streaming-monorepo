@@ -14,6 +14,7 @@ import {
 } from '../components/funding/balance';
 import { FIRST_CHEQUEBOOK_SELECTION, type ChequebookSelection } from '../components/funding/chequebooks';
 import { ChequebooksTab } from '../components/funding/ChequebooksTab';
+import { FundingWizard } from '../components/funding/FundingWizard';
 import { FIRST_STAMP_SELECTION, type StampSelection } from '../components/funding/stamps';
 import { StampsTab } from '../components/funding/StampsTab';
 import type { FundingWizardRequest } from '../components/funding/wizard';
@@ -47,7 +48,7 @@ export function FundingPage() {
   const [chequebooks, setChequebooks] = useState<ChequebookSelection>(FIRST_CHEQUEBOOK_SELECTION);
   const [autoTopUp, setAutoTopUp] = useState<AutoTopUpDraft>(FIRST_AUTO_TOPUP_DRAFT);
   const [margins, setMargins] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [, setWizard] = useState<FundingWizardRequest | null>(null);
+  const [wizard, setWizard] = useState<FundingWizardRequest | null>(null);
 
   const fund = useCallback((needs: ReadonlyMap<string, FundNeed>, margin: boolean) => {
     setDrafts((current) => fundAll(current, needs));
@@ -89,6 +90,7 @@ export function FundingPage() {
         />
       ) : null}
       {tab === 'autotopup' ? <AutoTopUpTab draft={autoTopUp} onDraft={setAutoTopUp} /> : null}
+      {wizard ? <FundingWizard request={wizard} onClose={() => setWizard(null)} /> : null}
     </Stack>
   );
 }
