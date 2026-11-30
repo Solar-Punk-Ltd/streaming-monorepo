@@ -56,12 +56,12 @@ describe('the Auto top-up tab', () => {
     await openTab();
 
     const stand = section('Where things stand');
-    await waitFor(() => expect(stand.getByText('Monthly estimate').nextSibling).toHaveTextContent('3.000 xBZZ'));
-    expect(stand.getByText('Brand wallet').nextSibling).toHaveTextContent('12.500 xBZZ · 1.500 xDAI');
+    await waitFor(() => expect(stand.getByText('Monthly estimate').nextSibling).toHaveTextContent('3.00 xBZZ'));
+    expect(stand.getByText('Brand wallet').nextSibling).toHaveTextContent('12.50 xBZZ · 1.50 xDAI');
     expect(stand.getByText('Daily ceiling in force').nextSibling).toHaveTextContent(
-      '1.500 xBZZ, half the monthly estimate',
+      '1.50 xBZZ, half the monthly estimate',
     );
-    expect(stand.getByText('Sent in the last 24 hours').nextSibling).toHaveTextContent('0.250 xBZZ');
+    expect(stand.getByText('Sent in the last 24 hours').nextSibling).toHaveTextContent('0.25 xBZZ');
   });
 
   it('lists the top-ups coming up and the warnings that stand', async () => {
@@ -102,9 +102,9 @@ describe('the Auto top-up tab', () => {
     const row = within(coming.getByText('pool-360p').closest('tr') as HTMLElement);
     expect(row.getByText(formatDateTime('2026-10-06T08:00:00.000Z'))).toBeInTheDocument();
     expect(row.getByText('7 days')).toBeInTheDocument();
-    expect(row.getByText('0.304 xBZZ')).toBeInTheDocument();
-    expect(row.getByText('0.335 xBZZ')).toBeInTheDocument();
-    expect(row.getByText('0.200 xBZZ and gas')).toBeInTheDocument();
+    expect(row.getByText('0.30 xBZZ')).toBeInTheDocument();
+    expect(row.getByText('0.34 xBZZ')).toBeInTheDocument();
+    expect(row.getByText('0.20 xBZZ and gas')).toBeInTheDocument();
     expect(row.getByText(`Alerted ${formatDateTime('2026-10-05T08:00:00.000Z')}`)).toBeInTheDocument();
     expect(row.getByText(`Sent from ${formatDateTime('2026-10-06T09:00:00.000Z')}`)).toBeInTheDocument();
     expect(screen.getByText('The brand wallet holds 0.05 xDAI, under the 0.1 xDAI warning.')).toBeInTheDocument();

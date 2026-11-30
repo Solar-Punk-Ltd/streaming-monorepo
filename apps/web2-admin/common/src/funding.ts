@@ -438,6 +438,21 @@ export function formatBaseUnits(amount: string, decimals: number): string {
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
+/**
+ * Base units as an amount a person reads at a glance: rounded half up to `places` decimals, every digit from BigInt,
+ * such as `0.19` or `10.50`. An amount above zero that rounds to nothing is `<0.01` rather than a zero it is not.
+ * Throws when `amount` is not base units.
+ */
+export function formatRoundedUnits(amount: string, decimals: number, places: number): string {
+  const units = baseUnitsValue(amount);
+  const scale = 10n ** BigInt(decimals);
+  const step = 10n ** BigInt(places);
+  const rounded = (units * step + scale / 2n) / scale;
+  if (rounded === 0n && units > 0n) return `<${(1 / 10 ** places).toFixed(places)}`;
+  if (places === 0) return rounded.toString();
+  return `${rounded / step}.${(rounded % step).toString().padStart(places, '0')}`;
+}
+
 /** The sum of some amounts in base units, exactly, as a decimal string. Throws when one of them is not base units. */
 export function sumBaseUnits(amounts: readonly string[]): string {
   return amounts.reduce((sum, amount) => sum + baseUnitsValue(amount), 0n).toString();

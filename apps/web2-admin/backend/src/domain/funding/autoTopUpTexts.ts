@@ -1,9 +1,10 @@
 import {
+  AUTO_TOPUP_AMOUNT_PLACES,
   AUTO_TOPUP_MONTH_DAYS,
   SECONDS_PER_DAY,
   XBZZ_DECIMALS,
   XDAI_DECIMALS,
-  formatBaseUnits,
+  formatRoundedUnits,
 } from '@streaming-monorepo/web2-admin-common';
 import type { Notice } from '@streaming-monorepo/web2-admin-common';
 
@@ -17,14 +18,14 @@ import type { Notice } from '@streaming-monorepo/web2-admin-common';
 /** What every notice's title starts with. */
 export const AUTO_TOPUP_NOTICE_TITLE_PREFIX = 'Stamp auto top-up';
 
-/** `1.5 xBZZ`, from PLUR. */
-export function xbzzText(plur: string): string {
-  return `${formatBaseUnits(plur, XBZZ_DECIMALS)} xBZZ`;
+/** `1.50 xBZZ`, from PLUR, rounded half up to two decimals: `<0.01 xBZZ` for less above zero. */
+export function xbzzText(plur: string | bigint): string {
+  return `${formatRoundedUnits(plur.toString(), XBZZ_DECIMALS, AUTO_TOPUP_AMOUNT_PLACES)} xBZZ`;
 }
 
-/** `0.01 xDAI`, from wei. */
-export function xdaiText(wei: string): string {
-  return `${formatBaseUnits(wei, XDAI_DECIMALS)} xDAI`;
+/** `0.01 xDAI`, from wei, rounded as {@link xbzzText} is. */
+export function xdaiText(wei: string | bigint): string {
+  return `${formatRoundedUnits(wei.toString(), XDAI_DECIMALS, AUTO_TOPUP_AMOUNT_PLACES)} xDAI`;
 }
 
 function plural(count: number, one: string): string {

@@ -5,10 +5,7 @@ import {
   autoTopUpMonthlyEstimatePlur,
   autoTopUpSendTiming,
   autoTopUpWithinAlert,
-  formatBaseUnits,
   NODE_GAS_FUND_WEI,
-  XBZZ_DECIMALS,
-  XDAI_DECIMALS,
   type AutoTopUpSettings,
   type FundingTransferItemRequest,
 } from '@streaming-monorepo/web2-admin-common';
@@ -31,7 +28,7 @@ import {
   walletGroupsOf,
   type ReadyStamp,
 } from './autoTopUpReadings.js';
-import { topUpFailedWarningText } from './autoTopUpTexts.js';
+import { topUpFailedWarningText, xbzzText, xdaiText } from './autoTopUpTexts.js';
 import { nodeName, type FundingService } from './FundingService.js';
 import type { StampAutoTopUpStore } from './StampAutoTopUpStore.js';
 
@@ -211,14 +208,6 @@ export function transfersOf(sends: readonly AutoTopUpNodeSend[]): FundingTransfe
     ...(BigInt(send.xbzzPlur) > 0n ? [{ nodeId: send.nodeId, kind: 'xbzz' as const, amount: send.xbzzPlur }] : []),
     ...(send.gas ? [{ nodeId: send.nodeId, kind: 'xdai' as const, amount: NODE_GAS_FUND_WEI }] : []),
   ]);
-}
-
-function xbzzText(plur: string | bigint): string {
-  return `${formatBaseUnits(plur.toString(), XBZZ_DECIMALS)} xBZZ`;
-}
-
-function xdaiText(wei: string | bigint): string {
-  return `${formatBaseUnits(wei.toString(), XDAI_DECIMALS)} xDAI`;
 }
 
 function nameOf(send: AutoTopUpNodeSend): string {

@@ -561,6 +561,10 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
   saved, the common `autoTopUpSettingsProblems`, shows under them as they are typed, and Save
   numbers asks for the password. Undo changes goes back to the saved numbers.
 - What is typed in the numbers stays while another tab is shown.
+- Every amount of stamp auto top-up, on this tab and in a marked stamp's lines on the Stamps tab,
+  is rounded half up to two decimals, as the notices write them (the common
+  `AUTO_TOPUP_AMOUNT_PLACES`), and one above zero that rounds to nothing reads `<0.01`. The
+  numbers' fields keep the exact amounts typed.
 
 ### Notifications, `#/notifications`
 

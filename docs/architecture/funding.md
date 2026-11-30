@@ -291,6 +291,9 @@ reading.
 
 - The monthly estimate is 30 days of top-ups for every marked stamp that can be topped up, at
   today's price, with no margin.
+- Every amount in the notices, the warnings and the jobs' outcomes, and on the Auto top-up tab, is
+  rounded half up to two decimals, such as `0.19 xBZZ`, and one above zero that rounds to nothing
+  reads `<0.01`. The jobs count the exact amounts.
 - A "top-ups coming up" notice also lists every other top-up falling due within two days, and
   those are announced by it. At most one such notice goes out a day, and each top-up is announced a
   day ahead or more.

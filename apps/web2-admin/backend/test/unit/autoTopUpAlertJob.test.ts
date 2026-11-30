@@ -213,11 +213,11 @@ describe('the alert job records an alert', () => {
     assert.match(notice.text, /Stage c2 .*: 8 days 12 hours left/);
     assert.match(
       notice.text,
-      /node-a label holds 100 xBZZ and 1 xDAI\. It holds enough: the brand wallet sends it nothing\./,
+      /node-a label holds 100\.00 xBZZ and 1\.00 xDAI\. It holds enough: the brand wallet sends it nothing\./,
     );
     assert.match(
       notice.text,
-      /The brand wallet, 0x1234567890123456789012345678901234567890, holds 100 xBZZ and 1 xDAI/,
+      /The brand wallet, 0x1234567890123456789012345678901234567890, holds 100\.00 xBZZ and 1\.00 xDAI/,
     );
     assert.match(notice.text, /It covers them\./);
     assert.equal(alertOf(BATCH_1)?.alertedAt, T0);
@@ -329,7 +329,10 @@ describe('the alert job keeps the warnings', () => {
     const poor = { address: BRAND, xbzzPlur: XBZZ.toString(), xdaiWei: XDAI.toString() };
     await run(input({ [BATCH_1]: operable(BATCH_1, 10 * DAY, RICH) }, T0, { brandWallet: poor }));
     const warning = warningOf('wallet_xbzz')!;
-    assert.match(warning.message, /^The brand wallet holds 1 xBZZ, under the [\d.]+ xBZZ that 30 days of top-ups/);
+    assert.match(
+      warning.message,
+      /^The brand wallet holds 1\.00 xBZZ, under the \d+\.\d{2} xBZZ that 30 days of top-ups/,
+    );
     assert.match(warning.message, /It covers about \d+ days of top-ups\. Send xBZZ to the brand wallet, 0x1234/);
     assert.equal(notifier.sent.length, 1);
     assert.equal(notifier.sent[0]!.title, 'Stamp auto top-up: the brand wallet is low on xBZZ');
@@ -342,7 +345,7 @@ describe('the alert job keeps the warnings', () => {
   it('raises the brand wallet low on xDAI under the threshold', async () => {
     const dry = { address: BRAND, xbzzPlur: (100n * XBZZ).toString(), xdaiWei: (XDAI / 20n).toString() };
     await run(input({ [BATCH_1]: operable(BATCH_1, 10 * DAY, RICH) }, T0, { brandWallet: dry }));
-    assert.match(warningOf('wallet_xdai')!.message, /^The brand wallet holds 0\.05 xDAI, under the 0\.1 xDAI/);
+    assert.match(warningOf('wallet_xdai')!.message, /^The brand wallet holds 0\.05 xDAI, under the 0\.10 xDAI/);
   });
 
   it('keeps a wallet warning as it stands while the balance could not be read', async () => {
@@ -564,7 +567,7 @@ describe('the notices', () => {
     );
     assert.equal(notifier.sent.length, 2);
     const text = notifier.sent.map((sent) => `${sent.title}\n${sent.text}`).join('\n');
-    assert.match(text, /node-b label holds 0 xBZZ and 0 xDAI\./);
+    assert.match(text, /node-b label holds 0\.00 xBZZ and 0\.00 xDAI\./);
     assert.match(text, /It does not cover them: send it the rest\./);
     const addresses = new Set(text.match(/0x[0-9a-f]{40}(?![0-9a-f])/g));
     assert.deepEqual([...addresses], [BRAND]);

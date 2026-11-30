@@ -1,4 +1,5 @@
 import {
+  AUTO_TOPUP_AMOUNT_PLACES,
   AUTO_TOPUP_TICK_SECONDS,
   autoTopUpSendTiming,
   autoTopUpSettingsProblems,
@@ -39,14 +40,14 @@ export function marksOf(view: AutoTopUpView | null): ReadonlyMap<string, AutoTop
   return new Map((view?.stamps ?? []).map((stamp) => [markKey(stamp.batchId), stamp]));
 }
 
-/** An amount of xBZZ to three decimals with its token. */
+/** An amount of xBZZ to two decimals with its token, as the notices write it. */
 export function xbzzText(plur: string): string {
-  return `${formatShort(plur, XBZZ_DECIMALS)} xBZZ`;
+  return `${formatShort(plur, XBZZ_DECIMALS, AUTO_TOPUP_AMOUNT_PLACES)} xBZZ`;
 }
 
-/** An amount of xDAI to three decimals with its token. */
+/** An amount of xDAI to two decimals with its token, as the notices write it. */
 export function xdaiText(wei: string): string {
-  return `${formatShort(wei, XDAI_DECIMALS)} xDAI`;
+  return `${formatShort(wei, XDAI_DECIMALS, AUTO_TOPUP_AMOUNT_PLACES)} xDAI`;
 }
 
 /** Whether a row has the Auto top-up switch: it can be topped up now, or it is marked, so the mark can come off. */

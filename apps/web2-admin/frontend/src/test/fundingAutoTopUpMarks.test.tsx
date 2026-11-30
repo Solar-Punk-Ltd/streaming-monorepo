@@ -135,7 +135,7 @@ describe('the Auto top-up switch on the Stamps tab', () => {
       row.getByText(`Last topped up automatically ${formatDateTime('2026-10-02T09:00:00.000Z')}, by 7 days.`),
     ).toBeInTheDocument();
     expect(
-      row.getByText(`Next top-up due about ${formatDateTime(dueAt)}: 7 days for about 0.304 xBZZ.`),
+      row.getByText(`Next top-up due about ${formatDateTime(dueAt)}: 7 days for about 0.30 xBZZ.`),
     ).toBeInTheDocument();
     expect(row.getByText("The node's view of the chain was behind for an hour.")).toBeInTheDocument();
   });
@@ -288,7 +288,7 @@ describe('marking a stamp that is already due', () => {
     const lack = (BigInt(autoTopUpWithMargin(rungPlan(5).costPlur, 10)) - BigInt(xbzz('0.1'))).toString();
     expect(
       await screen.findByText(
-        `${head(5)} pool-360p holds 0.100 xBZZ, so the brand wallet sends it ${xbzzText(lack)} with the margin, 1 day after the alert, which goes out at the next run.`,
+        `${head(5)} pool-360p holds 0.10 xBZZ, so the brand wallet sends it ${xbzzText(lack)} with the margin, 1 day after the alert, which goes out at the next run.`,
       ),
     ).toBeInTheDocument();
   });
@@ -299,7 +299,7 @@ describe('marking a stamp that is already due', () => {
     const lack = (BigInt(autoTopUpWithMargin(rungPlan(1).costPlur, 10)) - BigInt(xbzz('0.1'))).toString();
     expect(
       await screen.findByText(
-        `${head(1)} pool-360p holds 0.100 xBZZ, so the brand wallet sends it ${xbzzText(lack)} with the margin, at the next run, within 10 minutes: with under 2 days left, it does not wait 1 day after the alert.`,
+        `${head(1)} pool-360p holds 0.10 xBZZ, so the brand wallet sends it ${xbzzText(lack)} with the margin, at the next run, within 10 minutes: with under 2 days left, it does not wait 1 day after the alert.`,
       ),
     ).toBeInTheDocument();
   });

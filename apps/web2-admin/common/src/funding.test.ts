@@ -15,6 +15,7 @@ import {
   XBZZ_DECIMALS,
   XDAI_DECIMALS,
   formatBaseUnits,
+  formatRoundedUnits,
   type FundingStampItem,
   type FundingStampOperationsRequest,
   type FundingTransferItem,
@@ -103,6 +104,21 @@ describe('base units', () => {
     assert.equal(formatBaseUnits('0', XBZZ_DECIMALS), '0');
     assert.equal(formatBaseUnits('125000000000000000', XBZZ_DECIMALS), '12.5');
     assert.equal(formatBaseUnits('123456789123456789000000000', XDAI_DECIMALS), '123456789.123456789');
+  });
+
+  it('rounds base units half up to a few decimals, and shows an amount above zero that rounds to none as under it', () => {
+    assert.equal(formatRoundedUnits('1881572156375040', XBZZ_DECIMALS, 2), '0.19');
+    assert.equal(formatRoundedUnits('2069729372012544', XBZZ_DECIMALS, 2), '0.21');
+    assert.equal(formatRoundedUnits('105020000000000000', XBZZ_DECIMALS, 2), '10.50');
+    assert.equal(formatRoundedUnits('999999999917648667', XDAI_DECIMALS, 2), '1.00');
+    assert.equal(formatRoundedUnits('3350000000000000', XBZZ_DECIMALS, 2), '0.34', 'a half rounds up');
+    assert.equal(formatRoundedUnits('3349999999999999', XBZZ_DECIMALS, 2), '0.33');
+    assert.equal(formatRoundedUnits('9956406748032475', XDAI_DECIMALS, 2), '0.01');
+    assert.equal(formatRoundedUnits('4999999999999999', XDAI_DECIMALS, 2), '<0.01');
+    assert.equal(formatRoundedUnits('1', XBZZ_DECIMALS, 2), '<0.01');
+    assert.equal(formatRoundedUnits('0', XBZZ_DECIMALS, 2), '0.00');
+    assert.equal(formatRoundedUnits('123456789012345678901234567', XDAI_DECIMALS, 2), '123456789.01');
+    assert.throws(() => formatRoundedUnits('01', XDAI_DECIMALS, 2), /base units/);
   });
 
   it('prints and reads back the same base units', () => {

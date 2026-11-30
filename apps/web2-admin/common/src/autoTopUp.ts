@@ -60,6 +60,9 @@ export const NODE_GAS_FUND_WEI = '10000000000000000';
  */
 export const AUTO_TOPUP_GAS_WEI_PER_TOPUP = '1000000000000000';
 
+/** The decimals stamp auto top-up writes its amounts to, in its notices and on the Auto top-up tab: `0.19 xBZZ`. */
+export const AUTO_TOPUP_AMOUNT_PLACES = 2;
+
 /** 409: a stamp named for a mark is one the admin cannot top up, or one the manager does not list. */
 export const AUTO_TOPUP_NOT_MARKABLE_ERROR = 'not_markable';
 

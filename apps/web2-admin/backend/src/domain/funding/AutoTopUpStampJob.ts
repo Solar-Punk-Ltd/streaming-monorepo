@@ -1,7 +1,5 @@
 import {
   AUTO_TOPUP_ONCE_PER_SECONDS,
-  formatBaseUnits,
-  XBZZ_DECIMALS,
   type FundingPostage,
   type FundingStampItem,
   type StampTopUpItemRequest,
@@ -25,7 +23,7 @@ import {
   type AutoTopUpStampReading,
   type ReadyStamp,
 } from './autoTopUpReadings.js';
-import { shortBatchId, topUpFailedWarningText } from './autoTopUpTexts.js';
+import { shortBatchId, topUpFailedWarningText, xbzzText } from './autoTopUpTexts.js';
 import type { FundingStampService } from './FundingStampService.js';
 import type { StampAutoTopUpStore } from './StampAutoTopUpStore.js';
 
@@ -225,7 +223,7 @@ export class AutoTopUpStampJob implements AutoTopUpJobRunner {
     }
     const asked = run.items.map((item) => {
       const stamp = due.find((reading) => reading.batch.batchId.toLowerCase() === item.batchId)!;
-      return `${shortBatchId(item.batchId)} by ${item.days} day${item.days === 1 ? '' : 's'} for ${formatBaseUnits(stamp.plan.costPlur, XBZZ_DECIMALS)} xBZZ`;
+      return `${shortBatchId(item.batchId)} by ${item.days} day${item.days === 1 ? '' : 's'} for ${xbzzText(stamp.plan.costPlur)}`;
     });
     return { ok, outcome: [`Asked to top up ${asked.join('; ')}.`, ...notes].join(' ') };
   }
