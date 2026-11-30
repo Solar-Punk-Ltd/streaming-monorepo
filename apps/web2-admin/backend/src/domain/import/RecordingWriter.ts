@@ -53,7 +53,8 @@ const OWNER = /^[0-9a-f]{40}$/;
  * written" and "The job", is the design. Two calls, as the job's states go:
  *
  * - {@link postQuality}, in `writing`: a quality's segments, in order, under the quality's tag. Each reference the
- *   node answers goes into the ledger, and the quality's `posts` counts every post under its tag.
+ *   node answers goes into the ledger, and the quality's `posts` counts every post under its tag: where the posting
+ *   carries on, and nothing the tag's `split`, which counts chunks, is held against.
  * - {@link writePlaylists}, in `verifying`, once every quality is on Swarm: each quality's recording playlist into slot
  *   0 of its feed, then, for a ladder, the master into slot 0 of the stream's own feed. In a ladder every quality gives
  *   segment n the top quality's length and date, the quality at position 0, with its own reference.
@@ -176,7 +177,17 @@ export class RecordingWriter {
         written.push({ name: quality.name, feedTopic, address });
         continue;
       }
-      const address = await this.post(target, imported.id, quality.name, tagUid, feedTopic, text, posts, signal);
+      const address = await this.post(
+        target,
+        imported.id,
+        imported.feed_owner,
+        quality.name,
+        tagUid,
+        feedTopic,
+        text,
+        posts,
+        signal,
+      );
       await this.store.saveQuality(imported.id, quality.name, { manifestIndex: RECORDING_SLOT });
       written.push({ name: quality.name, feedTopic, address });
     }
@@ -184,14 +195,28 @@ export class RecordingWriter {
 
     signal.throwIfAborted();
     // The master goes under the top quality's tag, and counts among its posts.
-    const address = await this.post(target, imported.id, top.name, taggedOf(top), streamTopic, master, posts, signal);
+    const address = await this.post(
+      target,
+      imported.id,
+      imported.feed_owner,
+      top.name,
+      taggedOf(top),
+      streamTopic,
+      master,
+      posts,
+      signal,
+    );
     return { manifestIndex: RECORDING_SLOT, qualities: written, master: { address } };
   }
 
-  /** One playlist into slot 0 of `topic`, counted among the posts of the quality whose tag it carries. */
+  /**
+   * One playlist into slot 0 of `owner`'s feed `topic`, counted among the posts of the quality whose tag it carries.
+   * The owner is the import's `feed_owner`, the stream's owner, which the master's `swarm://` lines name as well.
+   */
   private async post(
     target: ImportTarget,
     importId: string,
+    owner: string,
     quality: string,
     tagUid: number,
     topic: string,
@@ -204,7 +229,7 @@ export class RecordingWriter {
       target.beeApiUrl,
       target.batchId,
       tagUid,
-      { topic, index: RECORDING_SLOT },
+      { owner, topic, index: RECORDING_SLOT },
       text,
       signal,
     );

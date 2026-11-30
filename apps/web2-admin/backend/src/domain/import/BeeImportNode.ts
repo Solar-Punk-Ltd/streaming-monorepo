@@ -17,7 +17,8 @@ export const IMPORT_CALL_TIMEOUT_MS = 120_000;
  * {@link BeeArchiveNode}. Every post carries the tag and no `swarm-deferred-upload`.
  *
  * Refusals answer as the archive's do: `batch_full` (402), `tag_gone` (404 naming the tag), `batch_unusable` (any other
- * 404, or 422), `wrong_address` for a playlist stored anywhere but its slot, and `node` for a node that did not answer
+ * 404, or 422), `wrong_address` for a slot of another owner than the key signs as, refused before anything is posted,
+ * or for a playlist the node stored anywhere but its slot, and `node` for a node that did not answer
  * in {@link IMPORT_CALL_TIMEOUT_MS} or answered anything else. The caller's abort stays its own, and a segment file
  * that cannot be read is the file system's error, before anything is sent.
  */
@@ -75,6 +76,14 @@ export class BeeImportNode implements ImportNode {
     text: string,
     signal: AbortSignal,
   ): Promise<string> {
+    // A slot of another owner is one no reader of the stream looks at: refused before anything is posted.
+    const owner = slot.owner.toLowerCase();
+    if (owner !== this.owner) {
+      throw new ArchiveNodeError(
+        'wrong_address',
+        `The brand key signs as ${this.owner.slice(0, 8)}…, not as ${owner.slice(0, 8)}…, the owner of the slot.`,
+      );
+    }
     // Encoded here, as BeeFeedGateway does: bee-js decides between an inline payload and a wrapped one on `.length`,
     // which counts UTF-16 units for a string.
     const payload = new TextEncoder().encode(text);
@@ -87,7 +96,7 @@ export class BeeImportNode implements ImportNode {
     } catch (error) {
       throw refusalOf(error, signal, 'a playlist upload');
     }
-    const expected = feedSlotAddress(this.owner, slot.topic, slot.index);
+    const expected = feedSlotAddress(owner, slot.topic, slot.index);
     if (address !== expected) {
       throw new ArchiveNodeError(
         'wrong_address',

@@ -398,17 +398,60 @@ describe('RecordingWriter', () => {
     assert.equal(node.playlists, 0, 'no refusal wrote anything');
   });
 
+  it('writes every playlist under the import’s feed owner, and none when the key signs as another', async () => {
+    const job = await ladder();
+    await postAll(job);
+    const another = new BeeImportNode(`0x${randomBytes(32).toString('hex')}`).owner;
+    await assert.rejects(
+      writer.writePlaylists(target, { ...job.imported, feed_owner: another }, job.streamTopic, rowsOf(job), live()),
+      (error: unknown) => error instanceof ArchiveNodeError && error.problem === 'wrong_address',
+    );
+    assert.equal(bee.under(BATCH, 'soc').length, 0, 'no slot written');
+    assert.deepEqual(
+      rowsOf(job).map((row) => row.manifest_index),
+      [null, null],
+    );
+  });
+
   it('uses no slot but 0', () => {
     assert.equal(RECORDING_SLOT, 0);
   });
 });
 
 describe('BeeImportNode', () => {
+  it('refuses a slot of another owner than its key signs as, before the node sees any request', async () => {
+    const tagUid = await beeNode.createTag(bee.url, live());
+    const another = new BeeImportNode(`0x${randomBytes(32).toString('hex')}`).owner;
+    const requests = () => bee.uploads.length + bee.dataUploads.length + bee.tags.get(tagUid)!;
+    const before = requests();
+    for (const text of ['#EXTM3U\n', `#EXTM3U\n${'#EXTINF:2,\n'.repeat(600)}`]) {
+      await assert.rejects(
+        beeNode.postPlaylist(bee.url, BATCH, tagUid, { owner: another, topic: randomUUID(), index: 0 }, text, live()),
+        (error: unknown) => error instanceof ArchiveNodeError && error.problem === 'wrong_address',
+      );
+    }
+    assert.equal(requests(), before, 'no upload and nothing under the tag');
+  });
+
+  it('takes the owner in any case', async () => {
+    const tagUid = await beeNode.createTag(bee.url, live());
+    const slot = { owner: beeNode.owner.toUpperCase(), topic: randomUUID(), index: 0 };
+    const address = await beeNode.postPlaylist(bee.url, BATCH, tagUid, slot, '#EXTM3U\n', live());
+    assert.equal(address, feedSlotAddress(beeNode.owner, slot.topic, 0));
+  });
+
   it('refuses a playlist the node stored anywhere but its slot', async () => {
     const tagUid = await beeNode.createTag(bee.url, live());
     bee.answerSocAs = 'f'.repeat(64);
     await assert.rejects(
-      beeNode.postPlaylist(bee.url, BATCH, tagUid, { topic: randomUUID(), index: 0 }, '#EXTM3U\n', live()),
+      beeNode.postPlaylist(
+        bee.url,
+        BATCH,
+        tagUid,
+        { owner: beeNode.owner, topic: randomUUID(), index: 0 },
+        '#EXTM3U\n',
+        live(),
+      ),
       (error: unknown) => error instanceof ArchiveNodeError && error.problem === 'wrong_address',
     );
   });
@@ -438,7 +481,7 @@ describe('BeeImportNode', () => {
     const short = '#EXTM3U\n#EXT-X-VERSION:3\n';
     const long = `#EXTM3U\n${'#EXTINF:2,\n'.repeat(600)}`;
     for (const [index, text] of [short, long].entries()) {
-      const slot = { topic: randomUUID(), index: 0 };
+      const slot = { owner: beeNode.owner, topic: randomUUID(), index: 0 };
       const first = await beeNode.postPlaylist(
         bee.url,
         BATCH,
