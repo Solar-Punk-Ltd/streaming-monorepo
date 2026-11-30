@@ -57,9 +57,14 @@ export function isStateTransitionAllowed(from: StreamStatus, to: ReportedState, 
  * Whether a stream is open to its stage's uploader. The lookup of its ingest id, its state reports and its quality
  * reports all ask this one rule, so the three always agree: a stream the lookup answers is one whose reports are
  * taken. A stream is open while it is published, live or recorded. A test stream is open in every status it has, a
- * draft included, as long as it has a stage.
+ * draft included, as long as it has a stage. An upload stream is open in none: no uploader is answered about it,
+ * and none of its reports is taken.
  */
-export function isOpenToUploader(stream: Pick<StreamRow, 'status' | 'test' | 'stage_id'>): boolean {
+export function isOpenToUploader(
+  stream: Pick<StreamRow, 'status' | 'test' | 'stage_id'> & Partial<Pick<StreamRow, 'upload'>>,
+): boolean {
+  // No stage broadcasts an upload stream: the admin writes its recording itself.
+  if (stream.upload) return false;
   if (stream.test && stream.stage_id === null) return false;
   return isStateTransitionAllowed(stream.status, 'live', stream.test);
 }

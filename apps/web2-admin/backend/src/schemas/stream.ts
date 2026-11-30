@@ -1,5 +1,5 @@
 import { MEDIA_TYPES, STREAM_LIMITS, viewerUrlProblem, type MediaType } from '@streaming-monorepo/web2-admin-common';
-import { InferType, array, object, string } from 'yup';
+import { InferType, array, mixed, object, string } from 'yup';
 
 export const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
@@ -149,6 +149,34 @@ export const testStreamInputSchema = object({
     .transform((value: unknown) => (typeof value === 'string' ? value.toLowerCase() : value))
     .matches(UUID_RE, 'stageId must be a UUID'),
 }).noUnknown(true);
+
+/**
+ * An upload stream's form (`UploadStreamInput`): what any stream is created from, without a stage and a media type.
+ * A body that names a stage, or a media type other than video, is refused, so no client takes an upload stream for
+ * one a stage broadcasts.
+ */
+export const uploadStreamInputSchema = object({
+  title: string()
+    .required()
+    .trim()
+    .min(1)
+    .max(STREAM_LIMITS.TITLE_MAX, `title must be at most ${STREAM_LIMITS.TITLE_MAX} characters`),
+  description: string()
+    .required()
+    .trim()
+    .min(1)
+    .max(STREAM_LIMITS.DESCRIPTION_MAX, `description must be at most ${STREAM_LIMITS.DESCRIPTION_MAX} characters`),
+  tags: tagsField(),
+  scheduledStartTime: scheduledStartTimeField(),
+  stageId: mixed().test(
+    'no-stage',
+    'an upload stream takes no stage',
+    (value) => value === undefined || value === null,
+  ),
+  mediaType: mixed().test('video', 'an upload stream is video', (value) => value === undefined || value === 'video'),
+}).noUnknown(true);
+
+export type UploadStreamInputBody = InferType<typeof uploadStreamInputSchema>;
 
 /**
  * A test stream's viewer address (`ViewerUrlInput`): an http or https address, or null or an empty one to clear it.

@@ -25,6 +25,7 @@ import {
   StreamLiveError,
   StreamNotFoundError,
   TestStreamError,
+  UploadStreamError,
 } from './errors/index.js';
 import {
   buildFeedEntry,
@@ -729,7 +730,12 @@ export class PublishService {
     // broadcast on. A stream that is on the catalogue already is republished
     // as it is: one published before stages existed has none, and cannot be
     // given one until it is unpublished.
-    if (before.status === 'draft' && before.stage_id === null) throw new StageRequiredError(id);
+    //
+    // An upload stream has no stage and never takes one: the admin writes its recording itself, signed as the row's
+    // owner, the brand key's address. It goes on the catalogue once an import has given it that recording, as the
+    // recording, and is refused until then.
+    if (before.upload && before.manifest_index === null) throw new UploadStreamError(id, 'publish');
+    if (before.status === 'draft' && before.stage_id === null && !before.upload) throw new StageRequiredError(id);
     // A draft goes on the catalogue only on a stage that still takes streams:
     // the manager may have retired it since it was picked. A draft that holds
     // a recording is listed as that recording, which needs no broadcast, and
@@ -1094,7 +1100,10 @@ export class PublishService {
       // may have taken its stage away.
       const current = await this.streams.findById(before.id);
       if (!current) throw new StreamNotFoundError(before.id);
-      if (draftNeedsStage && current.status === 'draft' && current.stage_id === null) {
+      if (draftNeedsStage && current.upload && current.manifest_index === null) {
+        throw new UploadStreamError(before.id, 'publish');
+      }
+      if (draftNeedsStage && current.status === 'draft' && current.stage_id === null && !current.upload) {
         throw new StageRequiredError(before.id);
       }
       // The claim takes a draft that holds a recording only while its stage

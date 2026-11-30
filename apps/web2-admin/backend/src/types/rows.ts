@@ -106,6 +106,11 @@ export interface StreamRow {
    */
   test: boolean;
   /**
+   * True on an upload stream (migration 038), one created to hold an uploaded video: the insert sets it and nothing
+   * changes it. Such a row has no stage and is never live. Its owner is the brand key's address.
+   */
+  upload: boolean;
+  /**
    * A test stream's order number (migration 032): how many of the uploader's reports the admin has stored for it. It
    * is answered where a listed stream's report answers the catalogue slot it wrote, and names no slot. Zero on every
    * other row.

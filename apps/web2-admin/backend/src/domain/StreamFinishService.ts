@@ -5,7 +5,13 @@ import { getErrorMessage } from '../utils/errorUtils.js';
 
 import { describeActor, describeStream, type Actor } from './actor.js';
 import { recordAudit, type AuditLog } from './AuditLog.js';
-import { StreamFinishedError, StreamLiveError, StreamNotFoundError, StreamNotStartedError } from './errors/index.js';
+import {
+  StreamFinishedError,
+  StreamLiveError,
+  StreamNotFoundError,
+  StreamNotStartedError,
+  UploadStreamError,
+} from './errors/index.js';
 import { Logger } from './Logger.js';
 import { newPublishKey } from './StreamService.js';
 
@@ -26,12 +32,14 @@ export const RESTART_WINDOW_ACTOR: Actor = { kind: 'system', reason: 'restart wi
 /**
  * Until when a stream can go live again on its current key: `ended_at` plus the restart window, only while the stream
  * is recorded (`vod`) and not finished. Null otherwise, and for a `vod` with no `ended_at`, which counts as ended long
- * ago and is finished by the next sweep. A time already past means the same.
+ * ago and is finished by the next sweep. A time already past means the same. Null for an upload stream in every
+ * status: no encoder comes back to it, so it has no restart window.
  */
 export function restartUntilOf(
-  row: Pick<StreamRow, 'status' | 'ended_at' | 'finished_at'>,
+  row: Pick<StreamRow, 'status' | 'ended_at' | 'finished_at'> & Partial<Pick<StreamRow, 'upload'>>,
   windowMinutes: number,
 ): Date | null {
+  if (row.upload) return null;
   if (row.status !== 'vod' || row.finished_at || !row.ended_at) return null;
   return new Date(row.ended_at.getTime() + windowMinutes * 60_000);
 }
@@ -90,6 +98,9 @@ export class StreamFinishService {
     if (!finished) {
       const current = await this.streams.findById(id);
       if (!current) throw new StreamNotFoundError(id);
+      // No encoder connects to an upload stream, so it has no broadcast to finish. The statement leaves such a row
+      // alone, and the sweep's two statements do as well.
+      if (current.upload) throw new UploadStreamError(id, 'key');
       if (current.status === 'live') throw new StreamLiveError(id);
       if (current.status !== 'vod') throw new StreamNotStartedError(id);
       throw new StreamFinishedError(id);
