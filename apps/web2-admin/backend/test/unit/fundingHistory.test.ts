@@ -299,6 +299,71 @@ describe("the notices' source", () => {
     ]);
   });
 
+  describe("on a cursor on another source's line at the moment of some notices", () => {
+    const T = new Date(AT);
+    const BEFORE = new Date(T.getTime() - 1000);
+    const LATER = new Date(T.getTime() + 1000);
+    // Two notices at T, and one a second either side of it.
+    const rows = () => [
+      noticeRow('1', BEFORE.toISOString()),
+      noticeRow('2', AT),
+      noticeRow('3', AT),
+      noticeRow('4', LATER.toISOString()),
+    ];
+    // As text, notice: sorts after these sources' ids and before those.
+    const SORT_BEFORE = ['audit:17', 'archive-purchase:0b6c6f2e-6d8e-4c3a-9d55-4b9f0f3d1a11'];
+    const SORT_AFTER = [
+      'purchase:0b6c6f2e-6d8e-4c3a-9d55-4b9f0f3d1a11',
+      'stamp:0b6c6f2e-6d8e-4c3a-9d55-4b9f0f3d1a11',
+      'transfer:0b6c6f2e-6d8e-4c3a-9d55-4b9f0f3d1a11',
+    ];
+
+    async function read(order: 'newest' | 'oldest', id: string) {
+      const store = new FakeSentNotices(rows());
+      const found = await new SentNoticeHistory(store).lines(sourceQuery({ order, after: { at: T, id } }));
+      return { asked: store.queries[0].after, ids: found.map((line) => line.id) };
+    }
+
+    it('newest first, leaves every notice of that moment still to come after a line that sorts after them', async () => {
+      for (const id of SORT_AFTER) {
+        assert.deepEqual(
+          await read('newest', id),
+          {
+            asked: { at: T, id: '9223372036854775807' },
+            ids: [noticeLineId('3'), noticeLineId('2'), noticeLineId('1')],
+          },
+          id,
+        );
+      }
+    });
+
+    it('newest first, leaves none of them after a line that sorts before them', async () => {
+      for (const id of SORT_BEFORE) {
+        assert.deepEqual(await read('newest', id), { asked: { at: T, id: '0' }, ids: [noticeLineId('1')] }, id);
+      }
+    });
+
+    it('oldest first, leaves none of them after a line that sorts after them', async () => {
+      for (const id of SORT_AFTER) {
+        assert.deepEqual(
+          await read('oldest', id),
+          { asked: { at: T, id: '9223372036854775807' }, ids: [noticeLineId('4')] },
+          id,
+        );
+      }
+    });
+
+    it('oldest first, leaves every one of them still to come after a line that sorts before them', async () => {
+      for (const id of SORT_BEFORE) {
+        assert.deepEqual(
+          await read('oldest', id),
+          { asked: { at: T, id: '0' }, ids: [noticeLineId('2'), noticeLineId('3'), noticeLineId('4')] },
+          id,
+        );
+      }
+    });
+  });
+
   it("keeps the notices of a moment on their side of another source's line, newest and oldest", async () => {
     // At one moment: audit:1 < notice:… < transfer:x, as text.
     const store = new FakeSentNotices([noticeRow('5', AT)]);
