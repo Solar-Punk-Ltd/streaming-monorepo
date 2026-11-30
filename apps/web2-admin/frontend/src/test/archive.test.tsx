@@ -34,6 +34,7 @@ import {
   mockFetch,
   renderWithProviders,
   type Route as MockRoute,
+  waitForPageHandedBack,
 } from './helpers';
 
 const { CHOICE } = vi.hoisted(() => ({
@@ -821,6 +822,7 @@ describe('the archive panel', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'buy a new archive stamp' })).not.toBeInTheDocument(),
     );
+    await waitForPageHandedBack();
     const panel = screen.getByRole('dialog', { name: 'Archive of “Opening keynote”' });
     expect(
       within(panel).getByText("Buying the archive stamp: the catalogue node's transaction is not mined yet."),
@@ -897,6 +899,7 @@ describe('the archive panel', () => {
     expect(within(ask).getByText(CANCEL_ARCHIVE_PROMPT)).toBeInTheDocument();
     fireEvent.click(within(ask).getByRole('button', { name: 'Keep it' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cancel the archive?' })).not.toBeInTheDocument());
+    await waitForPageHandedBack();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Cancel archive' }));

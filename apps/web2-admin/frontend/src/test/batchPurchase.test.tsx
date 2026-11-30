@@ -37,7 +37,7 @@ import {
   makeStampView,
   THIRTY_DAYS_DEPTH_20,
 } from './fundingFixtures';
-import { jsonError, jsonOk, mockFetch, renderWithProviders } from './helpers';
+import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
 
 const FUNDING = '/api/funding';
 const ARCHIVE_STAMPS = '/api/archive/stamps';
@@ -435,6 +435,7 @@ describe('Buy new on the Stamps tab', () => {
     await waitFor(() => expect(callsTo(fetchMock, RESTART, 'POST')).toHaveLength(1));
     expect(bodyOf(fetchMock, RESTART)).toEqual({ stageId: 'st-1' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitForPageHandedBack();
 
     fireEvent.click(lines.getByRole('button', { name: 'Check again' }));
     await waitFor(() => expect(callsTo(fetchMock, CHECK, 'POST')).toHaveLength(1));

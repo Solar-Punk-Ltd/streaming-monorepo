@@ -7,7 +7,15 @@ import { AppShell } from '../components/AppShell';
 import { SAVED_SECRET_MASK } from '../components/notifications/ChannelCard';
 import { formatAgo } from '../dateUtil';
 import { NotificationsPage } from '../pages/NotificationsPage';
-import { jsonError, jsonOk, makeUser, mockFetch, renderWithProviders, type Route } from './helpers';
+import {
+  jsonError,
+  jsonOk,
+  makeUser,
+  mockFetch,
+  renderWithProviders,
+  type Route,
+  waitForPageHandedBack,
+} from './helpers';
 import { makeNotificationsView, savedEmail, savedTelegram, unsavedChannel } from './notificationFixtures';
 
 vi.mock('../auth', () => ({ useAuth: () => ({ user: makeUser({ username: 'ada' }), logOut: vi.fn() }) }));
@@ -222,6 +230,7 @@ describe('the Notifications page', () => {
     fireEvent.change(dialog.getByLabelText('Your password'), { target: { value: 'right' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitForPageHandedBack();
 
     const settings = {
       provider: 'brevo',
@@ -263,6 +272,7 @@ describe('the Notifications page', () => {
     fireEvent.change(dialog.getByLabelText('Your password'), { target: { value: 'right' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitForPageHandedBack();
 
     expect(bodiesOf(fetchMock, TELEGRAM, 'PUT')).toEqual([
       { password: 'right', settings: { chatId: '@streamalerts' }, secret: null },

@@ -1,6 +1,6 @@
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
-import { render, type RenderResult } from '@testing-library/react';
+import { render, waitFor, type RenderResult } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { vi } from 'vitest';
 import type { ReactNode } from 'react';
@@ -75,6 +75,30 @@ export function mockFetch(routes: Route[]) {
   });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
+}
+
+/**
+ * Whether a modal that is gone still hides the page. MUI's Modal, under a Dialog, a Menu or a Popover, marks every
+ * other child of body aria-hidden while it is open; a modal opened over another hides that one's root too. When it
+ * closes it leaves the DOM first, and lifts aria-hidden in an effect that runs after. So with no modal open no child of
+ * body is hidden, and with one still open its own root is not.
+ */
+function pageStillHidden(): boolean {
+  const roots = document.querySelectorAll('body > .MuiModal-root');
+  const top = roots[roots.length - 1];
+  if (top) return top.getAttribute('aria-hidden') === 'true';
+  return [...document.body.children].some((child) => child.getAttribute('aria-hidden') === 'true');
+}
+
+/**
+ * Waits until a closed modal has handed the page back, after the test saw the modal go. Until then a role query finds
+ * nothing behind it, and an absence check passes for the wrong reason; text and label queries do not look at
+ * aria-hidden. On a fast machine the hand-back is usually done by the time the test reads, on a slow runner not.
+ */
+export async function waitForPageHandedBack(): Promise<void> {
+  await waitFor(() => {
+    if (pageStillHidden()) throw new Error('A closed modal still hides the page from role queries.');
+  });
 }
 
 /** A fetch that never settles, for asserting loading states. */

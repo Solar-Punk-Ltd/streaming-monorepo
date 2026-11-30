@@ -23,6 +23,7 @@ import {
   mockFetch,
   renderWithProviders,
   type Route as MockRoute,
+  waitForPageHandedBack,
 } from './helpers';
 
 const ID = '7d3c0e5a-2a8b-4f61-9c1e-3b2a1f0e9d8c';
@@ -511,6 +512,7 @@ describe('exporting a recording', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep it' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitForPageHandedBack();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
     expect(screen.getByRole('region', { name: 'downloaded file' })).toBeInTheDocument();
   });
@@ -574,6 +576,7 @@ describe('exporting a recording', () => {
     // The question stays open, as the panel's does, and the card is still there behind it.
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Keep it' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitForPageHandedBack();
     expect(screen.getByRole('region', { name: 'downloaded file' })).toBeInTheDocument();
   });
 });

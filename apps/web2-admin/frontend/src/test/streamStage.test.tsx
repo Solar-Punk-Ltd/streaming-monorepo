@@ -7,7 +7,15 @@ import { NO_STAGE_FOR_RECORDING } from '../components/stages/StageField';
 import { STAGE_LOCKED } from '../errors';
 import { FIRST_STAGE_IS_FINAL, StreamFormPage } from '../pages/StreamFormPage';
 import { StreamsPage } from '../pages/StreamsPage';
-import { MAIN_STAGE_ID, jsonOk, makeStage, makeStream, mockFetch, renderWithProviders } from './helpers';
+import {
+  MAIN_STAGE_ID,
+  jsonOk,
+  makeStage,
+  makeStream,
+  mockFetch,
+  renderWithProviders,
+  waitForPageHandedBack,
+} from './helpers';
 
 const SECOND_STAGE_ID = '8c3f5d1b-4e5f-4061-9c73-3d4e5f607182';
 const RETIRED_STAGE_ID = '6a1d3b9f-2c3d-4e4f-9a51-1b2c3d4e5f60';
@@ -255,6 +263,7 @@ describe('the stream form stage picker', () => {
     expect(dialog).toHaveTextContent('Save with Main stage?');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitForPageHandedBack();
     expect(sent).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Update Stream' }));

@@ -16,6 +16,7 @@ import {
   mockFetch,
   type Route as MockRoute,
   renderWithProviders,
+  waitForPageHandedBack,
 } from './helpers';
 
 const ID = 'stream-under-test';
@@ -503,6 +504,7 @@ describe('StreamDetailsPage', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+    await waitForPageHandedBack();
     expect(screen.getByText('Manifest index')).toBeInTheDocument();
     expect(screen.getByText('412')).toBeInTheDocument();
     expect(screen.getByText('Duration')).toBeInTheDocument();
@@ -661,6 +663,7 @@ describe('StreamDetailsPage', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+    await waitForPageHandedBack();
     expect(screen.getByRole('button', { name: 'Finalize' })).toBeDisabled();
 
     // The new key comes from the answer, so the page reads nothing again.
