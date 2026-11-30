@@ -49,6 +49,7 @@ describe('the Auto top-up tab', () => {
       'Stamps',
       'Chequebooks',
       'Auto top-up',
+      'History',
     ]);
     await screen.findByText(/^Balances as the manager read them/);
   });

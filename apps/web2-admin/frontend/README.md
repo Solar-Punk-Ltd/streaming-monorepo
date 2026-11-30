@@ -425,7 +425,7 @@ once the manager's admin link points at this admin.
 
 ### Funding, `#/funding`
 
-Four tabs. Each keeps what is ticked and typed in it while the page stays open, and reads the
+Five tabs. Each keeps what is ticked and typed in it while the page stays open, and reads the
 view again when it is shown. Without the manager's funding settings, the page says funding is not
 set up. What the API does behind each tab is in the backend's [Funding](../backend/README.md#funding).
 
@@ -615,6 +615,24 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
   is rounded half up to two decimals, as the notices write them (the common
   `AUTO_TOPUP_AMOUNT_PLACES`), and one above zero that rounds to nothing reads `<0.01`. The
   numbers' fields keep the exact amounts typed.
+
+**History** lists every funding action taken through the admin, by a user or by Auto top-up
+(`docs/architecture/funding-history.md`). It reads `GET /api/funding/history` a page at a time
+(`components/funding/HistoryTab.tsx`), the newest first.
+
+- A line per action: when, what, the node and the stamp, the amount, who, and the result, with the
+  reason in red beside a failed one. A line with a transaction links to it on the block explorer the
+  Balance tab links to; one without shows no link. Amounts are exact, xBZZ with 16 decimals and xDAI
+  with 18.
+- Details opens a line under it: a send's address, state and block; a purchase's terms and its steps;
+  a top-up's days, a dilution's depths and a chequebook move's target; the numbers a settings save
+  changed, before and after; the stamps a mark was put on or taken off; a job paused or resumed; how
+  Run jobs now went; a notice's channel, title, text and tries; a test notice's channel.
+- Filters: the action groups and the results, any number of each with none meaning all, From and To
+  as whole days in the browser's time zone, and Newest first or Oldest first. A change reads the
+  first page again, with the query the common `fundingHistorySearch` writes; To before From reads
+  nothing and says so. Show more reads the page after the last one shown with its `nextCursor`.
+- When the history cannot be read, the tab says why with Retry.
 
 ### Notifications, `#/notifications`
 

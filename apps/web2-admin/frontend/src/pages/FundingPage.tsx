@@ -8,17 +8,19 @@ import type { Drafts } from '../components/funding/balance';
 import { FIRST_CHEQUEBOOK_SELECTION, type ChequebookSelection } from '../components/funding/chequebooks';
 import { ChequebooksTab } from '../components/funding/ChequebooksTab';
 import { FundingWizard } from '../components/funding/FundingWizard';
+import { HistoryTab } from '../components/funding/HistoryTab';
 import { FIRST_STAMP_SELECTION, type StampSelection } from '../components/funding/stamps';
 import { StampsTab } from '../components/funding/StampsTab';
 import type { FundingWizardRequest } from '../components/funding/wizard';
 
-type FundingTab = 'balance' | 'stamps' | 'chequebooks' | 'autotopup';
+type FundingTab = 'balance' | 'stamps' | 'chequebooks' | 'autotopup' | 'history';
 
 /**
  * Funding: keeping the brand's stages alive from the admin. The Balance tab funds the node wallets from the brand
  * wallet, the Stamps tab tops up and dilutes the nodes' batches, and marks them for auto top-up, the Chequebooks tab
- * brings the nodes' chequebooks to a target, each node paying from its own wallet, and the Auto top-up tab holds the
- * settings of auto top-up and what its jobs are doing. Every operation goes through the manager.
+ * brings the nodes' chequebooks to a target, each node paying from its own wallet, the Auto top-up tab holds the
+ * settings of auto top-up and what its jobs are doing, and the History tab lists every funding action taken through
+ * the admin. Every operation goes through the manager.
  *
  * The tabs are drawn one at a time, so what each holds lives here, not in the tab: the Balance tab's ticks and amounts,
  * the Stamps tab's operation, days, steps and ticks, the Chequebooks tab's target and ticks, and the Auto top-up tab's
@@ -48,6 +50,7 @@ export function FundingPage() {
         <Tab value="stamps" label="Stamps" />
         <Tab value="chequebooks" label="Chequebooks" />
         <Tab value="autotopup" label="Auto top-up" />
+        <Tab value="history" label="History" />
       </Tabs>
       {tab === 'balance' ? <BalanceTab drafts={drafts} onDrafts={setDrafts} /> : null}
       {tab === 'stamps' ? <StampsTab selection={stamps} onSelection={setStamps} onWizard={setWizard} /> : null}
@@ -55,6 +58,7 @@ export function FundingPage() {
         <ChequebooksTab selection={chequebooks} onSelection={setChequebooks} onWizard={setWizard} />
       ) : null}
       {tab === 'autotopup' ? <AutoTopUpTab draft={autoTopUp} onDraft={setAutoTopUp} /> : null}
+      {tab === 'history' ? <HistoryTab /> : null}
       {wizard ? <FundingWizard request={wizard} onClose={() => setWizard(null)} /> : null}
     </Stack>
   );

@@ -5,7 +5,7 @@
  * of the API to click through every screen: cookie sessions, the seeded admin
  * user, stream CRUD, thumbnails, publish/unpublish against a fake feed, the
  * ingest details, the stages, the catalogue stamp and its move, the Funding
- * page's three tabs, the build line and the host's look.
+ * page's tabs with its history, the build line and the host's look.
  *
  * It is NOT the contract and never validates like yup does. Point the console
  * at it with these, from apps/web2-admin:
@@ -3075,6 +3075,255 @@ const server = createServer((req, res) => {
   });
 });
 
+/**
+ * The Funding page's History tab (docs/architecture/funding-history.md): a line of each kind, and 50 older sends so
+ * that the tab has a second page to read, each moment counted back from the mock's start. The cursor is the offset of
+ * the next line, which is the mock's own text: the API's is its own too.
+ */
+const HISTORY_GROUP_OF = {
+  wallet_send: 'wallet',
+  stamp_buy: 'buy',
+  stamp_topup: 'topup',
+  stamp_dilute: 'dilute',
+  chequebook_deposit: 'chequebook',
+  chequebook_withdraw: 'chequebook',
+  auto_topup_settings: 'auto_topup',
+  auto_topup_mark: 'auto_topup',
+  auto_topup_unmark: 'auto_topup',
+  auto_topup_job: 'auto_topup',
+  auto_topup_run: 'auto_topup',
+  notice: 'notification',
+  test_notice: 'notification',
+};
+
+function historyMoment(minutesAgo) {
+  return new Date(startedAt - minutesAgo * 60_000).toISOString();
+}
+
+function historyHash(byte) {
+  return `0x${byte.repeat(32)}`;
+}
+
+const HISTORY_SETTINGS_BEFORE = {
+  topUpUnderDays: 7,
+  topUpToDays: 14,
+  lookAheadDays: 1,
+  marginPercent: 10,
+  xdaiWarningWei: '100000000000000000',
+  dailyCeilingPlur: null,
+};
+
+const historyLines = (() => {
+  const operator = { kind: 'user', name: 'admin' };
+  const system = { kind: 'system', name: 'Auto top-up' };
+  const node = { id: 'mock-stage:360p', label: 'Mock stage 360p' };
+  const catalogue = { id: 'mock-catalogue', label: 'Catalogue node' };
+  const batch = historyHash('d1');
+  const base = { node: null, stamp: null, amount: null, actor: operator, result: 'done', reason: null, txHash: null };
+  const lines = [
+    {
+      ...base,
+      kind: 'wallet_send',
+      id: 'transfer:mock-1',
+      at: historyMoment(5),
+      node,
+      amount: { value: '250000000000000000', unit: 'xDAI' },
+      txHash: historyHash('ab'),
+      detail: { bulkId: 'mock-send-1', toAddress: `0x${'9a'.repeat(20)}`, state: 'confirmed', blockNumber: 41234567 },
+    },
+    {
+      ...base,
+      kind: 'stamp_buy',
+      id: 'purchase:mock-1',
+      at: historyMoment(15),
+      node: catalogue,
+      stamp: { batchId: historyHash('c1'), label: null },
+      amount: { value: '12500000000000000', unit: 'xBZZ' },
+      result: 'failed',
+      reason: 'The node holds too little xBZZ for the batch.',
+      detail: {
+        purpose: 'catalogue',
+        depth: 20,
+        days: 30,
+        immutable: true,
+        amountPerChunkPlur: '414720000',
+        replacesBatchId: historyHash('c0'),
+        state: 'failed',
+        steps: [
+          { at: historyMoment(15), text: 'Asked for.' },
+          { at: historyMoment(14), text: 'The purchase failed: the node holds too little xBZZ.' },
+        ],
+      },
+    },
+    {
+      ...base,
+      kind: 'stamp_topup',
+      id: 'stamp:mock-1',
+      at: historyMoment(25),
+      node,
+      stamp: { batchId: batch, label: null },
+      amount: { value: '3000000000000000', unit: 'xBZZ' },
+      actor: system,
+      result: 'pending',
+      txHash: historyHash('ac'),
+      detail: { bulkId: 'mock-stamp-1', days: 7, amountPerChunkPlur: '96768000', depth: 22, state: 'submitted' },
+    },
+    {
+      ...base,
+      kind: 'stamp_dilute',
+      id: 'stamp:mock-2',
+      at: historyMoment(35),
+      node,
+      stamp: { batchId: batch, label: null },
+      txHash: historyHash('ad'),
+      detail: { bulkId: 'mock-stamp-2', fromDepth: 22, toDepth: 23, state: 'confirmed' },
+    },
+    {
+      ...base,
+      kind: 'chequebook_deposit',
+      id: 'chequebook:mock-1',
+      at: historyMoment(45),
+      node,
+      amount: { value: '10000000000000000', unit: 'xBZZ' },
+      result: 'unknown',
+      txHash: historyHash('ae'),
+      detail: {
+        bulkId: 'mock-cheque-1',
+        targetPlur: '20000000000000000',
+        availablePlur: '10000000000000000',
+        state: 'unknown',
+      },
+    },
+    {
+      ...base,
+      kind: 'chequebook_withdraw',
+      id: 'chequebook:mock-2',
+      at: historyMoment(55),
+      node: catalogue,
+      amount: { value: '5000000000000000', unit: 'xBZZ' },
+      txHash: historyHash('af'),
+      detail: {
+        bulkId: 'mock-cheque-2',
+        targetPlur: '10000000000000000',
+        availablePlur: '15000000000000000',
+        state: 'confirmed',
+      },
+    },
+    {
+      ...base,
+      kind: 'auto_topup_settings',
+      id: 'audit:mock-1',
+      at: historyMoment(65),
+      detail: {
+        before: HISTORY_SETTINGS_BEFORE,
+        after: { ...HISTORY_SETTINGS_BEFORE, topUpUnderDays: 10, marginPercent: 15 },
+        changed: ['topUpUnderDays', 'marginPercent'],
+      },
+    },
+    {
+      ...base,
+      kind: 'auto_topup_mark',
+      id: 'audit:mock-2',
+      at: historyMoment(75),
+      detail: {
+        stamps: [
+          { batchId: batch, nodeId: node.id },
+          { batchId: historyHash('e1'), nodeId: null },
+        ],
+      },
+    },
+    {
+      ...base,
+      kind: 'auto_topup_unmark',
+      id: 'audit:mock-3',
+      at: historyMoment(85),
+      node,
+      stamp: { batchId: batch, label: null },
+      detail: { stamps: [{ batchId: batch, nodeId: node.id }] },
+    },
+    {
+      ...base,
+      kind: 'auto_topup_job',
+      id: 'audit:mock-4',
+      at: historyMoment(95),
+      detail: { job: 'wallet', paused: true },
+    },
+    {
+      ...base,
+      kind: 'auto_topup_run',
+      id: 'audit:mock-5',
+      at: historyMoment(105),
+      result: 'failed',
+      reason: 'The manager could not be read.',
+      detail: { outcome: 'unread', jobs: [] },
+    },
+    {
+      ...base,
+      kind: 'notice',
+      id: 'notice:mock-1',
+      at: historyMoment(115),
+      actor: system,
+      detail: {
+        channel: 'telegram',
+        title: 'Stamp auto top-up: a top-up failed',
+        text: 'The catalogue batch could not be topped up.\nIt is tried again on the next tick.',
+        raisedAt: historyMoment(145),
+        attempts: 3,
+        firstAt: historyMoment(135),
+      },
+    },
+    { ...base, kind: 'test_notice', id: 'audit:mock-6', at: historyMoment(125), detail: { channel: 'email' } },
+  ];
+  for (let index = 0; index < 50; index += 1) {
+    lines.push({
+      ...base,
+      kind: 'wallet_send',
+      id: `transfer:mock-old-${index + 1}`,
+      at: historyMoment(24 * 60 * (index + 1)),
+      node,
+      amount: { value: '100000000000000000', unit: 'xDAI' },
+      txHash: historyHash((index % 10).toString(16).repeat(2)),
+      detail: {
+        bulkId: `mock-old-${index + 1}`,
+        toAddress: `0x${'9a'.repeat(20)}`,
+        state: 'confirmed',
+        blockNumber: 41200000 - index,
+      },
+    });
+  }
+  return lines;
+})();
+
+/** One page of the history for a query string, or the sentences of a 400, as the API answers them. */
+function fundingHistoryAnswer(params) {
+  const errors = [];
+  const listOf = (name, known) => {
+    const values = (params.get(name) ?? '').split(',').filter(Boolean);
+    for (const value of values) if (!known.includes(value)) errors.push(`${name} is one of: ${known.join(', ')}`);
+    return values;
+  };
+  const groups = listOf('group', ['wallet', 'buy', 'topup', 'dilute', 'chequebook', 'auto_topup', 'notification']);
+  const results = listOf('result', ['pending', 'done', 'failed', 'unknown']);
+  const from = params.get('from');
+  const to = params.get('to');
+  const order = params.get('order') ?? 'newest';
+  if (order !== 'newest' && order !== 'oldest') errors.push('order is newest or oldest');
+  const limit = Number(params.get('limit') ?? 50);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) errors.push('limit is a whole number from 1 to 200');
+  const offset = Number(params.get('cursor') ?? 0);
+  if (!Number.isInteger(offset) || offset < 0) errors.push('cursor is the nextCursor of the page before');
+  if (errors.length > 0) return { errors };
+
+  const matching = historyLines
+    .filter((line) => groups.length === 0 || groups.includes(HISTORY_GROUP_OF[line.kind]))
+    .filter((line) => results.length === 0 || results.includes(line.result))
+    .filter((line) => !from || line.at >= from)
+    .filter((line) => !to || line.at < to)
+    .sort((a, b) => (order === 'newest' ? b.at.localeCompare(a.at) : a.at.localeCompare(b.at)));
+  const lines = matching.slice(offset, offset + limit);
+  return { lines, nextCursor: offset + limit < matching.length ? String(offset + limit) : null };
+}
+
 async function handle(req, res) {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
@@ -3451,6 +3700,13 @@ async function handle(req, res) {
   }
 
   if (path === '/api/funding' && method === 'GET') return send(res, 200, fundingView());
+
+  if (path === '/api/funding/history' && method === 'GET') {
+    const answer = fundingHistoryAnswer(url.searchParams);
+    return answer.errors
+      ? send(res, 400, { error: 'validation_error', errors: answer.errors })
+      : send(res, 200, answer);
+  }
 
   if (path === '/api/archive/stamps' && method === 'GET') return send(res, 200, archiveStampsAnswer());
 

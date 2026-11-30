@@ -117,6 +117,13 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import {
+  FUNDING_HISTORY_PATH,
+  fundingHistorySearch,
+  type FundingHistoryQuery,
+  type FundingHistoryView,
+} from '@streaming-monorepo/web2-admin-common';
+
+import {
   NOTIFICATION_TEST_TOO_SOON_ERROR,
   NOTIFICATIONS_PATH,
   notificationChannelEnabledPath,
@@ -604,6 +611,16 @@ export function runAutoTopUpJobs(): Promise<AutoTopUpView> {
   return sendJson<AutoTopUpView>('POST', FUNDING_AUTO_TOPUP_RUN_PATH, undefined, {
     fallback: 'The jobs could not be run.',
   });
+}
+
+// --- funding history ---------------------------------------------------------
+
+/**
+ * One page of the History tab: the lines the filters and the order pick, and with `cursor` the page after the one
+ * whose `nextCursor` it is. The query string is the contract's own `fundingHistorySearch`.
+ */
+export function fetchFundingHistory(query: FundingHistoryQuery = {}): Promise<FundingHistoryView> {
+  return getJson<FundingHistoryView>(`${FUNDING_HISTORY_PATH}${fundingHistorySearch(query)}`);
 }
 
 // --- notifications ----------------------------------------------------------
