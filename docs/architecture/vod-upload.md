@@ -66,8 +66,10 @@ folder `EXPORT_DIR`.
   file's size above the share kept free. A larger file is refused with the largest size the server
   takes now. `IMPORT_MAX_BYTES` sets a lower limit when a host wants one.
 - **The folder.** The files live in `EXPORT_DIR/<import id>/`: the file as `upload`, and a folder of
-  segments per quality. No path is made from the file's own name. A folder named by an id that is
-  neither the export's nor the import's is deleted.
+  segments per quality. No path is made from the file's own name.
+- **Two sweeps, one rule.** The export and the import each sweep `EXPORT_DIR`, and each keeps the
+  folders named by the export's id and by the import's, so neither deletes the other's. Any other
+  folder named by an id is deleted.
 - **The widget.** Every signed-in user sees the import in the header of every page, as an export is
   seen, and every user can act on it.
 
@@ -203,8 +205,9 @@ user decides. The panel comes to front once per pause for the user who started i
   counts the chunks. A quality is on Swarm when the node has answered every post of it and the tag's
   `synced` and `seen` together equal its `split`. The import saves the `split` it reads after the
   last post. A later reading under it means the node lost count, and a tag the node no longer knows
-  cannot say what reached Swarm: either way the quality takes a new tag and is posted again from its
-  first segment, which costs pushes and no room. The count of posts the import keeps says where the
+  cannot say what reached Swarm: either way that quality alone starts over. Its tag, its counts, its
+  ledger and its slot are cleared, and it is cut and posted again from its first segment under a
+  new tag, which costs pushes and no room. The other qualities stay as they are. The count of posts the import keeps says where the
   posting carries on.
 - **Push window.** The import stops posting while a tag's `split` is more than
   `ARCHIVE_PUSH_WINDOW_CHUNKS` ahead of what reached Swarm, so the node's push queue stays short for
