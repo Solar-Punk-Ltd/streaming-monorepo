@@ -1,7 +1,6 @@
 import {
   XBZZ_DECIMALS,
   XDAI_DECIMALS,
-  type AutoTopUpJob,
   type AutoTopUpSettings,
   type FundingHistoryAmount,
   type FundingHistoryDetailByKind,
@@ -9,6 +8,7 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import { formatUnits } from './amounts';
+import { JOB_TITLES } from './autoTopUp';
 
 /** An amount of a line, exact, with its unit: xBZZ from PLUR with 16 decimals, xDAI from wei with 18. */
 export function historyAmountText(amount: FundingHistoryAmount): string {
@@ -76,12 +76,8 @@ export const PURCHASE_PURPOSE_NAMES: Readonly<Record<FundingHistoryDetailByKind[
   archive: 'An archive stamp',
 };
 
-/** What the history calls each job. */
-export const HISTORY_JOB_NAMES: Readonly<Record<AutoTopUpJob, string>> = {
-  alert: 'Alert job',
-  wallet: 'Wallet job',
-  stamp: 'Stamp job',
-};
+/** What the history calls each job: the Auto top-up tab's own titles. */
+export const HISTORY_JOB_NAMES = JOB_TITLES;
 
 /** How Run jobs now went, or the outcome as it came for one this console does not know. */
 export function runOutcomeText(outcome: string): string {
