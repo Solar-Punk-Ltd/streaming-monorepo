@@ -106,7 +106,7 @@ function mediaTypeToSave(stream: Stream): MediaType {
  * conversion cannot read is the same failure as an empty field rather than a
  * null quietly put on the wire.
  */
-function toInput(form: FormState): StreamInput | null {
+function toInput(form: FormState, { upload = false }: { upload?: boolean } = {}): StreamInput | null {
   const scheduledStartTime = dateTimeLocalValueToIso(form.scheduledStartTime);
   if (!scheduledStartTime) return null;
   return {
@@ -115,7 +115,8 @@ function toInput(form: FormState): StreamInput | null {
     tags: form.tags,
     mediaType: form.mediaType,
     scheduledStartTime,
-    stageId: form.stageId || null,
+    // An upload stream takes no stage: its save leaves the field out, which leaves the stream as it is.
+    ...(upload ? {} : { stageId: form.stageId || null }),
   };
 }
 
@@ -314,7 +315,10 @@ export function StreamFormPage() {
   const stageLock = stageLockOf(loaded);
   // A draft from before stages that holds a recording may be given a stage
   // once, and then keeps it: the recording lives under that stage's owner.
-  const firstStageIsFinal = loaded?.status === 'draft' && loaded.manifestIndex != null && loaded.stageId === null;
+  // An upload stream has no stage, and takes none: the form shows no stage picker for it.
+  const isUpload = loaded?.upload === true;
+  const firstStageIsFinal =
+    !isUpload && loaded?.status === 'draft' && loaded.manifestIndex != null && loaded.stageId === null;
   const chosenStage = stages?.find((stage) => stage.stageId === form.stageId) ?? null;
 
   const storedThumbnail = loaded?.hasThumbnail && !removeStored && !picked ? api.thumbnailUrl(loaded) : null;
@@ -380,7 +384,7 @@ export function StreamFormPage() {
       setError(invalid);
       return;
     }
-    const input = toInput(form);
+    const input = toInput(form, { upload: isUpload });
     if (!input) {
       setError(ERROR_MESSAGES.SCHEDULED_TIME_REQUIRED);
       return;
@@ -508,24 +512,26 @@ export function StreamFormPage() {
               OBS panel shows. The API refuses a move once the stream is
               published, and a publish of a draft with none.
             */}
-            <Stack spacing={1}>
-              <StageField
-                value={form.stageId}
-                onChange={(v) => set('stageId', v)}
-                stages={stages}
-                loadError={stagesError}
-                disabled={saving || stageLock !== null}
-                helperText={stageLock ?? undefined}
-                recordingOwner={firstStageIsFinal ? (loaded?.owner ?? null) : null}
-              />
-              {firstStageIsFinal ? <Alert severity="warning">{FIRST_STAGE_IS_FINAL}</Alert> : null}
-              {/*
+            {isUpload ? null : (
+              <Stack spacing={1}>
+                <StageField
+                  value={form.stageId}
+                  onChange={(v) => set('stageId', v)}
+                  stages={stages}
+                  loadError={stagesError}
+                  disabled={saving || stageLock !== null}
+                  helperText={stageLock ?? undefined}
+                  recordingOwner={firstStageIsFinal ? (loaded?.owner ?? null) : null}
+                />
+                {firstStageIsFinal ? <Alert severity="warning">{FIRST_STAGE_IS_FINAL}</Alert> : null}
+                {/*
                 Readiness is worth a word only while the operator can still
                 pick another stage. Once publishing or a recording has fixed
                 it, nothing on this form can act on it.
               */}
-              {chosenStage && stageLock === null ? <StageReadinessWarning stage={chosenStage} /> : null}
-            </Stack>
+                {chosenStage && stageLock === null ? <StageReadinessWarning stage={chosenStage} /> : null}
+              </Stack>
+            )}
 
             <Divider />
 

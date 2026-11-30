@@ -230,6 +230,9 @@ is re-encoded. `MOCK_IMPORT` decides the import seeded at start:
 - `paused_file` and `paused_batch`: the seeded user's upload, paused on its file or on its stamp.
 - `done`: a finished upload, in the header until it is closed.
 
+An upload stream refuses what the API refuses, with 409 `upload_stream`: its OBS details, Rotate key
+and Finish, a stage in an edit, and a publish while it holds no video.
+
 With the default `MOCK_EXPORT` an export runs at start, and the upload panel says so and starts
 nothing until it is done: set `MOCK_EXPORT=off` to start one at once.
 
@@ -400,6 +403,15 @@ the address is not read.
   broadcasts at once and the two share its transcoding and upload, so the note is information and
   blocks nothing. The page reads `GET /api/streams` for it, and a list that cannot be read leaves
   the note out.
+
+#### An upload stream's page
+
+An upload stream (`docs/architecture/vod-upload.md`) has no stage, no key and no encoder. Its page
+reads no OBS details and shows none, nor Finalize or Test this setup, and its stage reads "None: an
+uploaded video". Where a broadcast stream shows its OBS details, it shows Upload while it holds no
+video, and where its upload stands while one runs. Publish stays disabled until it holds its video,
+with the sentence the API refuses it with; then it is published as any recording, with no stage.
+Its edit form has no stage picker, and a save sends no stage.
 
 #### A test stream's page
 
@@ -744,9 +756,11 @@ export and the archive, and every signed-in user sees it (`docs/architecture/vod
 
 - **The panel.** Upload a video on the Streams page opens it for a new upload stream: a title, the
   file, the qualities and the archive stamp. On an upload stream's page, Upload opens it for that
-  stream while it holds no recording. The file's own quality is always ticked; a quality above the
-  file's is dropped by the check. The stamp picker shows each writable stamp's room, and a stamp
-  without the room the file and the qualities are estimated to take cannot be picked. While an
+  stream while it holds no recording. The file's own quality is always ticked; which lower ones are
+  made depends on the file's picture size, as the check drops a quality above the file's. The stamp
+  picker shows each writable stamp's room, and a stamp without the room the file and the qualities
+  are estimated to take cannot be picked; the estimate says it is one, and the import checks the
+  room again before it writes each quality. While an
   export or an archive holds the place, the panel names it, and Start upload stays disabled. When
   an exported file is kept on the server, the panel says a start deletes it, and the start asks
   first.

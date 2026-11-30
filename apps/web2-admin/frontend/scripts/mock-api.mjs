@@ -3411,6 +3411,17 @@ function importOptions(row, user) {
   };
 }
 
+const UPLOAD_STREAM_REFUSALS = {
+  stage: 'An uploaded video has no stage: the admin writes it to Swarm itself.',
+  key: 'No encoder connects to an uploaded video, so it has no key to change and no broadcast to finish.',
+  publish: 'Upload the video first. The stream is published once it holds its recording.',
+};
+
+/** The 409 an upload stream answers an action it never takes with, as the API's `upload_stream` body is. */
+function uploadStreamRefusal(res, action) {
+  return send(res, 409, { error: 'upload_stream', action, message: UPLOAD_STREAM_REFUSALS[action] });
+}
+
 /** An upload stream: a draft with the upload mark, a video with no stage, which takes an import. */
 function newUploadStream(input) {
   const row = newStream({ ...input, mediaType: 'video', stageId: null });
@@ -4222,6 +4233,9 @@ async function handle(req, res) {
     if (typeof input.title !== 'string' || input.title.trim() === '') {
       return send(res, 400, { error: 'validation_error', errors: ['A title is required.'] });
     }
+    if (input.stageId != null || (input.mediaType !== undefined && input.mediaType !== 'video')) {
+      return send(res, 400, { error: 'validation_error', errors: ['An upload stream has no stage, and is a video.'] });
+    }
     const row = newUploadStream(input);
     return send(res, 201, publicStream(row));
   }
@@ -4364,9 +4378,19 @@ async function handle(req, res) {
     return send(res, 200, archiveJobOptions(row, user));
   }
 
+  // What an upload stream refuses, each with 409 `upload_stream`: no encoder connects to it, and it is published
+  // only once it holds its recording.
+  if (row.upload) {
+    const keyed = (sub === '/ingest/rotate-key' || sub === '/finish') && method === 'POST';
+    if (keyed || (sub === '/ingest' && method === 'GET')) return uploadStreamRefusal(res, 'key');
+    if (sub === '/publish' && method === 'POST' && row.manifestIndex === null)
+      return uploadStreamRefusal(res, 'publish');
+  }
+
   if (sub === '' && method === 'PUT') {
     if (row.status === 'publishing') return send(res, 409, { error: 'stream_busy' });
     const input = await readJson(req);
+    if (row.upload && input.stageId) return uploadStreamRefusal(res, 'stage');
     // The API's stage rules, without the race it also guards against.
     if (input.stageId !== undefined && input.stageId !== row.stageId) {
       if (row.status !== 'draft') {
@@ -4445,7 +4469,7 @@ async function handle(req, res) {
     if (row.status === 'publishing') {
       return send(res, 409, { error: 'stream_busy' });
     }
-    if (row.status === 'draft' && !row.stageId) {
+    if (row.status === 'draft' && !row.stageId && !row.upload) {
       return send(res, 409, {
         error: 'stage_required',
         id: row.id,

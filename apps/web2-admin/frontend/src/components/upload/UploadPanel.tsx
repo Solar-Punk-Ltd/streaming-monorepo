@@ -187,7 +187,7 @@ function StampField({
       helperText={
         needed === null
           ? 'The video is written to Swarm under this stamp.'
-          : `The video is written to Swarm under this stamp, about ${formatBytes(needed * 4096)} of its room with what is chosen.`
+          : `The video is written to Swarm under this stamp. An estimate of the room it takes with what is chosen: about ${formatBytes(needed * 4096)}. The room is checked again before each quality is written.`
       }
     >
       <option value="" disabled>
@@ -346,7 +346,8 @@ function StartView({ streamId, onClose }: { streamId: string | null; onClose: ()
               ))}
             </FormGroup>
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              A quality above the file’s own is left out once the file is checked: no quality is scaled up.
+              Which lower qualities are made depends on the file’s picture size: one above the file’s own is left out
+              once the file is checked, as no quality is scaled up.
             </Typography>
           </Box>
           <StampField
