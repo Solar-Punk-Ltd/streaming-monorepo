@@ -101,7 +101,8 @@ interface RunningJob {
   promise: Promise<void>;
 }
 
-const statfsSpace: DiskSpace = {
+/** The room on the disk that holds a folder, as statfs reads it. The import reads the disk with it too. */
+export const statfsSpace: DiskSpace = {
   async space(dir: string): Promise<{ free: number; total: number }> {
     const stats = await statfs(dir);
     return { free: Number(stats.bavail) * Number(stats.bsize), total: Number(stats.blocks) * Number(stats.bsize) };

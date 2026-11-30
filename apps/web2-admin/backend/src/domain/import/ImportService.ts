@@ -29,7 +29,7 @@ import { ArchiveNodeError } from '../archive/ArchiveNode.js';
 import { recordAudit, type AuditAction, type AuditLog } from '../AuditLog.js';
 import { withoutCatalogueNode } from '../catalogueNodeText.js';
 import { ImportNotFoundError, ImportRefusedError, StreamNotFoundError } from '../errors/index.js';
-import { formatBytes, type DiskSpace } from '../export/ExportService.js';
+import { formatBytes, statfsSpace, type DiskSpace } from '../export/ExportService.js';
 import { Logger } from '../Logger.js';
 import {
   IMPORT_SEGMENT_SETTINGS,
@@ -158,6 +158,7 @@ export interface ImportServiceOptions {
   progressSaveMs?: number;
   /** The share of the disk the import keeps free, a tenth unless set. */
   keepFreeFraction?: number;
+  /** How the room on the disk is read: statfs on `dir` unless set, as the export reads it. */
   disk?: DiskSpace;
   now?: () => Date;
   /** The server's measure of the parts arriving, from the part of the import that receives them. */
@@ -341,6 +342,7 @@ export class ImportService {
   private readonly fundsCheckMs: number;
   private readonly progressSaveMs: number;
   private readonly keepFreeFraction: number;
+  private readonly disk: DiskSpace;
   private readonly now: () => Date;
 
   constructor(
@@ -355,6 +357,7 @@ export class ImportService {
     this.fundsCheckMs = options.fundsCheckMs ?? DEFAULT_FUNDS_CHECK_MS;
     this.progressSaveMs = options.progressSaveMs ?? DEFAULT_PROGRESS_SAVE_MS;
     this.keepFreeFraction = options.keepFreeFraction ?? DEFAULT_KEEP_FREE_FRACTION;
+    this.disk = options.disk ?? statfsSpace;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -1131,8 +1134,7 @@ export class ImportService {
 
   /** Pauses unless the disk holds `bytes` more above the share it keeps free. */
   private async checkDisk(bytes: number, label: string): Promise<void> {
-    if (!this.options.disk) return;
-    const { free, total } = await this.options.disk.space(this.options.dir);
+    const { free, total } = await this.disk.space(this.options.dir);
     const keep = Math.round(total * this.keepFreeFraction);
     if (free - keep < bytes) {
       throw new ImportPause(
