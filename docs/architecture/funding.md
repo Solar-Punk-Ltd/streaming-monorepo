@@ -131,20 +131,29 @@ changes the amount, not when funding is asked for.
 
 An operation whose only problems are funding ones, a node short of xBZZ or holding no xDAI, keeps
 its button on: the Stamps tab's Top up or Dilute, the Chequebooks tab's Apply, and Buy new's Next.
-The button opens the funding wizard, a dialog that takes the short nodes through their funding and
-then asks for the operation. Any other problem still turns the button off. The wizard takes five
-steps:
+The button opens the funding wizard, a dialog that funds the short nodes from the brand wallet and
+then hands the operation back to its tab. Any other problem still turns the button off. The wizard
+takes five steps:
 
-1. **What's needed:** each node and what it needs, as Fund all would enter it, and whether the
-   brand wallet holds it all.
-2. **Send:** the transfers from the brand wallet, behind the password, as the Balance tab sends them.
-3. **Arrival:** each transfer followed until it is mined.
-4. **Run:** the operation asked for at a fresh price. When the price has moved so far that a node is
-   short again, the wizard comes back for just the difference.
-5. **Done:** each transfer and operation with its link on Gnosis Chain's block explorer.
+1. **What's needed:** each node and what it needs, as Fund all would enter it. The wizard counts each
+   node's target from the balances it reads as it opens: what the node held, plus what it needs.
+   While the brand wallet is short, it names the shortfall of each token and the wallet's address,
+   and goes no further until Check again finds the wallet funded. A node whose address is not
+   confirmed stops it too: confirm it on the Balance tab.
+2. **Send:** the transfers from the brand wallet, behind the password, as the Balance tab sends them,
+   each followed until it is mined. A send already on its way when the wizard opens is followed,
+   never raced.
+3. **Arrival:** the wizard reads the nodes every 10 seconds until each holds its target. After 2
+   minutes it says the funds are slow to arrive, and Send what is still missing sends only the
+   difference.
+4. **Run:** the wizard's button named after the operation closes the wizard and hands the operation
+   to its tab's own dialog, which reads the price again and confirms it. A node that is short again
+   at the new price opens the wizard again, with just the difference.
+5. **Done:** the tab's own dialog and progress show the results, with each transaction's link on
+   Gnosis Chain's block explorer.
 
-Closing the wizard midway is safe: what was sent stays sent, the transfers are followed on the Balance
-tab, and the operation can be asked for again. Fund all and Fund it stay, for funding by hand on the
+Closing the wizard never stops a send or an operation: each shows on its tab, and opening the wizard
+again picks up a send still on its way. Fund all and Fund it stay, for funding by hand on the
 Balance tab.
 
 The Stamps and Chequebooks tabs take Select all and Clear, and a checkbox before each group's name

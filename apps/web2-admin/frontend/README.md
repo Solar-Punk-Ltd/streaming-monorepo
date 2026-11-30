@@ -526,8 +526,11 @@ wallet, so there is no password, only a confirm dialog.
   (`FUND_PRICE_MARGIN_PERCENT` in `components/funding/balance.ts`), rounded up to three decimals,
   which Balance says above its tables while a field holds it, and 0.01 xDAI for one with none.
 - While the only problems are a node short of xBZZ or holding no xDAI, Top up or Dilute stays on
-  and opens the funding wizard (`docs/architecture/funding.md`, "The funding wizard"), which asks
-  for the operation once the nodes hold what they need. Any other problem turns it off.
+  and opens the funding wizard (`docs/architecture/funding.md`, "The funding wizard"). It says
+  what each node needs and whether the brand wallet holds it, sends it behind the password, reads
+  the nodes every 10 seconds until each holds its target, and then its Run button closes it and
+  hands the operation to the tab's own dialog, which reads the price again. Closing it stops
+  nothing. Any other problem turns the button off.
 - The dialog reads the view again and lists each batch with its days and cost, or its new depth.
   Each top-up carries the price the page quoted, and the API refuses it if postage costs more by
   then, so a top-up never costs more than the dialog said.
