@@ -286,6 +286,7 @@ describe("the history's lines", () => {
       at(18),
     );
     const locked = await audit('funding.auto_topup.run', { outcome: 'locked' }, at(19));
+    const idle = await audit('funding.auto_topup.run', { outcome: 'idle' }, at(19, 30));
     const testSent = await audit('notification.channel.test', { kind: 'email', sent: true, error: null }, at(20));
     const testFailed = await audit(
       'notification.channel.test',
@@ -302,6 +303,7 @@ describe("the history's lines", () => {
       [
         [testFailed, 'test_notice', 'failed', 'Telegram answered with status 401.'],
         [testSent, 'test_notice', 'done', null],
+        [idle, 'auto_topup_run', 'failed', 'No job ran: every job was paused, or the run stopped on an error.'],
         [locked, 'auto_topup_run', 'failed', 'Another backend was running the jobs.'],
         [unread, 'auto_topup_run', 'failed', 'The manager could not be reached.'],
         [ranBadly, 'auto_topup_run', 'failed', "The stamp job's run did not go through."],
@@ -342,6 +344,7 @@ describe("the history's lines", () => {
       ],
     });
     assert.deepEqual(only<'auto_topup_run'>(all, unread).detail, { outcome: 'unread', jobs: [] });
+    assert.deepEqual(only<'auto_topup_run'>(all, idle).detail, { outcome: 'idle', jobs: [] });
     assert.deepEqual(only<'test_notice'>(all, testFailed).detail, { channel: 'telegram' });
     assert.deepEqual(only<'auto_topup_job'>(all, paused).detail, { job: 'wallet', paused: true });
   });

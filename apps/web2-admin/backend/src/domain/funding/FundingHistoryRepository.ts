@@ -295,7 +295,7 @@ function runReason(details: Row): string {
         : `The runs of the ${failed.join(', ')} jobs did not go through.`;
     }
     default:
-      return 'No job ran: none was due to run.';
+      return 'No job ran: every job was paused, or the run stopped on an error.';
   }
 }
 
