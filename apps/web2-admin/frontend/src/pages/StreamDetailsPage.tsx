@@ -19,6 +19,7 @@ import {
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import CloudOffIcon from '@mui/icons-material/CloudOff';
 import DownloadIcon from '@mui/icons-material/Download';
+import UploadIcon from '@mui/icons-material/Upload';
 import EditIcon from '@mui/icons-material/Edit';
 import FlagIcon from '@mui/icons-material/Flag';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -32,7 +33,7 @@ import type {
   StreamStatus,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { holdsFinishedRecording, watchPagePath } from '@streaming-monorepo/web2-admin-common';
+import { holdsFinishedRecording, takesImport, watchPagePath } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../api';
 import { errorMessage, FINALIZE_WHILE_LIVE } from '../errors';
@@ -44,6 +45,7 @@ import { ArchiveCard } from '../components/archive/ArchiveCard';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IngestPanel } from '../components/IngestPanel';
 import { useExport } from '../components/export/ExportProvider';
+import { useImport } from '../components/upload/ImportProvider';
 import { KeptExportCard } from '../components/export/KeptExportCard';
 import { MEDIA_TYPE_LABEL, StatusChip } from '../components/StatusChip';
 import { useSnackbar } from '../components/Snackbar';
@@ -199,6 +201,7 @@ export function StreamDetailsPage() {
   const navigate = useNavigate();
   const snackbar = useSnackbar();
   const { openPanel } = useExport();
+  const { openPanel: openUpload } = useImport();
 
   const [stream, setStream] = useState<Stream | null>(null);
   const [ingest, setIngest] = useState<IngestDetails | null>(null);
@@ -429,6 +432,12 @@ export function StreamDetailsPage() {
       {holdsFinishedRecording(stream) ? (
         <Button size="small" startIcon={<DownloadIcon />} onClick={() => openPanel(stream.id)}>
           Download
+        </Button>
+      ) : null}
+      {/* An upload stream takes a video file while it holds no recording: the opposite of Download. */}
+      {takesImport(stream) ? (
+        <Button size="small" startIcon={<UploadIcon />} onClick={() => openUpload(stream.id)}>
+          Upload
         </Button>
       ) : null}
       <Button size="small" onClick={() => navigate('/')}>

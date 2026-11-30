@@ -91,6 +91,17 @@
  * the default, seeds none. Four more recordings are seeded whichever is set, so
  * the recordings carry an archive of each state the stream list tells apart.
  *
+ * Uploading a video works as the API holds it: one import at a time, in the
+ * place a job has, which it shares with the export and the archive. "Upload a
+ * video" makes an upload stream; each part of the file waits
+ * MOCK_IMPORT_PART_MS (300 by default) and is thrown away; the check takes 3
+ * seconds, each quality 5 to prepare and 7 to write, and the sync 5. A file
+ * named like `broken.mp4` pauses at the check, one like `big.mp4` on a stamp
+ * without the room, and a `.mov` is re-encoded. MOCK_IMPORT decides the import
+ * seeded at start: `off`, the default, seeds none; `receiving`, another user's
+ * upload growing by itself; `stalled`, the seeded user's upload whose tab
+ * closed at 40%; `processing`; `paused_file`; `paused_batch`; `done`.
+ *
  * No dependencies: plain node:http, plain node:crypto.
  */
 
@@ -1675,6 +1686,8 @@ const MOCK_EXPORT = process.env.MOCK_EXPORT ?? 'running';
 
 /** The one export on the server, or null, as the API holds it. */
 let mockExport = null;
+/** The upload on the server, which shares the place a job has with the export and the archive. */
+let mockImport = null;
 
 function exportSlug(title) {
   const slug = title
@@ -1844,7 +1857,7 @@ function exportRefusal(row) {
       message: `The archive of "${title}" is under way, started by ${mockArchive.startedBy}. One job runs at a time, an export or an archive.`,
     };
   }
-  return null;
+  return importPlaceRefusal();
 }
 
 function exportOptions(row, user) {
@@ -2439,7 +2452,7 @@ function archiveJobRefusal(row) {
       message: `The export of "${title}" (${mockExport.quality}) is under way, started by ${mockExport.startedBy}. One job runs at a time, an export or an archive.`,
     };
   }
-  return null;
+  return importPlaceRefusal();
 }
 
 function archiveJobOptions(row, user, now = Date.now()) {
@@ -3337,6 +3350,501 @@ function removeLostRecordings(check, streamIds) {
     newRecordingCheck(now - 60 * 60 * 1000);
     settleRecordingCheck(now);
   }
+}
+
+// --- uploading a video into a stream -----------------------------------------
+
+const MOCK_IMPORT = process.env.MOCK_IMPORT ?? 'off';
+/** How long the mock takes over each part, so the panel's progress, rate and time left can be seen moving. */
+const IMPORT_PART_DELAY_MS = Number(process.env.MOCK_IMPORT_PART_MS ?? 300);
+const IMPORT_PART_MAX_BYTES = 8 * 1024 * 1024;
+/** What the mock's disk takes now. */
+const IMPORT_MAX_BYTES = 20_000_000_000;
+/** How long the check takes, each quality's preparing and writing, and the wait for every chunk to sync. */
+const IMPORT_CHECK_MS = 3_000;
+const IMPORT_PREPARE_MS = 5_000;
+const IMPORT_WRITE_MS = 7_000;
+const IMPORT_VERIFY_MS = 5_000;
+/** How fast the seeded upload of another user grows, in bytes a second. */
+const IMPORT_OTHER_RATE = 4_000_000;
+/** The stack's default ladder, lowest first, as `IMPORT_LADDER` is. */
+const IMPORT_LADDER = [
+  { name: '360p', width: 640, height: 360, kbps: 700 },
+  { name: '480p', width: 854, height: 480, kbps: 1200 },
+  { name: '720p', width: 1280, height: 720, kbps: 2800 },
+  { name: '1080p', width: 1920, height: 1080, kbps: 5000 },
+];
+const IMPORT_QUALITY_OPTIONS = [
+  { name: 'source', label: 'The file’s own quality', required: true },
+  ...[...IMPORT_LADDER].reverse().map((rung) => ({ name: rung.name, label: rung.name, required: false })),
+];
+const IMPORT_PAUSE_MESSAGES = {
+  file: 'The file is no video the admin can take: ffprobe found no picture track in it.',
+  batch: 'The archive stamp lacks the room for this quality. Use another stamp, or top this one up and try again.',
+};
+
+function newImport(row, start, by, extra = {}) {
+  const now = Date.now();
+  return {
+    id: randomUUID(),
+    streamId: row.id,
+    file: {
+      fileName: String(start.file.fileName),
+      sizeBytes: Number(start.file.sizeBytes),
+      lastModified: start.file.lastModified ?? null,
+    },
+    batchId: start.batchId,
+    named: start.qualities,
+    state: 'receiving',
+    pauseReason: null,
+    pauseMessage: null,
+    pausedAt: null,
+    pausedIn: null,
+    bytesReceived: 0,
+    lastPartAt: null,
+    // The parts of the last seconds, for the rate: [at, bytesReceived].
+    parts: [],
+    // Set for the seeded upload of another user, whose bytes grow by themselves.
+    grows: false,
+    // How far the server's work is, in milliseconds of the mock's timeline, and where it stops on a problem.
+    workMs: 0,
+    stopAt: null,
+    since: now,
+    startedById: by.id,
+    startedBy: by.username,
+    startedAt: new Date(now).toISOString(),
+    finishedAt: null,
+    dismissedBy: new Set(),
+    ...extra,
+  };
+}
+
+/** The archive stamp an import names, as the API names a batch: 64 hex digits without `0x`. */
+function importStamp(batchId) {
+  const bare = String(batchId ?? '').replace(/^0x/, '');
+  return archiveStamps.find((stamp) => stamp.batchId.slice(2) === bare) ?? null;
+}
+
+/** Whether the import can write onto that stamp, as the stamps' answer calls one writable. */
+function importStampWritable(batchId) {
+  const stamp = importStamp(batchId);
+  return stamp !== null && stamp.writable && stamp.nodeId === ARCHIVE_CATALOGUE_NODE_ID && ttlOf(stamp) > 0;
+}
+
+/** An import holds the place in every state but done, a user's pause included. */
+function importHoldsPlace(job) {
+  return job !== null && job.state !== 'done';
+}
+
+const IMPORT_WORKING = ['checking', 'preparing', 'writing', 'verifying'];
+
+/** What the check reads from the file: a 1080p picture, a length from its size, and a `.mov` that is re-encoded. */
+function importCheck(job) {
+  const mov = /\.mov$/i.test(job.file.fileName);
+  return {
+    container: 'mov,mp4,m4a,3gp,3g2,mj2',
+    videoCodec: mov ? 'hevc' : 'h264',
+    audioCodec: 'aac',
+    width: 1920,
+    height: 1080,
+    durationSeconds: Math.max(10, Math.round((job.file.sizeBytes * 8) / 5_000_000)),
+    rotation: 0,
+    frameRate: 30,
+    bitrate: 5_000_000,
+    transcodeReason: mov ? 'its video is HEVC, which not every browser plays, so it is re-encoded to H.264.' : null,
+  };
+}
+
+/** The qualities as the check leaves them: the file's own first, then the named rungs under it, tallest first. */
+function importQualityPlan(job) {
+  const lower = job.named.filter((name) => name !== 'source' && name !== '1080p');
+  const order = [...IMPORT_LADDER].reverse().map((rung) => rung.name);
+  return ['source', ...order.filter((name) => lower.includes(name))];
+}
+
+function importWorkTotal(job) {
+  return IMPORT_CHECK_MS + importQualityPlan(job).length * (IMPORT_PREPARE_MS + IMPORT_WRITE_MS) + IMPORT_VERIFY_MS;
+}
+
+function importWorkAt(job, now = Date.now()) {
+  return job.workMs + (IMPORT_WORKING.includes(job.state) ? now - job.since : 0);
+}
+
+/** The state the server's work is in at `at` milliseconds of its timeline, and each quality's. */
+function importWorkState(job, at) {
+  const plan = importQualityPlan(job);
+  const check = importCheck(job);
+  const checked = at >= IMPORT_CHECK_MS;
+  const segments = Math.ceil(check.durationSeconds / 2);
+  const each = IMPORT_PREPARE_MS + IMPORT_WRITE_MS;
+  const verify = at - IMPORT_CHECK_MS - plan.length * each;
+  const qualities = plan.map((name, index) => {
+    const rung = name === 'source' ? IMPORT_LADDER[3] : IMPORT_LADDER.find((candidate) => candidate.name === name);
+    const bytes = Math.round((rung.kbps * 1000 * check.durationSeconds) / 8);
+    const chunks = Math.ceil((Math.ceil(bytes / 4096) + segments) * 1.25);
+    const mine = at - IMPORT_CHECK_MS - index * each;
+    let state = 'done';
+    if (!checked || mine < 0) state = 'waiting';
+    else if (mine < IMPORT_PREPARE_MS) state = 'preparing';
+    else if (mine < each) state = 'writing';
+    else if (verify < IMPORT_VERIFY_MS) state = 'verifying';
+    const prepared = state === 'preparing' ? mine / IMPORT_PREPARE_MS : state === 'waiting' ? 0 : 1;
+    const written = state === 'writing' ? (mine - IMPORT_PREPARE_MS) / IMPORT_WRITE_MS : prepared === 1 ? 1 : 0;
+    const synced = state === 'done' ? 1 : state === 'verifying' ? Math.max(0, verify) / IMPORT_VERIFY_MS : 0.6;
+    return {
+      name,
+      label: !checked && name === 'source' ? null : name === 'source' ? '1080p' : name,
+      by: !checked ? null : name === 'source' && !check.transcodeReason ? 'copy' : 'transcode',
+      width: checked ? rung.width : null,
+      height: checked ? rung.height : null,
+      state,
+      preparedSeconds: Math.floor(prepared * check.durationSeconds),
+      segmentsTotal: prepared === 1 ? segments : null,
+      segmentsWritten: Math.floor(written * segments),
+      bytes: prepared === 1 ? bytes : null,
+      chunksPosted: Math.floor(written * chunks),
+      chunksSynced: Math.floor(synced * written * chunks),
+    };
+  });
+  let state = 'verifying';
+  if (!checked) state = 'checking';
+  else if (verify < 0) state = qualities.some((quality) => quality.state === 'writing') ? 'writing' : 'preparing';
+  return { state, qualities, check: checked ? check : null };
+}
+
+function pauseImport(job, reason, now = Date.now(), message = null) {
+  if (IMPORT_WORKING.includes(job.state)) job.workMs = importWorkAt(job, now);
+  Object.assign(job, {
+    pausedIn: job.state,
+    state: 'paused',
+    pauseReason: reason,
+    pauseMessage: message ?? IMPORT_PAUSE_MESSAGES[reason] ?? 'Paused.',
+    pausedAt: new Date(now).toISOString(),
+  });
+}
+
+/** The video is in: its stream holds a recording now. */
+function finishImport(job, at = Date.now()) {
+  Object.assign(job, {
+    state: 'done',
+    workMs: importWorkTotal(job),
+    since: at,
+    finishedAt: new Date(at).toISOString(),
+  });
+  const row = streams.get(job.streamId);
+  if (row) {
+    const { durationSeconds } = importCheck(job);
+    Object.assign(row, { manifestIndex: 0, durationSeconds, updatedAt: new Date(at).toISOString() });
+  }
+}
+
+/** Moves the import on by the clock: the seeded upload grows, and the server's work follows its timeline. */
+function settleImport(now = Date.now()) {
+  const job = mockImport;
+  if (!job) return;
+  if (job.state === 'receiving' && job.grows) {
+    const grown = job.bytesReceived + ((now - job.since) * IMPORT_OTHER_RATE) / 1000;
+    job.bytesReceived = Math.min(job.file.sizeBytes, Math.floor(grown));
+    job.lastPartAt = new Date(now).toISOString();
+    job.since = now;
+  }
+  if (job.state === 'receiving' && job.bytesReceived >= job.file.sizeBytes) {
+    Object.assign(job, { state: 'checking', workMs: 0, since: now });
+  }
+  if (!IMPORT_WORKING.includes(job.state)) return;
+  const at = importWorkAt(job, now);
+  if (job.stopAt && at >= job.stopAt.at) {
+    const { reason } = job.stopAt;
+    Object.assign(job, { workMs: job.stopAt.at, since: now, stopAt: null });
+    job.state = importWorkState(job, job.workMs).state;
+    pauseImport(job, reason, now);
+    return;
+  }
+  if (at >= importWorkTotal(job)) finishImport(job, now);
+  else job.state = importWorkState(job, at).state;
+}
+
+function importActions(job, user) {
+  switch (job.state) {
+    case 'receiving':
+      return ['pause', 'replace_file', 'cancel'];
+    case 'checking':
+    case 'preparing':
+    case 'writing':
+    case 'verifying':
+      return ['pause', 'cancel'];
+    case 'paused':
+      if (job.pauseReason === 'file') return ['replace_file', 'cancel'];
+      if (job.pauseReason === 'batch') return ['use_stamp', 'resume', 'cancel'];
+      return job.pausedIn === 'receiving' ? ['resume', 'replace_file', 'cancel'] : ['resume', 'cancel'];
+    case 'done':
+      return job.dismissedBy.has(user.id) ? [] : ['dismiss'];
+  }
+  return [];
+}
+
+function importRate(job, now = Date.now()) {
+  if (job.state !== 'receiving') return null;
+  if (job.grows) return IMPORT_OTHER_RATE;
+  const recent = job.parts.filter(([at]) => at >= now - 10_000);
+  if (recent.length < 2) return null;
+  const [firstAt, firstBytes] = recent[0];
+  const [lastAt, lastBytes] = recent[recent.length - 1];
+  return lastAt > firstAt ? Math.round(((lastBytes - firstBytes) * 1000) / (lastAt - firstAt)) : null;
+}
+
+function importSummary(job, user, now = Date.now()) {
+  if (!job) return null;
+  const receiving = job.state === 'receiving' || (job.state === 'paused' && job.pausedIn === 'receiving');
+  const fileProblem = job.state === 'paused' && job.pauseReason === 'file';
+  const at = job.state === 'done' ? importWorkTotal(job) : importWorkAt(job, now);
+  const work = receiving || fileProblem ? null : importWorkState(job, at);
+  const stamp = importStamp(job.batchId);
+  return {
+    id: job.id,
+    streamId: job.streamId,
+    streamTitle: streams.get(job.streamId)?.title ?? 'a stream',
+    file: job.file,
+    batchId: job.batchId,
+    batchLabel: stamp?.label ?? null,
+    state: job.state,
+    pauseReason: job.pauseReason,
+    pauseMessage: job.pauseMessage,
+    pausedAt: job.pausedAt,
+    pausedIn: job.state === 'paused' ? job.pausedIn : null,
+    bytesReceived: job.bytesReceived,
+    lastPartAt: job.lastPartAt,
+    receivingBytesPerSecond: importRate(job, now),
+    check: work ? work.check : null,
+    qualities: work ? work.qualities : [],
+    startedBy: job.startedBy,
+    startedByYou: job.startedById === user.id,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt,
+    dismissed: job.dismissedBy.has(user.id),
+    actions: importActions(job, user),
+  };
+}
+
+/** The refusal an export, an archive or another import gets while an import holds the place, or null. */
+function importPlaceRefusal() {
+  if (!importHoldsPlace(mockImport)) return null;
+  return {
+    problem: 'busy',
+    message: `The upload of "${mockImport.file.fileName}" is not finished, started by ${mockImport.startedBy}. One job runs at a time: an upload, an export or an archive.`,
+  };
+}
+
+/** Why no import into this stream can start now, or null: a stream that takes none, or a busy place. */
+function importRefusal(row) {
+  if (!row.upload) {
+    return {
+      problem: 'not_upload_stream',
+      message: 'Only an upload stream takes a video file. "Upload a video" on the Streams page makes one.',
+    };
+  }
+  if (row.manifestIndex !== null) {
+    return {
+      problem: 'has_recording',
+      message: 'This stream holds its video already. Another video is another stream.',
+    };
+  }
+  const held = importPlaceRefusal();
+  if (held) return held;
+  if (mockExport && mockExport.state !== 'done') {
+    const title = streams.get(mockExport.streamId)?.title ?? 'a stream';
+    return {
+      problem: 'busy',
+      message: `The export of "${title}" (${mockExport.quality}) is under way, started by ${mockExport.startedBy}. One job runs at a time: an upload, an export or an archive.`,
+    };
+  }
+  if (archiveJobHoldsPlace(mockArchive)) {
+    const title = streams.get(mockArchive.streamId)?.title ?? 'a stream';
+    return {
+      problem: 'busy',
+      message: `The archive of "${title}" is under way, started by ${mockArchive.startedBy}. One job runs at a time: an upload, an export or an archive.`,
+    };
+  }
+  return null;
+}
+
+function importOptions(row, user) {
+  return {
+    streamId: row.id,
+    title: row.title,
+    refusal: importRefusal(row),
+    current: importSummary(mockImport, user),
+    maxBytes: IMPORT_MAX_BYTES,
+    partMaxBytes: IMPORT_PART_MAX_BYTES,
+    qualities: IMPORT_QUALITY_OPTIONS,
+    replacesExport: mockExport !== null && mockExport.state === 'done',
+  };
+}
+
+/** An upload stream: a draft with the upload mark, a video with no stage, which takes an import. */
+function newUploadStream(input) {
+  const row = newStream({ ...input, mediaType: 'video', stageId: null });
+  row.upload = true;
+  if (!row.scheduledStartTime) row.scheduledStartTime = row.createdAt;
+  streams.set(row.id, row);
+  return row;
+}
+
+{
+  const seeded = [...users.values()][0] ?? null;
+  const other = EXPORT_OTHER_USER;
+  const start = (fileName, sizeBytes) => ({
+    file: { fileName, sizeBytes, lastModified: Date.parse('2026-11-20T09:00:00.000Z') },
+    batchId:
+      (archiveStamps.find((stamp) => importStampWritable(stamp.batchId)) ?? archiveStamps[0])?.batchId.slice(2) ?? null,
+    qualities: ['source', '720p', '360p'],
+  });
+  const pausedAt = (job, reason, at) => {
+    Object.assign(job, { workMs: at, state: importWorkState(job, at).state });
+    pauseImport(job, reason);
+  };
+  if (MOCK_IMPORT === 'receiving') {
+    // Another user's upload, growing by itself, as their browser sends it.
+    const row = newUploadStream({ title: 'Workshop recording', description: '' });
+    mockImport = newImport(row, start('workshop.mp4', 3_600_000_000), other, { grows: true, bytesReceived: 9e8 });
+  } else if (MOCK_IMPORT === 'stalled' && seeded) {
+    // The seeded user's upload whose tab closed at 40% two minutes ago: the panel asks for the file to go on.
+    const row = newUploadStream({ title: 'Panel discussion', description: '' });
+    mockImport = newImport(row, start('panel-discussion.mp4', 1_200_000_000), seeded, {
+      bytesReceived: 48e7,
+      lastPartAt: new Date(Date.now() - 120_000).toISOString(),
+    });
+  } else if (MOCK_IMPORT === 'processing') {
+    const row = newUploadStream({ title: 'Closing talk', description: '' });
+    mockImport = newImport(row, start('closing-talk.mov', 2_000_000_000), other, { bytesReceived: 2e9 });
+    Object.assign(mockImport, { state: 'preparing', workMs: IMPORT_CHECK_MS + IMPORT_PREPARE_MS / 2 });
+  } else if (MOCK_IMPORT === 'paused_file' && seeded) {
+    const row = newUploadStream({ title: 'Lightning talks', description: '' });
+    mockImport = newImport(row, start('lightning-talks.mp4', 800_000_000), seeded, { bytesReceived: 8e8 });
+    pausedAt(mockImport, 'file', IMPORT_CHECK_MS - 1);
+  } else if (MOCK_IMPORT === 'paused_batch' && seeded) {
+    const row = newUploadStream({ title: 'Lightning talks', description: '' });
+    mockImport = newImport(row, start('lightning-talks.mp4', 800_000_000), seeded, { bytesReceived: 8e8 });
+    pausedAt(mockImport, 'batch', IMPORT_CHECK_MS + IMPORT_PREPARE_MS);
+  } else if (MOCK_IMPORT === 'done') {
+    const row = newUploadStream({ title: 'Keynote replay', description: '' });
+    mockImport = newImport(row, start('keynote-replay.mp4', 1_500_000_000), other, { bytesReceived: 15e8 });
+    finishImport(mockImport);
+  }
+}
+
+/** The routes under `/api/import`: the import on the server, its file's parts, and what can be done to it. */
+async function handleImport(req, res, path, method, url, user) {
+  settleImport();
+  if (path === '/api/import' && method === 'GET') {
+    return send(res, 200, { import: importSummary(mockImport, user) }, { 'cache-control': 'no-store' });
+  }
+  const route = /^\/api\/import\/([^/]+)\/(file|actions)$/.exec(path);
+  const job = mockImport;
+  if (!route || !job || job.id !== route[1]) {
+    // Drained, so a part sent to an import that is gone does not leave its bytes on the socket.
+    await readBody(req);
+    return send(res, 404, { error: 'import_not_found', path });
+  }
+
+  if (route[2] === 'file' && method === 'PUT') {
+    const offset = Number(url.searchParams.get('offset'));
+    const body = await readBody(req);
+    if (job.state !== 'receiving') {
+      return send(res, 409, {
+        error: 'import_refused',
+        problem: 'not_now',
+        message: 'The upload is not taking its file now.',
+      });
+    }
+    if (!Number.isInteger(offset) || offset !== job.bytesReceived) {
+      return send(res, 409, { error: 'import_offset', bytesReceived: job.bytesReceived });
+    }
+    if (body.length === 0 || body.length > IMPORT_PART_MAX_BYTES || offset + body.length > job.file.sizeBytes) {
+      return send(res, 413, { error: 'import_part_size', message: 'That part is not one the server takes.' });
+    }
+    await new Promise((resolve) => setTimeout(resolve, IMPORT_PART_DELAY_MS));
+    // Cancelled, paused or sent twice while the part was on its way: none of it is kept.
+    if (mockImport !== job || job.state !== 'receiving' || job.bytesReceived !== offset) {
+      return send(res, 409, { error: 'import_offset', bytesReceived: job.bytesReceived });
+    }
+    const now = Date.now();
+    job.bytesReceived += body.length;
+    job.lastPartAt = new Date(now).toISOString();
+    job.parts = [...job.parts, [now, job.bytesReceived]].filter(([at]) => at >= now - 10_000);
+    if (job.bytesReceived >= job.file.sizeBytes) {
+      Object.assign(job, { state: 'checking', workMs: 0, since: now });
+      // A file named like `broken.mp4` stops at the check, as a file with no picture would; one named like
+      // `big.mp4` stops before its first quality is written, as on a stamp without the room.
+      if (/broken/i.test(job.file.fileName)) job.stopAt = { at: IMPORT_CHECK_MS - 1, reason: 'file' };
+      if (/big/i.test(job.file.fileName)) job.stopAt = { at: IMPORT_CHECK_MS + IMPORT_PREPARE_MS, reason: 'batch' };
+    }
+    return send(res, 200, { bytesReceived: job.bytesReceived });
+  }
+
+  if (route[2] === 'actions' && method === 'POST') {
+    const request = await readJson(req);
+    const { action } = request;
+    if (!importActions(job, user).includes(action)) {
+      return send(res, 409, {
+        error: 'import_refused',
+        problem: 'not_now',
+        message: `The upload cannot ${action} now.`,
+      });
+    }
+    const now = Date.now();
+    const cleared = { pauseReason: null, pauseMessage: null, pausedAt: null, pausedIn: null };
+    if (action === 'pause') {
+      pauseImport(job, 'user', now, `Paused by ${user.username}.`);
+      job.grows = false;
+    }
+    if (action === 'resume') {
+      const to = job.bytesReceived < job.file.sizeBytes ? 'receiving' : (job.pausedIn ?? 'checking');
+      Object.assign(job, { state: to, since: now, parts: [], ...cleared });
+    }
+    if (action === 'replace_file') {
+      const file = request.file ?? {};
+      if (!(Number.isInteger(file.sizeBytes) && file.sizeBytes > 0) || typeof file.fileName !== 'string') {
+        return send(res, 400, {
+          error: 'validation_error',
+          errors: ['file.fileName and file.sizeBytes are required.'],
+        });
+      }
+      Object.assign(job, {
+        file: { fileName: file.fileName, sizeBytes: file.sizeBytes, lastModified: file.lastModified ?? null },
+        state: 'receiving',
+        bytesReceived: 0,
+        lastPartAt: null,
+        parts: [],
+        grows: false,
+        workMs: 0,
+        stopAt: null,
+        since: now,
+        ...cleared,
+      });
+    }
+    if (action === 'use_stamp') {
+      if (!importStampWritable(request.batchId)) {
+        return send(res, 409, {
+          error: 'import_refused',
+          problem: 'not_now',
+          message: 'That stamp cannot be written.',
+        });
+      }
+      // The whole recording goes onto the new stamp, every quality from its first segment.
+      Object.assign(job, {
+        batchId: request.batchId,
+        workMs: IMPORT_CHECK_MS,
+        state: 'preparing',
+        since: now,
+        ...cleared,
+      });
+    }
+    if (action === 'dismiss') job.dismissedBy.add(user.id);
+    if (action === 'cancel') mockImport = null;
+    return send(res, 200, { import: importSummary(mockImport, user) });
+  }
+  return send(res, 405, { error: 'method_not_allowed' });
 }
 
 const server = createServer((req, res) => {
@@ -4399,6 +4907,11 @@ async function handle(req, res) {
     }
   }
 
+  // Uploading a video: the import on the server, the parts of its file, and what can be done to it.
+  if (path === '/api/import' || path.startsWith('/api/import/')) {
+    return handleImport(req, res, path, method, url, user);
+  }
+
   // Archiving a recording: the archive on the server, what can be done to it, and the streams that have one.
   if (path === '/api/archive' || path.startsWith('/api/archive/')) settleArchiveJob();
   if (path === '/api/archive' && method === 'GET') {
@@ -4853,6 +5366,16 @@ async function handle(req, res) {
     return send(res, 200, { streams: list });
   }
 
+  // An upload stream: a draft with the upload mark, with no stage, for a video file to be uploaded into.
+  if (path === '/api/streams/upload' && method === 'POST') {
+    const input = await readJson(req);
+    if (typeof input.title !== 'string' || input.title.trim() === '') {
+      return send(res, 400, { error: 'validation_error', errors: ['A title is required.'] });
+    }
+    const row = newUploadStream(input);
+    return send(res, 201, publicStream(row));
+  }
+
   if (path === '/api/streams' && method === 'POST') {
     const input = await readJson(req);
     if (input.stageId && !assignable(input.stageId)) return stageUnavailable(res, input.stageId);
@@ -4889,6 +5412,45 @@ async function handle(req, res) {
     }
     mockExport = newExport(row, rendition, user, { failAt: MOCK_EXPORT === 'paused' ? 0.6 : null });
     return send(res, 201, exportSummary(mockExport, user));
+  }
+
+  if (sub === '/import' && method === 'GET') {
+    settleImport();
+    return send(res, 200, importOptions(row, user), { 'cache-control': 'no-store' });
+  }
+
+  if (sub === '/import' && method === 'POST') {
+    settleImport();
+    settleExport();
+    settleArchiveJob();
+    const refusal = importRefusal(row);
+    if (refusal) return send(res, 409, { error: 'import_refused', ...refusal });
+    const body = await readJson(req);
+    const file = body.file ?? {};
+    if (!(Number.isInteger(file.sizeBytes) && file.sizeBytes > 0) || typeof file.fileName !== 'string') {
+      return send(res, 400, { error: 'validation_error', errors: ['file.fileName and file.sizeBytes are required.'] });
+    }
+    if (!Array.isArray(body.qualities) || !body.qualities.includes('source')) {
+      return send(res, 400, { error: 'validation_error', errors: ['qualities must name source.'] });
+    }
+    if (!importStampWritable(body.batchId)) {
+      return send(res, 409, {
+        error: 'import_refused',
+        problem: 'no_stamp',
+        message: 'That archive stamp cannot be written. Pick another one.',
+      });
+    }
+    if (file.sizeBytes > IMPORT_MAX_BYTES) {
+      return send(res, 409, {
+        error: 'import_refused',
+        problem: 'too_large',
+        message: 'The server has no room for a file this large now.',
+      });
+    }
+    // The upload takes the place the kept export file is in: starting deletes the file.
+    if (mockExport && mockExport.state === 'done') mockExport = null;
+    mockImport = newImport(row, body, user);
+    return send(res, 201, importSummary(mockImport, user));
   }
 
   if (sub === '/archive' && method === 'GET') {

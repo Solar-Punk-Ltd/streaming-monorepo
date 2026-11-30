@@ -170,7 +170,7 @@ They take their turn at the brand wallet and the manager as a run does.
 
 ## The header and the list
 
-The header of every page shows one **Funding** indicator beside the export's and the archive's, for
+The header of every page shows one **Funding** indicator beside the export's, the archive's and the upload's, for
 every signed-in user, while there is a run. It shows how many runs there are, such as "3 funding
 runs", and where they stand: one run in its own line, and several by how many wait for a person,
 have failed, are under way and are done, such as "1 waits for a person, 2 under way". On a phone it

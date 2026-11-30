@@ -11,6 +11,7 @@ import { BuildVersion } from './BuildVersion';
 import { ExportPanel } from './export/ExportPanel';
 import { JobIndicators, JobProviders } from './Jobs';
 import { useSnackbar } from './Snackbar';
+import { UploadPanel } from './upload/UploadPanel';
 
 export const APP_NAME = 'Stream Admin';
 
@@ -40,9 +41,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    // The export and the archive on the server, their indicators in the header and their panels belong to every page,
-    // for every signed-in user. The header stays at the top while the page scrolls, and on one line: on a phone the
-    // console's name gives way before it would wrap or scroll sideways.
+    // The export, the archive and the upload on the server, their indicators in the header and their panels belong to
+    // every page, for every signed-in user. The header stays at the top while the page scrolls, and on one line: on a
+    // phone the console's name gives way before it would wrap or scroll sideways.
     <JobProviders>
       <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
         <AppBar position="sticky" color="default" enableColorOnDark>
@@ -92,6 +93,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <>
             <ExportPanel />
             <ArchivePanel />
+            <UploadPanel />
           </>
         ) : null}
       </Box>
