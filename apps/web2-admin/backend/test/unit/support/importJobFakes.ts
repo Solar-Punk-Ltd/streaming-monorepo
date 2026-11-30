@@ -16,17 +16,10 @@ import type {
   SegmentedRung,
   SegmentOptions,
   SegmentResult,
-  UploadVerdict,
   VideoProbe,
 } from '../../../src/domain/import/ImportMedia.js';
 import type { ImportFeedSlot, ImportNode } from '../../../src/domain/import/ImportNode.js';
-import type {
-  ImportJobStore,
-  ImportPlanning,
-  ImportStamp,
-  ImportTargets,
-  RungPlan,
-} from '../../../src/domain/import/ImportService.js';
+import type { ImportStamp, ImportTargets } from '../../../src/domain/import/ImportService.js';
 import type {
   ImportCreated,
   ImportFinish,
@@ -35,10 +28,12 @@ import type {
   ImportQualityRow,
   ImportRow,
   ImportSegmentRow,
+  ImportStore,
   ImportView,
   ImportWorkingState,
   NewImport,
 } from '../../../src/domain/import/ImportStore.js';
+import { planRung } from '../../../src/domain/import/plan.js';
 import type { FakeStreams } from './exportFakes.js';
 
 /**
@@ -87,7 +82,9 @@ export class Gate {
 }
 
 /** The SQL of the import's store, in memory: one row, its qualities and its ledger, moves conditional on the state. */
-export class InMemoryImportStore implements ImportJobStore {
+export class InMemoryImportStore implements ImportStore {
+  /** The export whose row holds a folder in the buffer, which `keptFolders` names beside the import's. */
+  exportId: string | null = null;
   row: ImportRow | null = null;
   qualityRows: ImportQualityRow[] = [];
   ledger: ImportSegmentRow[] = [];
@@ -324,6 +321,10 @@ export class InMemoryImportStore implements ImportJobStore {
     if (this.row?.id === id && this.row.state === 'done') this.dismissals.add(`${id}:${userId}`);
   }
 
+  async keptFolders(): Promise<string[]> {
+    return [this.exportId, this.row?.id ?? null].filter((id): id is string => id !== null);
+  }
+
   private clearQuality(quality: ImportQualityRow): void {
     Object.assign(quality, {
       state: 'waiting' as const,
@@ -393,36 +394,6 @@ export function videoProbe(
   };
 }
 
-/** A picture fitted inside a box at its own aspect ratio, in even numbers, never scaled up. */
-export function fitted(
-  picture: { width: number; height: number },
-  box: { width: number; height: number },
-): { width: number; height: number } {
-  const scale = Math.min(1, box.width / picture.width, box.height / picture.height);
-  // 1920 x (1280 / 1920) is 1279.9999999999998 in floating point: the epsilon keeps an exact fit exact.
-  const even = (value: number) => Math.max(2, Math.floor((value + 1e-6) / 2) * 2);
-  return { width: even(picture.width * scale), height: even(picture.height * scale) };
-}
-
-/** The media module's pure decisions: the verdict a test sets, and copy for a copyable file's own rung. */
-export class FakePlanning implements ImportPlanning {
-  verdict: UploadVerdict = { verdict: 'copy', sentence: 'The video is cut as it is.' };
-  copyable = true;
-
-  judgeUpload(): UploadVerdict {
-    return this.verdict;
-  }
-
-  planRung(probe: VideoProbe, rung: LadderRung): RungPlan {
-    const size = fitted(probe.video, rung);
-    return {
-      by: rung.source && this.copyable && this.verdict.verdict === 'copy' ? 'copy' : 'transcode',
-      ...size,
-      reason: null,
-    };
-  }
-}
-
 /** One call of `segment`: the rung, how it was cut, and what the buffer held when it began. */
 export interface SegmentCall {
   rung: string;
@@ -452,8 +423,6 @@ export class FakeMedia implements ImportMedia {
   variant = 0;
   readonly calls: SegmentCall[] = [];
   readonly probes: string[] = [];
-
-  constructor(private readonly planning: FakePlanning) {}
 
   async check(): Promise<string | null> {
     return this.tools;
@@ -494,7 +463,8 @@ export class FakeMedia implements ImportMedia {
       segments.push({ file: segmentFile, duration, bytes: bytes.length });
     }
     options.onProgress?.({ seconds: this.probeResult.duration, fraction: 1 });
-    const plan = this.planning.planRung(this.probeResult, rung);
+    // The media module's own decision, as the real cut makes it: copy or re-encode, and the picture size.
+    const plan = planRung(this.probeResult, rung);
     const size = this.sizes.get(rung.name) ?? { width: plan.width, height: plan.height };
     return {
       rungs: [

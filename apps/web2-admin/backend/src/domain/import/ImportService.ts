@@ -35,7 +35,6 @@ import {
   type LadderRung,
   type SegmentedRung,
   type SegmentSettings,
-  type UploadVerdict,
   type VideoProbe,
 } from './ImportMedia.js';
 import type { ImportNode } from './ImportNode.js';
@@ -48,6 +47,8 @@ import type {
   ImportView,
   ImportWorkingState,
 } from './ImportStore.js';
+import { planRung } from './plan.js';
+import { judgeUpload } from './probe.js';
 import { rungTopicFor } from './recordingLayout.js';
 import { RECORDING_SLOT, type ImportTarget, type RecordingWriter } from './RecordingWriter.js';
 
@@ -77,33 +78,6 @@ const WORKING: readonly ImportState[] = ['checking', 'preparing', 'writing', 've
 
 export interface ImportStreams {
   findById(id: string): Promise<StreamRow | null>;
-}
-
-/** The contract's store, and the one step more the job needs. */
-export interface ImportJobStore extends ImportStore {
-  /**
-   * Forgets what a quality has done, so it is cut and posted again from its first segment: back to `waiting`, with
-   * its tag, counters, ledger and slot cleared, as the archive's `restartItem` does. For a tag the node no longer
-   * knows, which can no longer say when the quality reached Swarm, and for segments the buffer no longer holds.
-   */
-  resetQuality(id: string, quality: string): Promise<void>;
-}
-
-/** How a rung is made and the picture it comes out at: exactly what `segment()` then makes. */
-export interface RungPlan {
-  by: ImportQualityBy;
-  width: number;
-  height: number;
-  reason: string | null;
-}
-
-/**
- * The pure decisions the job takes from the media module: `judgeUpload` and `planRung`. Passed in, so the job holds
- * no copy of them.
- */
-export interface ImportPlanning {
-  judgeUpload(probe: VideoProbe): UploadVerdict;
-  planRung(probe: VideoProbe, rung: LadderRung): RungPlan;
 }
 
 /**
@@ -137,20 +111,13 @@ export interface ImportTargets {
   fundsProblem(): Promise<string | null>;
 }
 
-/** The export that shares the buffer, whose folder the import never deletes. */
-export interface ImportBuffer {
-  exportId(): Promise<string | null>;
-}
-
 export interface ImportPorts {
-  store: ImportJobStore;
+  store: ImportStore;
   streams: ImportStreams;
   media: ImportMedia;
-  planning: ImportPlanning;
   node: ImportNode;
   writers: ImportWriters;
   targets: ImportTargets;
-  buffer: ImportBuffer;
   audit: AuditLog;
 }
 
@@ -371,7 +338,7 @@ export class ImportService {
     this.now = options.now ?? (() => new Date());
   }
 
-  private get store(): ImportJobStore {
+  private get store(): ImportStore {
     return this.ports.store;
   }
 
@@ -528,7 +495,7 @@ export class ImportService {
     try {
       await mkdir(this.options.dir, { recursive: true });
       const row = await this.store.get();
-      await this.sweep(row?.id ?? null);
+      await this.sweep();
       if (row?.state === 'done') await this.removeFolder(row.id);
       await this.carryOn(row);
     } catch (error) {
@@ -568,7 +535,7 @@ export class ImportService {
         if (this.stopping) return;
         if (!row) {
           if (this.job) await this.stopJob(this.job.id);
-          const removed = await this.sweep(null);
+          const removed = await this.sweep();
           if (removed > 0) logger.info('[Import] removed the files of an upload whose stream was deleted');
           return;
         }
@@ -667,7 +634,7 @@ export class ImportService {
       if (signal.aborted) throw error;
       throw new ImportPause('file', `This file cannot be uploaded: ${getErrorMessage(error)}`);
     }
-    const verdict = this.ports.planning.judgeUpload(probe);
+    const verdict = judgeUpload(probe);
     if (verdict.verdict === 'refuse') throw new ImportPause('file', verdict.sentence);
 
     const picture = { width: probe.video.width, height: probe.video.height };
@@ -678,7 +645,7 @@ export class ImportService {
     const ladder = kept.length > 1;
     const plans: ImportQualityPlan[] = kept.map((quality) => {
       const rung = rungOf(quality.name, picture);
-      const plan = this.ports.planning.planRung(probe, rung);
+      const plan = planRung(probe, rung);
       return {
         name: quality.name,
         rendition: ladder ? rung.name : IMPORT_SOURCE_QUALITY,
@@ -1250,13 +1217,13 @@ export class ImportService {
   }
 
   /**
-   * Deletes the folders in the buffer that neither the import nor the export names, and answers how many. Only names
-   * an id could have are touched.
+   * Deletes the folders in the buffer that neither the export's row nor the import's names (`keptFolders`), the set the
+   * export's sweep keeps too, and answers how many. Only names an id could have are touched.
    */
-  private async sweep(keep: string | null): Promise<number> {
-    const exportId = await this.ports.buffer.exportId();
+  private async sweep(): Promise<number> {
+    const kept = new Set((await this.store.keptFolders()).map((id) => id.toLowerCase()));
     const names = await readdir(this.options.dir).catch(() => [] as string[]);
-    const gone = names.filter((name) => UUID_NAME.test(name) && name !== keep && name !== exportId);
+    const gone = names.filter((name) => UUID_NAME.test(name) && !kept.has(name.toLowerCase()));
     await Promise.all(gone.map((name) => this.removeFolder(name)));
     return gone.length;
   }
