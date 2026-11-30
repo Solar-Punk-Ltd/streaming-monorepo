@@ -107,7 +107,7 @@ The type the browser names and the file's ending decide nothing. A `file` pause 
 file" and Cancel.
 
 **An uploaded file names nothing but itself.** ffprobe and ffmpeg run with `-protocol_whitelist file`
-and open a video container alone: MP4 and MOV, Matroska and WebM, AVI, MPEG-TS, FLV, MPEG, ASF and
+and open a video container alone: MP4 and MOV, Matroska and WebM, AVI, MPEG-TS, FLV, MPEG-PS, ASF and
 Ogg. A playlist or a list of files that poses as a video is refused as a `file` pause, so an
 uploaded file makes neither tool fetch an address or read another file on the server.
 
@@ -124,15 +124,24 @@ at 5000 kbit/s, 720p at 2800, 480p at 1200 and 360p at 700.
   MPEG-TS segments as they are, which costs little processor time.
 - **Every other quality is re-encoded** by the admin's ffmpeg with the stack's encoder settings:
   H.264 at the rung's bitrate, fitted inside the rung's box at the file's own aspect ratio, so a
-  portrait clip keeps its shape. The frame rate is the file's, divided down to 30 at most. The sound
-  is copied when it is AAC-LC and encoded to AAC otherwise.
+  portrait clip keeps its shape. The sound is copied when it is AAC-LC and encoded to AAC otherwise.
+- **The frame rate is the file's own.** A re-encoded quality keeps the file's frames at their own
+  instants, a variable frame rate included. A rate above 30 frames a second is divided: 60 becomes
+  30, 50 becomes 25, and 59.94 becomes 29.97.
 - **Segments are a broadcast's.** A segment is 2 seconds, the stage's own length. A copied quality
   is cut at the file's own keyframes, the first at or after every 2 seconds, and a re-encoded one
   has a keyframe and a cut every 2 seconds.
 - **Every quality of one file has the same segments.** The file's own quality is cut first, and the
   starts of its segments are where each lower quality gets a keyframe and a cut. The playlists then
   give segment n one length and one date in every quality, the file's own quality's, so a player
-  changes quality at any segment and lands on the same instant.
+  changes quality at any segment and lands on the same instant. A cut is exact where the quality
+  keeps the file's frames. Where its frame rate is divided, a cut that falls between two of its
+  frames lands on the nearest one, half a frame away at most, and the number of segments is the
+  same.
+- **The cuts go to ffmpeg in a file.** ffmpeg reads the list of instants from a file in the
+  quality's folder, so a video of any length is cut. An ffmpeg before 7.0, which the admin's image
+  does not carry, reads no such file: it takes the list on its command line, and a list longer than
+  one argument holds is refused before ffmpeg starts.
 - **One quality at a time.** A quality is cut into the buffer, posted, and its segments leave the
   buffer before the next is cut.
 - **Names.** An import of one quality writes a single-quality recording, named `source` as a
