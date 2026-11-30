@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { getErrorMessage } from '../../utils/errorUtils.js';
@@ -46,8 +46,13 @@ const NO_H264 = "ffmpeg on the admin's server has no H.264 encoder (libx264), so
 const INPUT_FLAGS = ['-format_whitelist', IMPORT_CONTAINERS, '-protocol_whitelist', 'file'];
 /** The peak is measured over this many segments in a row, as the stack's uploader measures a rung (BitrateMeter). */
 const PEAK_WINDOW_SEGMENTS = 3;
-/** One argument on Linux holds 128 KiB at most; a keyframe list stays under it. */
+/**
+ * One argument on Linux holds 128 KiB at most. An ffmpeg before 7.0 reads no option from a file, so it takes the
+ * keyframe instants inline, and no more of them than this.
+ */
 const MAX_KEYFRAME_LIST = 120_000;
+/** Where a run's keyframe instants wait for ffmpeg to read them, in the first re-encoded rung's folder. */
+const KEYFRAMES_FILE = 'keyframes.txt';
 /** A rung's folder and segment files are named after it, so its name is one a folder and a pattern take as it is. */
 const RUNG_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 /** With cuts, x264 makes no keyframe of its own: its interval allows this many frames a second over the longest gap. */
@@ -68,6 +73,7 @@ export class FfmpegImportMedia implements ImportMedia {
   private readonly settings: SegmentSettings;
   private readonly ffmpeg: string;
   private readonly ffprobe: string;
+  private optionFiles: Promise<boolean> | null = null;
 
   constructor(options: { settings?: Partial<SegmentSettings>; ffmpeg?: string; ffprobe?: string } = {}) {
     this.settings = { ...IMPORT_SEGMENT_SETTINGS, ...options.settings };
@@ -93,6 +99,10 @@ export class FfmpegImportMedia implements ImportMedia {
    * One ffmpeg run for the rungs given: the file is opened once, and decoded once for every rung it re-encodes. A rung
    * folder already there is replaced, since it can only hold an earlier cut of the same rung. Every rung folder this
    * call made is removed again when the run fails or is stopped.
+   *
+   * The instants of the cuts reach ffmpeg in a file, which leaves their number unbounded, where ffmpeg reads an
+   * option from a file (7.0 and later). An older one takes them inline, and a file with more segments than one
+   * argument holds is refused before ffmpeg starts.
    */
   async segment(
     file: string,
@@ -109,7 +119,17 @@ export class FfmpegImportMedia implements ImportMedia {
     const keyframes = options.cuts
       ? keyframeTimes(options.cuts, probe.duration, rate ?? probe.video.fps ?? settings.maxFps, rate !== null)
       : null;
-    const args = segmentArgs({ file, probe, plans, outDir, settings, rate, keyframes });
+    const encodedRung = plans.find(({ plan }) => plan.by === 'transcode')?.rung;
+    const keyframesFile =
+      keyframes && encodedRung && (await this.readsOptionFiles())
+        ? path.join(outDir, encodedRung.name, KEYFRAMES_FILE)
+        : null;
+    if (keyframes && !keyframesFile && keyframeList(keyframes).length > MAX_KEYFRAME_LIST) {
+      throw new Error(
+        `The file has ${keyframes.length + 1} segments, more than an ffmpeg before 7.0 takes keyframe instants for in one run.`,
+      );
+    }
+    const args = segmentArgs({ file, probe, plans, outDir, settings, rate, keyframes, keyframesFile });
     const dirs = ladder.map((rung) => path.join(outDir, rung.name));
     try {
       await mkdir(outDir, { recursive: true });
@@ -117,10 +137,12 @@ export class FfmpegImportMedia implements ImportMedia {
         await rm(dir, { recursive: true, force: true });
         await mkdir(dir);
       }
+      if (keyframes && keyframesFile) await writeFile(keyframesFile, keyframeList(keyframes));
       await run(this.ffmpeg, args, {
         signal: options.signal,
         onStderrLine: progressReader(probe.duration, options.onProgress),
       });
+      if (keyframesFile) await rm(keyframesFile, { force: true });
       const rungs = await Promise.all(
         plans.map(({ rung, plan }) => readRung(rung, plan, path.join(outDir, rung.name))),
       );
@@ -133,6 +155,12 @@ export class FfmpegImportMedia implements ImportMedia {
       }
       throw error;
     }
+  }
+
+  /** Whether this ffmpeg reads an option's value from a file, asked of it once. */
+  private readsOptionFiles(): Promise<boolean> {
+    this.optionFiles ??= run(this.ffmpeg, ['-hide_banner', '-version']).then(readsOptionFiles, () => false);
+    return this.optionFiles;
   }
 
   /** ffprobe's JSON, then one pass over the picture track's packets. Throws a sentence for a file it cannot take. */
@@ -174,6 +202,8 @@ export interface CutRun {
   rate: number | null;
   /** Where re-encoded rungs take their keyframes and their cuts (keyframeTimes); null for every segment length. */
   keyframes: readonly number[] | null;
+  /** The file ffmpeg reads those instants from, `-/force_key_frames`; null to hand them over inline. */
+  keyframesFile: string | null;
 }
 
 /**
@@ -217,19 +247,27 @@ export function keyframeTimes(
 ): number[] {
   const back = divided ? 0.5 / frameRate : Math.min(0.5 / frameRate, ROUNDING_SLACK);
   let previous = 0;
-  const times = cuts.map((cut) => {
+  return cuts.map((cut) => {
     if (!(Number.isFinite(cut) && cut > previous && cut < duration)) {
       throw new Error(`The cuts must rise from above 0 to below the file's ${duration} seconds, and ${cut} does not.`);
     }
     previous = cut;
     return Math.max(cut - back, cut / 2);
   });
-  if (times.map(formatSeconds).join(',').length > MAX_KEYFRAME_LIST) {
-    throw new Error(
-      `The file has ${cuts.length + 1} segments, more than ffmpeg takes keyframe instants for in one run.`,
-    );
-  }
-  return times;
+}
+
+/** The instants as `-force_key_frames` takes them: seconds to the microsecond, comma-separated. */
+export function keyframeList(times: readonly number[]): string {
+  return times.map(formatSeconds).join(',');
+}
+
+/**
+ * Whether the ffmpeg whose `-version` this is reads an option's value from a file, which came with 7.0. A build from
+ * the development tree (`N-…`) or one named by its date does too.
+ */
+export function readsOptionFiles(version: string): boolean {
+  const major = /ffmpeg version n?(\d+)\./.exec(version);
+  return major ? Number(major[1]) >= 7 : true;
 }
 
 /** Whether a ladder can be cut into `outDir`: a sentence for the first thing wrong, or null. */
@@ -319,14 +357,16 @@ function encodeArgs(cut: CutRun, rung: LadderRung): string[] {
   const interval = cut.keyframes
     ? gapFrames(cut.keyframes, cut.probe.duration)
     : Math.max(1, Math.ceil(frameRate * cut.settings.segmentSeconds - 1e-6));
-  const keyframes = cut.keyframes
-    ? cut.keyframes.map(formatSeconds).join(',')
-    : `expr:gte(t,n_forced*${cut.settings.segmentSeconds})`;
+  const forced = !cut.keyframes
+    ? ['-force_key_frames', `expr:gte(t,n_forced*${cut.settings.segmentSeconds})`]
+    : cut.keyframesFile
+      ? ['-/force_key_frames', cut.keyframesFile]
+      : ['-force_key_frames', keyframeList(cut.keyframes)];
   return [
     ...['-c:v', 'libx264', '-preset', RUNG_ENCODER.preset, '-profile:v', RUNG_ENCODER.profile],
     ...['-b:v', `${rung.kbps}k`, '-maxrate', `${rung.kbps}k`, '-bufsize', `${rung.kbps * RUNG_ENCODER.vbvSeconds}k`],
     ...['-g', String(interval), '-keyint_min', String(interval), '-sc_threshold', '0'],
-    ...['-force_key_frames', keyframes],
+    ...forced,
     ...(cut.rate === null ? ['-fps_mode', 'vfr'] : []),
   ];
 }

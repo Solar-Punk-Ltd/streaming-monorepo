@@ -314,6 +314,12 @@ describe('FfmpegImportMedia', { skip: ffmpegFound ? false : 'ffmpeg is not insta
     );
     assert.ok(rungs[0]);
     assert.deepEqual(lengths(rungs[0]).map(Math.round), [1, 2, 2, 1]);
+    // Nothing is left beside the segments, such as the file the instants went to ffmpeg in.
+    const names = await readdir(path.join(work, 'any', '90p'));
+    assert.deepEqual(
+      names.filter((name) => !name.endsWith('.ts')),
+      ['index.m3u8'],
+    );
   });
 
   it('re-encodes on the segment grid, every rung of one run keyed alike, and its sound to AAC', async (t) => {

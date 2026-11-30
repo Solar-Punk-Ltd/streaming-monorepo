@@ -6,10 +6,12 @@ import { after, before, describe, it } from 'node:test';
 
 import {
   FfmpegImportMedia,
+  keyframeList,
   keyframeTimes,
   ladderProblem,
   playlistEntries,
   progressSeconds,
+  readsOptionFiles,
   rungBandwidths,
   segmentArgs,
   type CutRun,
@@ -320,6 +322,7 @@ describe('the ffmpeg command line', () => {
       settings: IMPORT_SEGMENT_SETTINGS,
       rate: null,
       keyframes: null,
+      keyframesFile: null,
       ...parts,
     });
   }
@@ -371,6 +374,14 @@ describe('the ffmpeg command line', () => {
     assert.equal(valueOf(args, '-g'), '963');
   });
 
+  it('hands the instants over in a file to an ffmpeg that reads one', () => {
+    const file = path.join('/buffer/import/720p', 'keyframes.txt');
+    const args = argsOf({ keyframes: [2.395, 4.795, 5.995], keyframesFile: file });
+    assert.equal(valueOf(args, '-/force_key_frames'), file);
+    assert.equal(args.includes('-force_key_frames'), false);
+    assert.equal(valueOf(args, '-hls_time'), '0');
+  });
+
   it('copies a source rung that can be, video and sound, cut every segment length', () => {
     const rung = { name: '1080p', width: 1920, height: 1080, kbps: 5000, source: true as const };
     const probe = probeOf();
@@ -402,18 +413,34 @@ describe('the keyframe instants of the cuts', () => {
     );
   });
 
-  it('refuses cuts that do not rise from above 0 to below the end, or too many for one argument', () => {
+  it('refuses cuts that do not rise from above 0 to below the end', () => {
     for (const cuts of [[0, 2], [2, 2], [4, 3], [2, 10], [Number.NaN]]) {
       assert.throws(
         () => keyframeTimes(cuts, 10, 30, false),
         /The cuts must rise from above 0 to below the file's 10 seconds/,
       );
     }
-    const many = Array.from({ length: 20_000 }, (_, index) => (index + 1) * 2.123456);
-    assert.throws(
-      () => keyframeTimes(many, 50_000, 30, false),
-      /more than ffmpeg takes keyframe instants for in one run/,
-    );
+  });
+
+  it('are written to the microsecond, comma-separated, as -force_key_frames takes them', () => {
+    assert.equal(keyframeList([2.383333333, 4.5, 6]), '2.383333,4.5,6');
+  });
+
+  it('go to ffmpeg in a file from 7.0 on, and in a development or dated build', () => {
+    for (const version of [
+      'ffmpeg version 8.1.3 Copyright (c) 2000-2026 the FFmpeg developers',
+      'ffmpeg version n7.0.2 Copyright (c) 2000-2024 the FFmpeg developers',
+      'ffmpeg version N-118000-g1234abcd Copyright (c) 2000-2026 the FFmpeg developers',
+      'ffmpeg version 2026-11-01-git-1234abcd-full_build Copyright (c) 2000-2026',
+    ]) {
+      assert.equal(readsOptionFiles(version), true, version);
+    }
+    for (const version of [
+      'ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers',
+      'ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021 the FFmpeg developers',
+    ]) {
+      assert.equal(readsOptionFiles(version), false, version);
+    }
   });
 });
 
@@ -468,17 +495,36 @@ describe('a rung playlist and its bandwidths', () => {
   });
 });
 
-describe('a disk that runs out of room', () => {
+describe('what reaches ffmpeg, through stand-ins for it', () => {
   let work: string;
 
+  async function standIn(name: string, script: string): Promise<void> {
+    await writeFile(path.join(work, name), `#!/bin/sh\n${script}`);
+    await chmod(path.join(work, name), 0o755);
+  }
+
   before(async () => {
-    work = await mkdtemp(path.join(os.tmpdir(), 'import-media-disk-'));
+    work = await mkdtemp(path.join(os.tmpdir(), 'import-media-stand-in-'));
     // An ffmpeg that fails as one does on a full disk.
-    await writeFile(
-      path.join(work, 'ffmpeg'),
-      '#!/bin/sh\necho "Error writing trailer: No space left on device" >&2\nexit 1\n',
+    await standIn('ffmpeg', 'echo "Error writing trailer: No space left on device" >&2\nexit 1\n');
+    // An ffmpeg 6.1, which reads no option from a file, and is never asked to cut here.
+    await standIn(
+      'ffmpeg6',
+      'if [ "$2" = "-version" ]; then echo "ffmpeg version 6.1.1-3ubuntu5 Copyright"; exit 0; fi\nexit 1\n',
     );
-    await chmod(path.join(work, 'ffmpeg'), 0o755);
+    // An ffmpeg 8.1 that says which file it was handed the keyframe instants in, and what the file held.
+    await standIn(
+      'ffmpeg8',
+      [
+        'if [ "$2" = "-version" ]; then echo "ffmpeg version 8.1.3 Copyright"; exit 0; fi',
+        'while [ $# -gt 0 ]; do',
+        '  if [ "$1" = "-/force_key_frames" ]; then echo "$(basename "$2") held $(cat "$2")" >&2; exit 1; fi',
+        '  shift',
+        'done',
+        'echo "no keyframe file" >&2; exit 1',
+        '',
+      ].join('\n'),
+    );
   });
 
   after(async () => {
@@ -496,6 +542,46 @@ describe('a disk that runs out of room', () => {
           probe: probeOf(),
         }),
         (error: unknown) => error instanceof MediaDiskFullError && /No space left on device/.test(error.message),
+      );
+      assert.deepEqual(await readdir(out), []);
+    },
+  );
+
+  it(
+    'refuses, before ffmpeg starts, more cut instants than one argument holds for an ffmpeg before 7.0',
+    { skip: process.platform === 'win32' },
+    async () => {
+      const media = new FfmpegImportMedia({ ffmpeg: path.join(work, 'ffmpeg6') });
+      const cuts = Array.from({ length: 20_000 }, (_, index) => (index + 1) * 2.123456);
+      const long = probeOf({ format: { duration: '50000' } });
+      const out = path.join(work, 'many');
+      await assert.rejects(
+        media.segment('/buffer/upload.mp4', [{ name: '720p', width: 1280, height: 720, kbps: 2800 }], out, {
+          probe: long,
+          cuts,
+        }),
+        {
+          message:
+            'The file has 20001 segments, more than an ffmpeg before 7.0 takes keyframe instants for in one run.',
+        },
+      );
+      await assert.rejects(readdir(out), { code: 'ENOENT' });
+    },
+  );
+
+  it(
+    'hands an ffmpeg from 7.0 on the instants in a file in the rung folder, gone with the folder on failure',
+    { skip: process.platform === 'win32' },
+    async () => {
+      const media = new FfmpegImportMedia({ ffmpeg: path.join(work, 'ffmpeg8') });
+      const out = path.join(work, 'file');
+      await assert.rejects(
+        media.segment('/buffer/upload.mp4', [{ name: '720p', width: 1280, height: 720, kbps: 2800 }], out, {
+          probe: probeOf(),
+          cuts: [1, 3, 5],
+        }),
+        // A 30 fps file keeps its frames, so each instant is moved back 5 ms.
+        /ffmpeg8 exited with code 1: keyframes\.txt held 0\.995,2\.995,4\.995$/,
       );
       assert.deepEqual(await readdir(out), []);
     },
