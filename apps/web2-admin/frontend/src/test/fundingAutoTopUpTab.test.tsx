@@ -11,6 +11,7 @@ import { jsonError, jsonOk, mockFetch, renderWithProviders, type Route } from '.
 const AUTO = '/api/funding/auto-top-up';
 const SETTINGS = '/api/funding/auto-top-up/settings';
 const JOB_WALLET = '/api/funding/auto-top-up/jobs/wallet';
+const MARKS = '/api/funding/auto-top-up/marks';
 
 /** The Funding view and the Auto top-up view, from a getter a test can change, and the writes a test answers. */
 function serve(auto: () => AutoTopUpView, writes: Route[] = []) {
@@ -118,6 +119,103 @@ describe('the Auto top-up tab', () => {
     await openTab();
     expect(await screen.findByText('No top-ups coming up.')).toBeInTheDocument();
     expect(screen.getByText('No warnings.')).toBeInTheDocument();
+  });
+
+  it('offers Disable auto top-up on each warning about a marked stamp, which takes its mark off', async () => {
+    const expired = makeMark({ batchId: BATCH.catalogue, nodeId: 'catalogue:bee', nodeLabel: 'the catalogue node' });
+    const failed = makeMark({ batchId: BATCH.rung, nodeId: 'stage-2:360p', nodeLabel: 'pool-360p' });
+    let auto = makeAutoTopUpView({
+      stamps: [expired, failed],
+      warnings: [
+        {
+          kind: 'stamp_expired',
+          batchId: BATCH.catalogue,
+          since: '2026-10-05T07:00:00.000Z',
+          message: 'The catalogue batch expired.',
+          notifiedAt: '2026-10-05T07:00:00.000Z',
+        },
+        {
+          kind: 'topup_failed',
+          batchId: BATCH.rung,
+          since: '2026-10-05T07:10:00.000Z',
+          message: 'The 360p batch could not be topped up.',
+          notifiedAt: null,
+        },
+        {
+          kind: 'wallet_xdai',
+          batchId: null,
+          since: '2026-10-05T07:20:00.000Z',
+          message: 'The brand wallet holds 0.05 xDAI.',
+          notifiedAt: null,
+        },
+      ],
+    });
+    const fetchMock = serve(
+      () => auto,
+      [
+        {
+          path: MARKS,
+          method: 'PUT',
+          respond: () => {
+            auto = {
+              ...auto,
+              stamps: [failed],
+              warnings: auto.warnings.filter((warning) => warning.batchId !== BATCH.catalogue),
+            };
+            return jsonOk(auto);
+          },
+        },
+      ],
+    );
+    await openTab();
+
+    const warningOf = (message: string) => within(screen.getByText(message).closest('[role="alert"]') as HTMLElement);
+    await screen.findByText('The catalogue batch expired.');
+    const disable = { name: 'Disable auto top-up for this stamp' };
+    expect(warningOf('The catalogue batch expired.').getByRole('button', disable)).toBeEnabled();
+    expect(warningOf('The 360p batch could not be topped up.').getByRole('button', disable)).toBeEnabled();
+    expect(warningOf('The brand wallet holds 0.05 xDAI.').queryByRole('button')).toBeNull();
+    const button = warningOf('The catalogue batch expired.').getByRole('button', disable);
+    expect(button.closest('.MuiAlert-message'), 'under the words, not in the corner').not.toBeNull();
+    expect(button).toHaveClass('MuiButton-outlined');
+
+    fireEvent.click(warningOf('The catalogue batch expired.').getByRole('button', disable));
+    await waitFor(() => expect(screen.queryByText('The catalogue batch expired.')).toBeNull());
+    expect(bodiesOf(fetchMock, MARKS)).toEqual([
+      { marked: false, items: [{ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }] },
+    ]);
+    expect(screen.getByText('The 360p batch could not be topped up.')).toBeInTheDocument();
+  });
+
+  it('says why auto top-up could not be disabled for a stamp, and keeps its warning', async () => {
+    serve(
+      () =>
+        makeAutoTopUpView({
+          stamps: [makeMark({ batchId: BATCH.catalogue, nodeId: 'catalogue:bee' })],
+          warnings: [
+            {
+              kind: 'stamp_expired',
+              batchId: BATCH.catalogue,
+              since: '2026-10-05T07:00:00.000Z',
+              message: 'The catalogue batch expired.',
+              notifiedAt: null,
+            },
+          ],
+        }),
+      [
+        {
+          path: MARKS,
+          method: 'PUT',
+          respond: () => jsonError(500, { error: 'internal', message: 'The database did not answer.' }),
+        },
+      ],
+    );
+    await openTab();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable auto top-up for this stamp' }));
+    expect(await screen.findByText('The database did not answer.')).toBeInTheDocument();
+    expect(screen.getByText('The catalogue batch expired.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Disable auto top-up for this stamp' })).toBeEnabled();
   });
 
   it('says how each notification channel stands, with a link to the Notifications page', async () => {

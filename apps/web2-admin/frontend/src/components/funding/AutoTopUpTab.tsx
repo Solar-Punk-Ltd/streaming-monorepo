@@ -38,6 +38,7 @@ import { shortHex } from '../../format';
 import { ApiError } from '../../http';
 import { monoFont } from '../../theme/createAdminTheme';
 import {
+  markKey,
   numbersDraftOf,
   readNumbersDraft,
   RUN_MINUTES,
@@ -151,8 +152,44 @@ function Coming({ stamps }: { stamps: readonly AutoTopUpStampState[] }) {
   );
 }
 
-/** The warnings that stand, each with since when and when a notice last told of it, or a line saying there are none. */
-function Warnings({ warnings }: { warnings: readonly AutoTopUpWarning[] }) {
+/** The marked stamp a warning is about, or null for a warning about the brand wallet. */
+function markOf(warning: AutoTopUpWarning, stamps: readonly AutoTopUpStampState[]): AutoTopUpStampState | null {
+  if (warning.batchId === null) return null;
+  const key = markKey(warning.batchId);
+  return stamps.find((stamp) => markKey(stamp.batchId) === key) ?? null;
+}
+
+/**
+ * The warnings that stand, each with since when and when a notice last told of it, or a line saying there are none. A
+ * warning about a marked stamp, a top-up that failed or a stamp that expired, has Disable auto top-up for this stamp
+ * under its words, outlined as the Stamps tab's Auto top-up off is: it takes the stamp's mark off, and the warning goes
+ * with it. It is how a stamp the Stamps tab no longer lists, such as a batch its node holds no more, is switched off.
+ * The answer is the whole view, which the tab then shows.
+ */
+function Warnings({
+  warnings,
+  stamps,
+  onView,
+}: {
+  warnings: readonly AutoTopUpWarning[];
+  stamps: readonly AutoTopUpStampState[];
+  onView: (next: AutoTopUpView) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const disable = async (stamp: AutoTopUpStampState) => {
+    setBusy(true);
+    setError(null);
+    try {
+      onView(await api.setAutoTopUpMarks(false, [{ nodeId: stamp.nodeId, batchId: stamp.batchId }]));
+    } catch (e: unknown) {
+      setError(errorMessage(e, 'Auto top-up could not be disabled for the stamp.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (warnings.length === 0) {
     return (
       <Typography variant="body2" sx={{ color: 'text.secondary' }}>
@@ -162,16 +199,33 @@ function Warnings({ warnings }: { warnings: readonly AutoTopUpWarning[] }) {
   }
   return (
     <Stack spacing={1}>
-      {warnings.map((warning) => (
-        <Alert key={`${warning.kind}:${warning.batchId ?? ''}:${warning.since}`} severity="warning">
-          <Stack spacing={0.25}>
-            <span>{warning.message}</span>
-            <Typography variant="caption">
-              {`Since ${formatDateTime(warning.since)}, ${warning.notifiedAt ? `notified ${formatDateTime(warning.notifiedAt)}` : 'not notified yet'}.`}
-            </Typography>
-          </Stack>
-        </Alert>
-      ))}
+      {error ? <Alert severity="error">{error}</Alert> : null}
+      {warnings.map((warning) => {
+        const stamp = markOf(warning, stamps);
+        return (
+          <Alert key={`${warning.kind}:${warning.batchId ?? ''}:${warning.since}`} severity="warning">
+            <Stack spacing={0.25}>
+              <span>{warning.message}</span>
+              <Typography variant="caption">
+                {`Since ${formatDateTime(warning.since)}, ${warning.notifiedAt ? `notified ${formatDateTime(warning.notifiedAt)}` : 'not notified yet'}.`}
+              </Typography>
+              {stamp ? (
+                <Box sx={{ pt: 1 }}>
+                  <Button
+                    variant="outlined"
+                    size="small"
+                    disabled={busy}
+                    onClick={() => void disable(stamp)}
+                    sx={{ whiteSpace: 'nowrap' }}
+                  >
+                    Disable auto top-up for this stamp
+                  </Button>
+                </Box>
+              ) : null}
+            </Stack>
+          </Alert>
+        );
+      })}
     </Stack>
   );
 }
@@ -224,7 +278,17 @@ function ChannelStates({ view, now }: { view: AutoTopUpView; now: number }) {
 }
 
 /** Where things stand: the estimate beside the brand wallet, the ceiling, today's sends, the channels, what is coming. */
-function Standing({ view, funding, now }: { view: AutoTopUpView; funding: FundingView | null; now: number }) {
+function Standing({
+  view,
+  funding,
+  now,
+  onView,
+}: {
+  view: AutoTopUpView;
+  funding: FundingView | null;
+  now: number;
+  onView: (next: AutoTopUpView) => void;
+}) {
   const wallet = funding?.wallet ?? null;
   const walletText =
     wallet && wallet.xbzzPlur !== null && wallet.xdaiWei !== null
@@ -255,7 +319,7 @@ function Standing({ view, funding, now }: { view: AutoTopUpView; funding: Fundin
       <Typography variant="subtitle2" component="h3">
         Warnings
       </Typography>
-      <Warnings warnings={view.warnings} />
+      <Warnings warnings={view.warnings} stamps={view.stamps} onView={onView} />
     </Section>
   );
 }
@@ -458,7 +522,8 @@ function Numbers({
  * The Auto top-up tab: the settings of stamp auto top-up and what its three jobs are doing. Where things stand comes
  * first, the monthly estimate for the marked stamps beside the brand wallet's balances from the Funding view, the daily
  * ceiling in force, what the wallet job sent in the last 24 hours, how each notification channel stands with a link to
- * the Notifications page, the top-ups coming up and the warnings; then the jobs with their pause switches; then the
+ * the Notifications page, the top-ups coming up and the warnings, where one about a marked stamp can disable its auto
+ * top-up; then the jobs with their pause switches; then the
  * numbers, saved behind the password. Each write answers the whole view, which the tab then shows. The numbers as
  * typed, `draft`, are the Funding page's, so they stay while another tab is shown. `docs/architecture/funding.md`,
  * "Auto top-up tab".
@@ -491,7 +556,7 @@ export function AutoTopUpTab({
       ) : null}
       {view ? (
         <>
-          <Standing view={view} funding={funding.view} now={funding.now} />
+          <Standing view={view} funding={funding.view} now={funding.now} onView={auto.setView} />
           <Jobs view={view} now={funding.now} onView={auto.setView} />
           <Numbers
             view={view}

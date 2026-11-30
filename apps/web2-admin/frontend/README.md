@@ -553,7 +553,10 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
   page, and a line saying the alerts and warnings show on this tab alone while no channel is on;
   the top-ups coming up, the soonest first, with each one's cost, the cost with the margin, what the
   brand wallet sends its node, and when the alert went out and the send may go; and the warnings
-  that stand, with since when and when a notice last told of each.
+  that stand, with since when and when a notice last told of each. A warning about a marked stamp,
+  a top-up that failed or a stamp that expired, has Disable auto top-up for this stamp under its
+  words, which takes the stamp's mark off (`PUT /api/funding/auto-top-up/marks`, `marked: false`)
+  and the warning with it: how a stamp the Stamps tab no longer lists is switched off.
 - **Jobs:** the alert, wallet and stamp jobs, each with a pause switch that is on while it runs, who
   paused it and when, and its last run with its outcome, in red when it failed.
 - **Numbers:** Top up when under, Top up to, Look ahead, Margin, the xDAI warning and the daily

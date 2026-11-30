@@ -1,12 +1,12 @@
 /**
- * The words of stamp auto top-up write every amount to two decimals, rounded half up, so a notice reads `0.19 xBZZ`
- * rather than every digit of the PLUR behind it.
+ * The words of stamp auto top-up: every amount written to two decimals, rounded half up, so a notice reads `0.19 xBZZ`
+ * rather than every digit of the PLUR behind it, and the warning of an expired stamp saying how it is switched off.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { comingNotice, xbzzText, xdaiText } from '../../src/domain/funding/autoTopUpTexts.js';
+import { comingNotice, stampExpiredWarningText, xbzzText, xdaiText } from '../../src/domain/funding/autoTopUpTexts.js';
 
 describe('the amounts in the words of stamp auto top-up', () => {
   it('are written to two decimals, rounded half up', () => {
@@ -55,5 +55,20 @@ describe('the amounts in the words of stamp auto top-up', () => {
     assert.match(notice.text, /the catalogue node holds 0\.35 xBZZ and 0\.01 xDAI\./);
     assert.match(notice.text, /holds 10\.50 xBZZ and 1\.00 xDAI\. The sends above come to 0\.00 xBZZ and 0\.00 xDAI,/);
     assert.doesNotMatch(notice.text, /\d\.\d{3}/, 'no amount has a third decimal');
+  });
+});
+
+describe('the warning of a marked stamp that expired', () => {
+  it('says to buy a new batch, mark it, then disable auto top-up for the old one on the Auto top-up tab', () => {
+    const text = stampExpiredWarningText({
+      batchId: `0x${'ab'.repeat(32)}`,
+      title: 'The catalogue batch',
+      nodeLabel: 'the catalogue node',
+    });
+    assert.match(text, /^The catalogue batch \(batch 0xabababab…, on the catalogue node\) expired/);
+    assert.match(
+      text,
+      /Buy a new batch with Buy new on its row of the Stamps tab, mark the new one, then disable auto top-up for this batch on the Auto top-up tab\. Batch: 0x(ab){32}\.$/,
+    );
   });
 });

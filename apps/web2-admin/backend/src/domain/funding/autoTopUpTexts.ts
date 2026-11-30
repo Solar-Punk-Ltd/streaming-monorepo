@@ -117,11 +117,15 @@ export function topUpFailedWarningText(input: {
   return `${stampLine(input.stamp)} could not be topped up. ${left}. ${input.reason} ${input.action}`;
 }
 
-/** A marked stamp expired, or its node holds it no more: which one, and that it takes a Buy new. */
+/**
+ * A marked stamp expired, or its node holds it no more: which one, that it takes a Buy new, and that its own auto top-up
+ * is disabled on the Auto top-up tab, since the Stamps tab lists it no more once a new batch takes its place.
+ */
 export function stampExpiredWarningText(stamp: StampName): string {
   return (
     `${stampLine(stamp)} expired, or its node holds it no more, and an expired batch cannot be topped up. Buy a new ` +
-    `batch with Buy new on its row of the Stamps tab, and mark the new one. Batch: ${stamp.batchId}.`
+    'batch with Buy new on its row of the Stamps tab, mark the new one, then disable auto top-up for this batch on ' +
+    `the Auto top-up tab. Batch: ${stamp.batchId}.`
   );
 }
 

@@ -103,6 +103,10 @@ The settings of [auto top-up](#auto-top-up), and what its three jobs are doing.
   balances, what the wallet job sent in the last 24 hours, the top-ups coming up, the warnings that
   stand, and each notification channel: whether it is on, when it last took a notice and why one
   failed. The channels are set on the Notifications page ([notifications.md](notifications.md)).
+- **Disable auto top-up for this stamp**, under a warning about a marked stamp, a top-up that
+  failed or a stamp that expired, takes the stamp's mark off, and the warning goes with it. It is
+  how a stamp the Stamps tab no longer lists, such as a batch its node holds no more, is switched
+  off.
 
 ### Fund all and Select all
 
@@ -270,7 +274,7 @@ channel on they show on the tab alone.
 | The brand wallet is low on xBZZ | Its xBZZ is under the monthly estimate. Once, then daily                                  | The balance, the estimate, the gap, the days of top-ups it covers, and the address to send xBZZ to        |
 | The brand wallet is low on xDAI | Its xDAI is under 0.1. Once, then daily                                                   | The balance, the threshold and the address to send xDAI to                                                |
 | A top-up failed                 | A due marked stamp could not be topped up, or for an hour its node was unread or unfunded | The stamp, the time it has left, the reason and what a person can do                                      |
-| A marked stamp expired          | Once                                                                                      | Which stamp, and that it takes a Buy new                                                                  |
+| A marked stamp expired          | Once                                                                                      | Which stamp, that it takes a Buy new, and to disable its auto top-up                                      |
 
 A warning is recorded by the job that sees its cause, at once and in the database, so it stands
 whichever backend runs the next tick. The alert job sends the notices of every warning that stands.
