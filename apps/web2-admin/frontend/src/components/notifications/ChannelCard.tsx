@@ -92,43 +92,52 @@ function ChannelState({ channel, now }: { channel: NotificationChannelView; now:
   );
 }
 
-/** The email channel's own fields: the service, the sender, and a line per recipient with Add and Remove. */
-function EmailFields({ draft, onDraft }: { draft: ChannelDraft; onDraft: (next: ChannelDraft) => void }) {
+/** What a saved secret's empty field shows: dots in place of the secret, which never reaches the page. */
+export const SAVED_SECRET_MASK = '••••••••••••';
+
+/** The email channel's service and sender, above its API key. */
+function EmailSenderFields({ draft, onDraft }: { draft: ChannelDraft; onDraft: (next: ChannelDraft) => void }) {
+  return (
+    <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr 1fr' } }}>
+      <TextField
+        select
+        id="notifications-email-provider"
+        label="Email service"
+        value={draft.provider}
+        onChange={(event) => onDraft({ ...draft, provider: event.target.value as EmailProviderKind })}
+        size="small"
+      >
+        {EMAIL_PROVIDER_KINDS.map((kind) => (
+          <MenuItem key={kind} value={kind}>
+            {EMAIL_PROVIDER_NAMES[kind]}
+          </MenuItem>
+        ))}
+      </TextField>
+      <TextField
+        id="notifications-email-sender-address"
+        label="Sender address"
+        value={draft.senderAddress}
+        onChange={(event) => onDraft({ ...draft, senderAddress: event.target.value })}
+        helperText="An address the service sends for."
+        size="small"
+      />
+      <TextField
+        id="notifications-email-sender-name"
+        label="Sender name"
+        value={draft.senderName}
+        onChange={(event) => onDraft({ ...draft, senderName: event.target.value })}
+        helperText="Shown beside the address. May be empty."
+        size="small"
+      />
+    </Box>
+  );
+}
+
+/** The email channel's recipients, below its API key: a line per recipient with Add and Remove. */
+function EmailRecipientFields({ draft, onDraft }: { draft: ChannelDraft; onDraft: (next: ChannelDraft) => void }) {
   const refused = recipientLinesRefused(draft.recipients);
   return (
     <Stack spacing={2}>
-      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: '1fr 1fr 1fr' } }}>
-        <TextField
-          select
-          id="notifications-email-provider"
-          label="Email service"
-          value={draft.provider}
-          onChange={(event) => onDraft({ ...draft, provider: event.target.value as EmailProviderKind })}
-          size="small"
-        >
-          {EMAIL_PROVIDER_KINDS.map((kind) => (
-            <MenuItem key={kind} value={kind}>
-              {EMAIL_PROVIDER_NAMES[kind]}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          id="notifications-email-sender-address"
-          label="Sender address"
-          value={draft.senderAddress}
-          onChange={(event) => onDraft({ ...draft, senderAddress: event.target.value })}
-          helperText="An address the service sends for."
-          size="small"
-        />
-        <TextField
-          id="notifications-email-sender-name"
-          label="Sender name"
-          value={draft.senderName}
-          onChange={(event) => onDraft({ ...draft, senderName: event.target.value })}
-          helperText="Shown beside the address. May be empty."
-          size="small"
-        />
-      </Box>
       <Typography variant="body2" sx={{ color: 'text.secondary' }}>
         {`A notice is mailed to these addresses, ${EMAIL_RECIPIENTS_MAX} at most, all named in the one mail.`}
       </Typography>
@@ -173,8 +182,9 @@ function EmailFields({ draft, onDraft }: { draft: ChannelDraft; onDraft: (next: 
 
 /**
  * One channel on the Notifications page: how it stands, its on/off switch, its form, Save behind the password, Undo
- * changes, Send a test notice and Remove. The secret is write-only: the field starts empty, says whether one is set,
- * and left empty keeps it. The form as typed, `draft`, is the page's; null follows the saved channel. The ? beside
+ * changes, Send a test notice and Remove. The secret is write-only: a saved one shows as dots, never its value, and
+ * the field, left as it is, keeps it. Email asks for its API key between its sender and its recipients. The form as
+ * typed, `draft`, is the page's; null follows the saved channel. The ? beside
  * the channel's name shows and hides how to set it up. Telegram asks for its bot token above its chat id, beside which
  * Find chat id lists the chats that wrote to the bot.
  */
@@ -319,7 +329,7 @@ export function ChannelCard({
             {error}
           </Alert>
         ) : null}
-        {kind === 'email' ? <EmailFields draft={shown} onDraft={onDraft} /> : null}
+        {kind === 'email' ? <EmailSenderFields draft={shown} onDraft={onDraft} /> : null}
         <TextField
           id={`notifications-${kind}-secret`}
           label={secretLabel}
@@ -327,10 +337,13 @@ export function ChannelCard({
           autoComplete="new-password"
           value={shown.secret}
           onChange={(event) => onDraft({ ...shown, secret: event.target.value })}
-          helperText={channel.saved ? 'Set. Leave the field empty to keep it.' : 'Not set.'}
+          placeholder={channel.saved ? SAVED_SECRET_MASK : undefined}
+          helperText={channel.saved ? 'Saved. Type a new one to replace it.' : 'Not set.'}
           size="small"
-          sx={{ maxWidth: 480 }}
+          slotProps={channel.saved ? { inputLabel: { shrink: true } } : undefined}
+          sx={{ maxWidth: 480, '& input::placeholder': { opacity: 1 } }}
         />
+        {kind === 'email' ? <EmailRecipientFields draft={shown} onDraft={onDraft} /> : null}
         {kind === 'telegram' ? (
           <TelegramChatField
             chatId={shown.chatId}

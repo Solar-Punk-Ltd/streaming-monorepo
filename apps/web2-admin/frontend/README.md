@@ -574,14 +574,15 @@ answers the whole view, which the page then shows (`pages/NotificationsPage.tsx`
 - **The ?** beside a channel's name shows and hides how to set it up: what to make at the service,
   with a link to it that opens in a new tab, and what to enter on the card
   (`components/notifications/ChannelSetup.tsx`).
-- **The form:** email has the service, the sender's address and name, and a line per recipient with
-  Add recipient, up to 20, and Remove, then its API key; Telegram has the bot token, then the chat
+- **The form:** email has the service, the sender's address and name, then its API key, then a line
+  per recipient with Add recipient, up to 20, and Remove; Telegram has the bot token, then the chat
   id; Slack has nothing but its secret. Every reason the form cannot be saved shows under it as it
   is typed, in the shared package's sentences (`channelSettingsProblems` and
   `channelSecretProblem`), and a recipient line that is no address or repeats one above it is
   outlined in red.
-- **The secret** is write-only: the API key, the webhook URL or the bot token. Its field starts
-  empty and says whether one is set; left empty, a save keeps the stored one.
+- **The secret** is write-only: the API key, the webhook URL or the bot token. A saved one shows in
+  its field as dots, never its value, under "Saved. Type a new one to replace it."; one not set
+  shows "Not set.". Left as it is, a save keeps the stored one.
 - **Find chat id**, beside Telegram's chat id, asks `POST /api/notifications/channels/telegram/chats`
   for the chats that wrote to the bot within the last day, with the token typed or, with none
   typed, the saved one, and lists them by name, kind and id. Picking one fills in the chat id; Save

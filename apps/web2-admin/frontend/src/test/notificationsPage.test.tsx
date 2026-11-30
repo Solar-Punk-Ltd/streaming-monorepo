@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { NotificationsView } from '@streaming-monorepo/web2-admin-common';
 
 import { AppShell } from '../components/AppShell';
+import { SAVED_SECRET_MASK } from '../components/notifications/ChannelCard';
 import { formatAgo } from '../dateUtil';
 import { NotificationsPage } from '../pages/NotificationsPage';
 import { jsonError, jsonOk, makeUser, mockFetch, renderWithProviders, type Route } from './helpers';
@@ -103,16 +104,34 @@ describe('the Notifications page', () => {
     expect(slack.getByRole('button', { name: 'Remove' })).toBeDisabled();
   });
 
-  it('never shows a secret: it says set or not set, and the field starts empty', async () => {
+  it('never shows a secret: a saved one shows as dots in an empty field, one not set shows nothing', async () => {
+    serve(() => makeNotificationsView({ email: savedEmail(), telegram: savedTelegram() }));
+    await openPage();
+
+    for (const [name, label] of [
+      ['Email', 'API key'],
+      ['Telegram', 'Bot token'],
+    ] as const) {
+      const field = card(name).getByLabelText(label);
+      expect(field).toHaveValue('');
+      expect(field).toHaveAttribute('type', 'password');
+      expect(field).toHaveAttribute('placeholder', SAVED_SECRET_MASK);
+      expect(card(name).getByText('Saved. Type a new one to replace it.')).toBeInTheDocument();
+    }
+    expect(card('Slack').getByText('Not set.')).toBeInTheDocument();
+    expect(card('Slack').getByLabelText('Webhook URL')).toHaveValue('');
+    expect(card('Slack').getByLabelText('Webhook URL')).not.toHaveAttribute('placeholder');
+  });
+
+  it('asks for the API key between the sender and the recipients', async () => {
     serve(() => makeNotificationsView({ email: savedEmail() }));
     await openPage();
 
     const email = card('Email');
-    expect(email.getByLabelText('API key')).toHaveValue('');
-    expect(email.getByLabelText('API key')).toHaveAttribute('type', 'password');
-    expect(email.getByText('Set. Leave the field empty to keep it.')).toBeInTheDocument();
-    expect(card('Slack').getByText('Not set.')).toBeInTheDocument();
-    expect(card('Slack').getByLabelText('Webhook URL')).toHaveValue('');
+    const follows = (first: HTMLElement, next: HTMLElement) =>
+      (first.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(email.getByLabelText('Sender name'), email.getByLabelText('API key'))).toBe(true);
+    expect(follows(email.getByLabelText('API key'), email.getByLabelText('Recipient 1'))).toBe(true);
   });
 
   it("checks the form with the package's rules before a save", async () => {

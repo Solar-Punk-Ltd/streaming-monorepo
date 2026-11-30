@@ -44,7 +44,8 @@ One set of channels serves the whole admin, and every signed-in user can see and
 
 - **Save** takes a channel's settings and its secret and asks for your password, as a send from
   the brand wallet does: a changed channel changes where the alerts go. A channel saved for the
-  first time starts on. Saving with the secret's field empty keeps the stored secret.
+  first time starts on. A stored secret shows in its field as dots, never its value, and saving
+  with the field left as it is keeps it.
 - **On and off** switches a saved channel with no password, as pausing a job does. Switching a
   channel off drops the notices that wait for it.
 - **Send a test notice** sends one notice on a saved channel, on or off, that says who asked for
