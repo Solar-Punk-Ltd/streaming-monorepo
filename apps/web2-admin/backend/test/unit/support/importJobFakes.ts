@@ -615,4 +615,8 @@ export class FakeTargets implements ImportTargets {
   async fundsProblem(): Promise<string | null> {
     return this.funds;
   }
+
+  async writableStamps(): Promise<number> {
+    return [...this.stamps.values()].filter((stamp) => stamp.problem === null).length;
+  }
 }
