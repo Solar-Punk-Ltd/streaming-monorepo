@@ -197,6 +197,13 @@ export interface Stream {
    */
   viewerUrl: string | null;
   /**
+   * True on an upload stream, one created to hold an uploaded video (`UPLOAD_STREAMS_PATH`): the insert sets it and
+   * nothing changes it. Such a stream has no stage and is never live, so its `stageId` stays null and it carries no
+   * encoder details. It is a draft until an import gives it its recording, and is published from then on as any
+   * recorded stream is. Absent is read as false. `import.ts` says what it refuses.
+   */
+  upload?: boolean;
+  /**
    * The stage the stream is broadcast on (`GET /api/stages` names it), or
    * null until one is picked. A draft needs one to be published. It changes
    * only while the stream is a draft, and a stream that holds a recording

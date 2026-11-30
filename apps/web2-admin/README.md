@@ -58,6 +58,8 @@ To work on the console with no database at all, run the mock API instead of the 
   and how it relates to the manager and the stack.
 - [docs/architecture/web2-admin-auth.md](../../docs/architecture/web2-admin-auth.md): how sign-in
   works.
+- [docs/architecture/vod-upload.md](../../docs/architecture/vod-upload.md): how an uploaded video
+  becomes a recording on Swarm.
 - [docs/architecture/stages.md](../../docs/architecture/stages.md): what the manager tells the
   admin about every stage it runs.
 - [docs/architecture/funding.md](../../docs/architecture/funding.md): how the admin funds the
