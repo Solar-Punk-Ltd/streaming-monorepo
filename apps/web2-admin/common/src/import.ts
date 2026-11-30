@@ -36,16 +36,14 @@ export const UPLOAD_STREAM_ERROR = 'upload_stream';
  * - `key`: Rotate key and Finish. No encoder connects to it.
  * - `publish`: publish and republish while it holds no recording. Once an import has finished, it is published as any
  *   recorded stream is.
- * - `test`: being created as a test stream as well.
  */
-export type UploadStreamAction = 'stage' | 'key' | 'publish' | 'test';
+export type UploadStreamAction = 'stage' | 'key' | 'publish';
 
 /** The sentence the console shows for each refusal. */
 export const UPLOAD_STREAM_REFUSALS: Readonly<Record<UploadStreamAction, string>> = {
   stage: 'An uploaded video has no stage: the admin writes it to Swarm itself.',
   key: 'No encoder connects to an uploaded video, so it has no key to change and no broadcast to finish.',
   publish: 'Upload the video first. The stream is published once it holds its recording.',
-  test: 'A test stream is broadcast on a stage, so it takes no uploaded video.',
 };
 
 /** The body of that 409. */
