@@ -334,6 +334,8 @@ export class ImportService {
   private stopping = false;
   private ticking: Promise<void> | null = null;
   private readonly progressSavedAt = new Map<string, number>();
+  /** The cut's progress saves, one after another; the save that ends the cut waits for them. */
+  private progressSaving: Promise<void> = Promise.resolve();
   private readonly settings: SegmentSettings;
   private readonly retryDelaysMs: readonly number[];
   private readonly watchIntervalMs: number;
@@ -857,6 +859,8 @@ export class ImportService {
     }
 
     await this.saveCut(row.id, next.name, cut);
+    // The progress saves land first, so none leaves an earlier second behind the cut's own.
+    await this.progressSaving;
     await this.store.saveQuality(row.id, next.name, {
       state: 'writing',
       preparedSeconds: cut.duration,
@@ -1220,7 +1224,8 @@ export class ImportService {
         // A tag the node forgot: the writer takes a new one at its next call, and posts the quality again.
         if (!tag) return;
         const reached = tag.synced + tag.seen;
-        this.noteCounters(importId, quality, tag.split, reached);
+        // Awaited, so it lands before the post after it, and before the quality's own save once its posts are done.
+        await this.noteCounters(importId, quality, tag.split, reached);
         if (tag.split - reached < this.options.pushWindowChunks) return;
         const at = this.now().getTime();
         if (reached !== progress.value) progress = { value: reached, at };
@@ -1250,20 +1255,26 @@ export class ImportService {
       : 'verifying';
   }
 
+  /** Saves how far the cut is, at most every `progressSaveMs`, behind the progress saves before it. */
   private noteProgress(importId: string, quality: string, seconds: number): void {
     const key = `prepared:${quality}`;
     const at = this.now().getTime();
     if (at - (this.progressSavedAt.get(key) ?? 0) < this.progressSaveMs) return;
     this.progressSavedAt.set(key, at);
-    this.store.saveQuality(importId, quality, { preparedSeconds: seconds }).catch(() => undefined);
+    this.progressSaving = this.progressSaving
+      .then(() => this.store.saveQuality(importId, quality, { preparedSeconds: seconds }))
+      .catch(() => undefined);
   }
 
-  private noteCounters(importId: string, quality: string, posted: number, synced: number): void {
+  /** Saves the tag's counts as the push window reads them, at most every `progressSaveMs`. */
+  private async noteCounters(importId: string, quality: string, posted: number, synced: number): Promise<void> {
     const key = `counters:${quality}`;
     const at = this.now().getTime();
     if (at - (this.progressSavedAt.get(key) ?? 0) < this.progressSaveMs) return;
     this.progressSavedAt.set(key, at);
-    this.store.saveQuality(importId, quality, { chunksPosted: posted, chunksSynced: synced }).catch(() => undefined);
+    await this.store
+      .saveQuality(importId, quality, { chunksPosted: posted, chunksSynced: synced })
+      .catch(() => undefined);
   }
 
   // --- the buffer ------------------------------------------------------------------
