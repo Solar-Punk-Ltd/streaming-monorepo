@@ -15,7 +15,14 @@ import { JobIndicators, JobProviders } from '../components/Jobs';
 import { useImport } from '../components/upload/ImportProvider';
 import { RateMeter, sendFile } from '../components/upload/sender';
 import { UploadPanel } from '../components/upload/UploadPanel';
-import { chunksEstimate, fileMismatch, PART_LATE_MS, waitingFor } from '../components/upload/uploadText';
+import {
+  chunksEstimate,
+  fileMismatch,
+  PART_LATE_MS,
+  todayValue,
+  videoDateToIso,
+  waitingFor,
+} from '../components/upload/uploadText';
 import { ApiError } from '../http';
 import { makeArchiveStamp, makeArchiveStamps } from './fundingFixtures';
 import { jsonError, jsonOk, makeStream, renderWithProviders, waitForPageHandedBack } from './helpers';
@@ -386,6 +393,12 @@ describe('what the panel works out', () => {
     expect(waitingFor(makeImport({ state: 'checking', lastPartAt: recent }), now)).toBeNull();
   });
 
+  it('keeps a video’s date as noon in UTC of that day, and refuses what is no date', () => {
+    expect(videoDateToIso('2026-11-20')).toBe('2026-11-20T12:00:00.000Z');
+    expect(videoDateToIso('2026-02-30')).toBeNull();
+    expect(videoDateToIso('')).toBeNull();
+  });
+
   it('estimates more room on the stamp for each quality added', () => {
     const alone = chunksEstimate(1_000_000_000, ['source']);
     expect(alone).toBeGreaterThan(1_000_000_000 / 4096);
@@ -403,6 +416,10 @@ describe('the upload panel', () => {
     fireEvent.change(within(panel).getByRole('textbox', { name: /Title/ }), {
       target: { value: 'Workshop recording' },
     });
+    fireEvent.change(within(panel).getByRole('textbox', { name: /Description/ }), {
+      target: { value: 'The afternoon workshop.' },
+    });
+    fireEvent.change(within(panel).getByLabelText(/Video date/), { target: { value: '2026-11-20' } });
     fireEvent.change(within(panel).getByLabelText('video file'), { target: { files: [videoFile()] } });
     // The 480p and the 1080p are not wanted; the file's own quality cannot be unticked.
     fireEvent.click(within(panel).getByRole('checkbox', { name: '480p' }));
@@ -420,7 +437,11 @@ describe('the upload panel', () => {
       ]),
     );
     expect(api.created).toEqual([
-      { title: 'Workshop recording', description: '', scheduledStartTime: expect.any(String) },
+      {
+        title: 'Workshop recording',
+        description: 'The afternoon workshop.',
+        scheduledStartTime: '2026-11-20T12:00:00.000Z',
+      },
     ]);
     expect(api.started).toEqual([
       {
@@ -435,6 +456,34 @@ describe('the upload panel', () => {
     expect(within(widget).getByText(/talk\.mp4/)).toBeInTheDocument();
   });
 
+  it('asks a new upload stream for a description, and dates the video today unless another day is picked', async () => {
+    const api = installApi();
+    renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'open a new upload' }));
+    const panel = await screen.findByRole('dialog', { name: 'Upload a video' });
+    fireEvent.change(within(panel).getByRole('textbox', { name: /Title/ }), { target: { value: 'A talk' } });
+    fireEvent.change(within(panel).getByLabelText('video file'), { target: { files: [videoFile()] } });
+    await waitFor(() =>
+      expect(within(panel).getByRole('combobox', { name: 'Archive stamp' })).toHaveValue(STAMP.batchId),
+    );
+    // Without a description the API refuses the stream, so the panel starts nothing.
+    expect(within(panel).getByRole('button', { name: 'Start upload' })).toBeDisabled();
+    expect(within(panel).getByLabelText(/Video date/)).toHaveValue(todayValue());
+
+    fireEvent.change(within(panel).getByLabelText(/Video date/), { target: { value: '' } });
+    fireEvent.change(within(panel).getByRole('textbox', { name: /Description/ }), { target: { value: 'A talk.' } });
+    expect(within(panel).getByRole('button', { name: 'Start upload' })).toBeDisabled();
+
+    fireEvent.change(within(panel).getByLabelText(/Video date/), { target: { value: todayValue() } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Start upload' }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).toEqual({
+      title: 'A talk',
+      description: 'A talk.',
+      scheduledStartTime: `${todayValue()}T12:00:00.000Z`,
+    });
+  });
+
   it('says which job holds the place, and starts nothing while an export does', async () => {
     const api = installApi({ exported: makeExport() });
     renderConsole();
@@ -446,6 +495,7 @@ describe('the upload panel', () => {
       within(panel).getByText(/The export of “Opening keynote” \(720p\), started by other-operator/),
     ).toBeVisible();
     fireEvent.change(within(panel).getByRole('textbox', { name: /Title/ }), { target: { value: 'A talk' } });
+    fireEvent.change(within(panel).getByRole('textbox', { name: /Description/ }), { target: { value: 'A talk.' } });
     fireEvent.change(within(panel).getByLabelText('video file'), { target: { files: [videoFile()] } });
     await waitFor(() =>
       expect(within(panel).getByRole('combobox', { name: 'Archive stamp' })).toHaveValue(STAMP.batchId),

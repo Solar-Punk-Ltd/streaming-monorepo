@@ -1,5 +1,6 @@
 import {
   importHoldsPlace,
+  STREAM_LIMITS,
   type ArchiveStamp,
   type ImportOptionsResponse,
   type ImportQualityOption,
@@ -59,7 +60,9 @@ import {
   receivedLine,
   resumeLabel,
   secondsLeft,
+  todayValue,
   UPLOAD_ENTRY_LABEL,
+  videoDateToIso,
   waitingFor,
 } from './uploadText';
 
@@ -214,6 +217,8 @@ function StartView({ streamId, onClose }: { streamId: string | null; onClose: ()
   const [options, setOptions] = useState<ImportOptionsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [videoDate, setVideoDate] = useState(() => todayValue());
   const [batchId, setBatchId] = useState('');
   const [chosen, setChosen] = useState<string[]>(DEFAULT_IMPORT_QUALITIES.map((quality) => quality.name));
   const [file, setFile] = useState<File | null>(null);
@@ -266,7 +271,9 @@ function StartView({ streamId, onClose }: { streamId: string | null; onClose: ()
     !tooLarge &&
     batchId !== '' &&
     required.every((name) => chosen.includes(name)) &&
-    (streamId === null ? title.trim() !== '' : options !== null && options.refusal === null);
+    (streamId === null
+      ? title.trim() !== '' && description.trim() !== '' && videoDateToIso(videoDate) !== null
+      : options !== null && options.refusal === null);
 
   const toggle = (name: string) =>
     setChosen((was) => (was.includes(name) ? was.filter((other) => other !== name) : [...was, name]));
@@ -277,8 +284,10 @@ function StartView({ streamId, onClose }: { streamId: string | null; onClose: ()
     setBusy(true);
     const choice = { file, batchId, qualities: ordered };
     try {
-      if (streamId === null) await startNew(title.trim(), choice);
-      else await startInto(streamId, choice);
+      if (streamId === null) {
+        const scheduledStartTime = videoDateToIso(videoDate)!;
+        await startNew({ title: title.trim(), description: description.trim(), scheduledStartTime }, choice);
+      } else await startInto(streamId, choice);
     } catch (error) {
       snackbar.error(errorMessage(error, 'The upload could not start.'));
     } finally {
@@ -305,14 +314,41 @@ function StartView({ streamId, onClose }: { streamId: string | null; onClose: ()
           {loadError ? <Alert severity="error">{loadError}</Alert> : null}
           {options?.refusal ? <Alert severity="warning">{options.refusal.message}</Alert> : null}
           {streamId === null ? (
-            <TextField
-              label="Title"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              disabled={held !== null}
-              required
-              fullWidth
-            />
+            // What any stream is made of: the API refuses a stream without a title or a description, as the stream
+            // form does. The video's date is the catalogue's, and the one its playlists are dated from.
+            <>
+              <TextField
+                label="Title"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                disabled={held !== null}
+                required
+                fullWidth
+                slotProps={{ htmlInput: { maxLength: STREAM_LIMITS.TITLE_MAX } }}
+              />
+              <TextField
+                label="Description"
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                disabled={held !== null}
+                required
+                fullWidth
+                multiline
+                minRows={2}
+                slotProps={{ htmlInput: { maxLength: STREAM_LIMITS.DESCRIPTION_MAX } }}
+              />
+              <TextField
+                label="Video date"
+                type="date"
+                value={videoDate}
+                onChange={(event) => setVideoDate(event.target.value)}
+                disabled={held !== null}
+                required
+                error={videoDateToIso(videoDate) === null}
+                helperText="The date the catalogue shows for the video, today unless it was made earlier."
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            </>
           ) : null}
           <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <FilePicker label="Choose a video" name="video file" disabled={held !== null} onPick={setFile} />

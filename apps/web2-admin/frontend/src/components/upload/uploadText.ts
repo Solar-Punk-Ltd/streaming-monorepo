@@ -36,6 +36,22 @@ export const DEFAULT_IMPORT_QUALITIES: readonly ImportQualityOption[] = [
   ...[...IMPORT_LADDER].reverse().map((rung) => ({ name: rung.name, label: rung.name, required: false })),
 ];
 
+/** Today in the browser's own calendar, as a date field holds it: `2026-11-30`. */
+export function todayValue(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/**
+ * A video's date, as a date field holds it, as the instant the API keeps: noon in UTC of that day, so the day reads
+ * the same in every time zone. Null for a value that is no date.
+ */
+export function videoDateToIso(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T12:00:00.000Z`);
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ? null : date.toISOString();
+}
+
 /** A rate as the panel shows it: `4.2 MB/s`, `850 kB/s`. Null without one. */
 export function formatRate(bytesPerSecond: number | null | undefined): string | null {
   if (bytesPerSecond === null || bytesPerSecond === undefined || !(bytesPerSecond > 0)) return null;

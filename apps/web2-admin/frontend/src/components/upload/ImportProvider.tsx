@@ -32,6 +32,14 @@ export interface Sending {
   bytesPerSecond: number | null;
 }
 
+/** What a new upload stream is made of: what any stream is, its date being the video's. */
+export interface NewUploadStream {
+  title: string;
+  description: string;
+  /** The video's date, ISO 8601: the catalogue's date, and the instant its first segment is dated at. */
+  scheduledStartTime: string;
+}
+
 /** What the panel's form gives to start an upload. */
 export interface UploadChoice {
   file: File;
@@ -53,8 +61,8 @@ export interface ImportContextValue {
   followPanel: () => void;
   closePanel: () => void;
   refresh: () => Promise<void>;
-  /** Creates an upload stream with this title, starts the import into it, and sends the file. */
-  startNew: (title: string, choice: UploadChoice) => Promise<void>;
+  /** Creates an upload stream, starts the import into it, and sends the file. */
+  startNew: (stream: NewUploadStream, choice: UploadChoice) => Promise<void>;
   /** Starts the import into an upload stream that holds no recording, and sends the file. */
   startInto: (streamId: string, choice: UploadChoice) => Promise<void>;
   pause: () => Promise<void>;
@@ -243,9 +251,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const startInto = useCallback((streamId: string, choice: UploadChoice) => begin(streamId, choice), [begin]);
 
   const startNew = useCallback(
-    async (title: string, choice: UploadChoice) => {
-      // The video's date is the day it is uploaded; the stream's form changes it, as any stream's.
-      const stream = await createUploadStream({ title, description: '', scheduledStartTime: new Date().toISOString() });
+    async (details: NewUploadStream, choice: UploadChoice) => {
+      const stream = await createUploadStream(details);
       setStreamsCreated((count) => count + 1);
       try {
         await begin(stream.id, choice);

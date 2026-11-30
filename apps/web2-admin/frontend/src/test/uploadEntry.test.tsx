@@ -129,6 +129,7 @@ async function uploadAVideo() {
   fireEvent.click(screen.getByRole('button', { name: 'Upload a video' }));
   const panel = await screen.findByRole('dialog', { name: 'Upload a video' });
   fireEvent.change(within(panel).getByRole('textbox', { name: /Title/ }), { target: { value: 'Workshop clip' } });
+  fireEvent.change(within(panel).getByRole('textbox', { name: /Description/ }), { target: { value: 'A short clip.' } });
   const file = new File([new Uint8Array(1024)], 'clip.mp4', { type: 'video/mp4', lastModified: 1_700_000_000_000 });
   fireEvent.change(within(panel).getByLabelText('video file'), { target: { files: [file] } });
   await waitFor(() => expect(within(panel).getByRole('button', { name: 'Start upload' })).toBeEnabled());

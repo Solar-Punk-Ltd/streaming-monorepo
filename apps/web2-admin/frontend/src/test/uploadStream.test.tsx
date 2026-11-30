@@ -9,6 +9,7 @@ import { UploadPanel } from '../components/upload/UploadPanel';
 import { StreamDetailsPage } from '../pages/StreamDetailsPage';
 import { StreamFormPage } from '../pages/StreamFormPage';
 import { makeArchiveStamps } from './fundingFixtures';
+import { ApiError, failWith } from '../http';
 import { jsonError, jsonOk, makeStream, renderWithProviders } from './helpers';
 
 const ID = '3c2b1a09-8f7e-4d6c-9b5a-0f1e2d3c4b5a';
@@ -21,7 +22,12 @@ function uploadStream(overrides: Partial<Stream> = {}): Stream {
  * The API as an upload stream's page reads it. The page must not ask for ingest details, which an upload stream has
  * none of: every such read is counted.
  */
-function installApi(stream: Stream) {
+/** The 409 an upload stream answers, with the API's own words, which the console replaces with its sentence. */
+function refusal(action: string) {
+  return jsonError(409, { error: 'upload_stream', action, message: `The API refused ${action}.` });
+}
+
+function installApi(stream: Stream, answers: { put?: Response; publish?: Response } = {}) {
   const reads = { ingest: 0, puts: [] as Record<string, unknown>[] };
   vi.stubGlobal(
     'fetch',
@@ -31,13 +37,14 @@ function installApi(stream: Stream) {
       if (path === `/api/streams/${ID}` && method === 'GET') return jsonOk(stream);
       if (path === `/api/streams/${ID}` && method === 'PUT') {
         reads.puts.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-        return jsonOk(stream);
+        return answers.put ?? jsonOk(stream);
       }
       if (path === `/api/streams/${ID}/ingest`) {
         reads.ingest += 1;
         return jsonOk({});
       }
       if (path === '/api/streams') return jsonOk({ streams: [stream] });
+      if (path === `/api/streams/${ID}/publish` && answers.publish) return answers.publish;
       if (path === '/api/config') {
         return jsonOk({ feed: { owner: 'abc', topic: 'swarm-stream', topicHex: 'ff' }, viewerBaseUrl: null });
       }
@@ -116,21 +123,55 @@ describe('an upload stream’s page', () => {
   });
 });
 
+function renderForm() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/edit/:id" element={<StreamFormPage />} />
+      <Route path="/streams/:id" element={<div>details page</div>} />
+    </Routes>,
+    { route: `/edit/${ID}` },
+  );
+}
+
 describe('an upload stream’s edit form', () => {
-  it('shows no stage picker and saves without a stage', async () => {
+  it('offers no stage and no media type, and saves a video without a stage', async () => {
     const reads = installApi(uploadStream());
-    renderWithProviders(
-      <Routes>
-        <Route path="/edit/:id" element={<StreamFormPage />} />
-        <Route path="/streams/:id" element={<div>details page</div>} />
-      </Routes>,
-      { route: `/edit/${ID}` },
-    );
+    renderForm();
     expect(await screen.findByLabelText('Stream Name *')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Stage' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Media Type')).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Update Stream' }));
     await waitFor(() => expect(reads.puts).toHaveLength(1));
     expect(reads.puts[0]).not.toHaveProperty('stageId');
+    expect(reads.puts[0]).toHaveProperty('mediaType', 'video');
+  });
+
+  it('says what an upload stream refuses in the console’s words', async () => {
+    installApi(uploadStream(), { put: refusal('stage') });
+    renderForm();
+    expect(await screen.findByLabelText('Stream Name *')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Update Stream' }));
+    expect(await screen.findByText(UPLOAD_STREAM_REFUSALS.stage)).toBeInTheDocument();
+    expect(screen.queryByText('The API refused stage.')).not.toBeInTheDocument();
+  });
+});
+
+describe('an upload stream’s refusals elsewhere', () => {
+  it('says a refused publish in the console’s words', async () => {
+    installApi(uploadStream({ manifestIndex: 0 }), { publish: refusal('publish') });
+    renderPage();
+    await screen.findByRole('heading', { name: 'Workshop recording' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText(UPLOAD_STREAM_REFUSALS.publish)).toBeInTheDocument();
+  });
+
+  it('gives a key action that reaches the API the console’s sentence too', async () => {
+    const failure = await failWith(refusal('key'), 'fallback').catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect((failure as ApiError).message).toBe(UPLOAD_STREAM_REFUSALS.key);
+    expect((failure as ApiError).code).toBe('upload_stream');
   });
 });
