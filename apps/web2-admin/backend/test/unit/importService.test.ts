@@ -19,6 +19,7 @@ const EXPORT_ID = 'e0e0e0e0-0000-4000-8000-000000000009';
 const STAMP = 'a'.repeat(64);
 const OTHER_STAMP = 'b'.repeat(64);
 const OWNER = 'c'.repeat(40);
+const OTHER_OWNER = 'd'.repeat(40);
 
 let dir: string;
 let streams: FakeStreams;
@@ -66,7 +67,10 @@ function makeService(over: Partial<ImportServiceOptions> = {}): ImportService {
   );
 }
 
-/** An upload stream and its import, its file whole in the buffer, with `qualities` named, the file's own first. */
+/**
+ * An upload stream and its import, its file whole in the buffer, with `qualities` named, the file's own first. The
+ * stream belongs to the import's address, as the start makes it.
+ */
 async function upload(qualities: string[]): Promise<void> {
   stream = streamRow({
     status: 'draft',
@@ -74,6 +78,7 @@ async function upload(qualities: string[]): Promise<void> {
     duration_seconds: null,
     stage_id: null,
     title: 'Launch',
+    owner: OWNER,
   });
   streams.rows.set(stream.id, stream);
   store.seed({
@@ -649,6 +654,46 @@ describe('ImportService: it pauses, and a user decides', () => {
     const row = await store.get();
     assert.equal(row?.pause_reason, 'problem');
     assert.match(row?.pause_message ?? '', /holds a recording already/);
+  });
+
+  it('pauses as problem at the check when the stream belongs to another address than the upload writes under, before anything is cut or posted', async () => {
+    await upload(['source']);
+    streams.rows.get(stream.id)!.owner = OTHER_OWNER;
+    await runToEnd();
+    const row = await store.get();
+    assert.equal(row?.pause_reason, 'problem', await importNow());
+    assert.equal(row?.paused_in, 'checking');
+    assert.equal(
+      row?.pause_message,
+      '"Launch" now belongs to another address than the one this upload writes under, so the stream would not find its recording. Cancel the upload, and start it again.',
+    );
+    assert.equal(media.calls.length, 0);
+    assert.equal(node.posts.length, 0);
+  });
+
+  it('pauses as problem before the last step when the stream came to belong to another address while the upload was written', async () => {
+    node.autoSync = false;
+    await upload(['source']);
+    await service.fileReceived(IMPORT_ID);
+    await until(async () => (await store.get())?.state === 'verifying', 'the verify');
+    streams.rows.get(stream.id)!.owner = OTHER_OWNER;
+    node.autoSync = true;
+    node.syncAll();
+    await service.settled();
+
+    const row = await store.get();
+    assert.equal(row?.pause_reason, 'problem', await importNow());
+    assert.equal(row?.paused_in, 'verifying');
+    assert.match(row?.pause_message ?? '', /now belongs to another address than the one this upload writes under/);
+    assert.equal(store.finished, null, 'the last step did not run');
+    assert.equal(streams.rows.get(stream.id)!.manifest_index, null, 'the stream holds no recording');
+  });
+
+  it("takes the stream's owner written with 0x and in capitals as the address the upload writes under", async () => {
+    await upload(['source']);
+    streams.rows.get(stream.id)!.owner = `0x${OWNER.toUpperCase()}`;
+    await runToEnd();
+    assert.equal((await store.get())?.state, 'done', await importNow());
   });
 });
 
