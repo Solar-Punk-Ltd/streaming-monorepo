@@ -12,15 +12,7 @@ import { RecordingWriter } from '../../src/domain/import/RecordingWriter.js';
 import type { StreamRow } from '../../src/types/index.js';
 import { FakeStreams } from './support/exportFakes.js';
 import { InMemoryAuditLog, streamRow, TEST_OPERATOR } from './support/fakes.js';
-import {
-  FakeMedia,
-  FakeNode,
-  FakePlanning,
-  FakeTargets,
-  Gate,
-  InMemoryImportStore,
-  videoProbe,
-} from './support/importJobFakes.js';
+import { FakeMedia, FakeNode, FakeTargets, Gate, InMemoryImportStore, videoProbe } from './support/importJobFakes.js';
 
 const IMPORT_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 const EXPORT_ID = 'e0e0e0e0-0000-4000-8000-000000000009';
@@ -31,12 +23,10 @@ const OWNER = 'c'.repeat(40);
 let dir: string;
 let streams: FakeStreams;
 let store: InMemoryImportStore;
-let planning: FakePlanning;
 let media: FakeMedia;
 let node: FakeNode;
 let targets: FakeTargets;
 let audit: InMemoryAuditLog;
-let exportId: string | null;
 let service: ImportService;
 let stream: StreamRow;
 
@@ -46,11 +36,9 @@ function makeService(over: Partial<ImportServiceOptions> = {}): ImportService {
       store,
       streams,
       media,
-      planning,
       node,
       writers: (admit) => new RecordingWriter(node, store, { admit }),
       targets,
-      buffer: { exportId: async () => exportId },
       audit,
     },
     {
@@ -147,14 +135,12 @@ beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'import-service-test-'));
   streams = new FakeStreams();
   store = new InMemoryImportStore(streams);
-  planning = new FakePlanning();
-  media = new FakeMedia(planning);
+  media = new FakeMedia();
   node = new FakeNode();
   targets = new FakeTargets();
   targets.stamps.set(STAMP, { capacityChunks: 1_000_000, label: 'Launch archive', problem: null });
   targets.stamps.set(OTHER_STAMP, { capacityChunks: 1_000_000, label: 'Second archive', problem: null });
   audit = new InMemoryAuditLog();
-  exportId = null;
   service = makeService();
 });
 
@@ -179,7 +165,7 @@ describe('ImportService: a whole run', () => {
     const playlists = node.playlistPosts();
     assert.deepEqual(
       playlists.map((post) => post.slot),
-      [{ topic: stream.topic, index: 0 }],
+      [{ owner: OWNER, topic: stream.topic, index: 0 }],
       'one playlist, in slot 0 of the stream topic, and no master',
     );
     const tag = node.segmentPosts()[0]!.tagUid;
@@ -268,7 +254,7 @@ describe('ImportService: a whole run', () => {
       [
         ['source', '1080p', rungTopicFor(stream.topic, '1080p'), 1920, 1080],
         ['720p', '720p', rungTopicFor(stream.topic, '720p'), 1280, 720],
-        ['480p', '480p', rungTopicFor(stream.topic, '480p'), 852, 480],
+        ['480p', '480p', rungTopicFor(stream.topic, '480p'), 854, 480],
       ],
     );
     assert.equal(finished.qualities[0]!.bucketSumAfter, finished.qualities[1]!.bucketSumBefore);
@@ -290,7 +276,7 @@ describe('ImportService: a whole run', () => {
         '#EXTM3U',
         '#EXT-X-VERSION:3',
         '#EXT-X-INDEPENDENT-SEGMENTS',
-        '#EXT-X-STREAM-INF:BANDWIDTH=1320000,AVERAGE-BANDWIDTH=1200000,RESOLUTION=852x480',
+        '#EXT-X-STREAM-INF:BANDWIDTH=1320000,AVERAGE-BANDWIDTH=1200000,RESOLUTION=854x480',
         `swarm://${OWNER}/${rungTopicFor(stream.topic, '480p')}`,
         '#EXT-X-STREAM-INF:BANDWIDTH=3080000,AVERAGE-BANDWIDTH=2800000,RESOLUTION=1280x720',
         `swarm://${OWNER}/${rungTopicFor(stream.topic, '720p')}`,
@@ -309,13 +295,16 @@ describe('ImportService: a whole run', () => {
   });
 
   it("drops a quality named at or above the file's top rung, and records why the file's own quality is re-encoded", async () => {
+    // A 720p picture whose video runs at 3800 kbit/s, above 720p's 2800: the media module re-encodes it.
     media.probeResult = videoProbe({ width: 1280, height: 720 });
-    planning.verdict = { verdict: 'transcode', sentence: 'The bitrate is above what 720p carries.' };
     await upload(['source', '720p', '480p']);
     await runToEnd();
 
     assert.equal((await store.get())?.state, 'done', await importNow());
-    assert.equal((await store.get())?.checked?.transcodeReason, 'The bitrate is above what 720p carries.');
+    assert.equal(
+      (await store.get())?.checked?.transcodeReason,
+      'The file is taken and re-encoded to H.264, because its video runs at 3800 kbit/s, above the 2800 of 720p.',
+    );
     assert.deepEqual(
       media.calls.map((call) => call.rung),
       ['720p', '480p'],
@@ -359,12 +348,14 @@ describe('ImportService: it pauses, and a user decides', () => {
   });
 
   it("pauses as file with the verdict's sentence when the media module refuses the file", async () => {
-    planning.verdict = { verdict: 'refuse', sentence: 'The video has no keyframe.' };
+    const probe = videoProbe();
+    probe.video.keyframes = { count: 0, longestSegment: 0 };
+    media.probeResult = probe;
     await upload(['source']);
     await runToEnd();
     const row = await store.get();
     assert.equal(row?.pause_reason, 'file');
-    assert.equal(row?.pause_message, 'The video has no keyframe.');
+    assert.equal(row?.pause_message, 'The file cannot be taken, because its video has no keyframe to start from.');
   });
 
   it('pauses as disk before cutting when the disk lacks the room, and when ffmpeg runs out of it, and carries on after Try again', async () => {
@@ -721,7 +712,7 @@ describe('ImportService: restarts, a pause by hand and a cancel', () => {
     await upload(['source']);
     store.row!.state = 'done';
     store.row!.finished_at = new Date();
-    exportId = EXPORT_ID;
+    store.exportId = EXPORT_ID;
     for (const name of [EXPORT_ID, 'f1f1f1f1-0000-4000-8000-000000000003', 'notes']) {
       await mkdir(path.join(dir, name), { recursive: true });
     }
