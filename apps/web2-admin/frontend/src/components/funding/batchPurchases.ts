@@ -5,6 +5,7 @@ import {
   batchPurchasePurpose,
   XBZZ_DECIMALS,
   type AdminFundingNode,
+  type BatchBuyChoice,
   type BatchPurchase,
   type BuyablePurpose,
 } from '@streaming-monorepo/web2-admin-common';
@@ -86,6 +87,20 @@ export interface BuyOffer {
   node: AdminFundingNode;
   purpose: BuyablePurpose;
   replacesBatchId: string | null;
+}
+
+/**
+ * Asks the admin to buy `choice` for the offer's node, for its purpose, in place of the batch the offer names. The one
+ * purchase request, which Buy new's dialog and the funding wizard both send. The choice carries the cost, so the API
+ * refuses it when the price moved.
+ */
+export function buyBatchFor(offer: BuyOffer, choice: BatchBuyChoice): Promise<void> {
+  return api.buyBatch({
+    ...choice,
+    purpose: offer.purpose,
+    nodeId: offer.node.nodeId,
+    replacesBatchId: offer.replacesBatchId,
+  });
 }
 
 /**

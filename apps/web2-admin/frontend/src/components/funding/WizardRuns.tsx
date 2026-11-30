@@ -15,7 +15,14 @@ import { useArchiveStamps } from './ArchiveStamps';
 import { fundingOnly, fundNeeds, fundWithMargin, type FundNeed } from './balance';
 import { BUY_CONFIRM_TITLE, BuyConfirmContent, buyConfirmLabel } from './BatchBuyDialog';
 import { BatchPurchaseLines } from './BatchPurchaseLines';
-import { buyOfferOf, latestPurchases, purchaseOpen, useBatchPurchases, type BuyOffer } from './batchPurchases';
+import {
+  buyBatchFor,
+  buyOfferOf,
+  latestPurchases,
+  purchaseOpen,
+  useBatchPurchases,
+  type BuyOffer,
+} from './batchPurchases';
 import type { FollowedBulk } from './BulkProgress';
 import { useChequebookConfirm } from './ChequebookDialog';
 import { ChequebookProgress } from './ChequebookProgress';
@@ -301,12 +308,7 @@ export function BuyRun({ offer, pick, onShort, onStep }: WizardRunProps & { offe
     setBusy(true);
     setRefusal(null);
     try {
-      await api.buyBatch({
-        ...choice,
-        purpose: current.purpose,
-        nodeId: current.node.nodeId,
-        replacesBatchId: current.replacesBatchId,
-      });
+      await buyBatchFor(current, choice);
       setBought(true);
       onStep('progress');
     } catch (e: unknown) {

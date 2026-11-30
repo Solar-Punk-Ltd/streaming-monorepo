@@ -17,7 +17,14 @@ import { ArchiveStampsFooter, useArchiveStamps } from './ArchiveStamps';
 import { autoTopUpUnread, AutoTopUpBar, useAutoTopUpMarks } from './AutoTopUpMarks';
 import { fundingOnly, type FundNeed } from './balance';
 import { BatchBuyDialog } from './BatchBuyDialog';
-import { buyOfferOf, latestPurchases, purchasesReadFailed, useBatchPurchases, type BuyOffer } from './batchPurchases';
+import {
+  buyBatchFor,
+  buyOfferOf,
+  latestPurchases,
+  purchasesReadFailed,
+  useBatchPurchases,
+  type BuyOffer,
+} from './batchPurchases';
 import { BatchTable, type BuyControls } from './BatchTable';
 import { followBulk, type FollowedBulk } from './BulkProgress';
 import { FundingFrame, useFundingView } from './FundingFrame';
@@ -318,12 +325,7 @@ function useBuyNew(view: FundingView | null, load: () => void) {
     setBusy(true);
     setRefusal(null);
     try {
-      await api.buyBatch({
-        ...choice,
-        purpose: offer.purpose,
-        nodeId: offer.node.nodeId,
-        replacesBatchId: offer.replacesBatchId,
-      });
+      await buyBatchFor(offer, choice);
       setBuyingNodeId(null);
       reload();
     } catch (e: unknown) {
