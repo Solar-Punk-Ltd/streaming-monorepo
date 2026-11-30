@@ -265,7 +265,9 @@ every 30 seconds, and "Left running" beside it once that is more than an hour
 (`TEST_STREAM_LEFT_RUNNING_SECONDS`), which says on hover that a broadcast is stopped at the encoder
 or from the manager. A Show filter narrows the list to the test streams or to the event streams.
 Create New Stream makes a test stream too, with its Test stream box. Upload a video opens the
-upload panel for a new upload stream, as [Uploading a video](#uploading-a-video) says.
+upload panel for a new upload stream, as [Uploading a video](#uploading-a-video) says. The list
+reads itself again once the stream is made, so a draft whose upload was refused shows at once, and
+its page offers Upload.
 
 The archive badge (`components/archive/ArchiveBadge.tsx`) says the stream's archive in the words of
 `ARCHIVE_BADGE_TEXT`: Archived, Archived, reduced protection, Archive stamp not listed, Archive
