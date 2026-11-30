@@ -59,6 +59,8 @@ function makeService(over: Partial<ImportServiceOptions> = {}): ImportService {
       fundsCheckMs: 0,
       progressSaveMs: 0,
       watchIntervalMs: 60_000,
+      // A disk with room, so no run hangs on the machine's own; the test of the default reader leaves it out.
+      disk: { space: async () => ({ free: 1e12, total: 2e12 }) },
       ...over,
     },
   );
@@ -393,6 +395,18 @@ describe('ImportService: it pauses, and a user decides', () => {
     await service.settled();
     assert.equal((await store.get())?.state, 'done', await importNow());
     assert.equal(media.calls.length, 2);
+  });
+
+  it('reads the disk itself when it is given no reader, and keeps its share free before a cut', async () => {
+    // The share kept free is the whole disk, so the machine's own disk lacks the room, whatever it holds.
+    service = makeService({ disk: undefined, keepFreeFraction: 1 });
+    await upload(['source']);
+    await runToEnd();
+    const row = await store.get();
+    assert.equal(row?.pause_reason, 'disk', await importNow());
+    assert.equal(row?.paused_in, 'preparing');
+    assert.match(row?.pause_message ?? '', /free and keeps .+ of it free, 100% of its disk/);
+    assert.equal(media.calls.length, 0, 'nothing is cut');
   });
 
   it("pauses as problem with ffmpeg's words when the cut fails otherwise", async () => {
