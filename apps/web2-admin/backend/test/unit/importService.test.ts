@@ -478,6 +478,28 @@ describe('ImportService: it pauses, and a user decides', () => {
     assert.ok(node.playlistPosts().every((post) => post.batchId === OTHER_STAMP));
   });
 
+  it('checks the room for the whole recording on another stamp before anything is posted onto it, after a pause mid-way too', async () => {
+    node.failPosts.push(null, null, new ArchiveNodeError('batch_full', 'The batch is full.', 402));
+    await upload(['source', '720p']);
+    await runToEnd();
+    let row = await store.get();
+    assert.equal(row?.pause_reason, 'batch');
+    assert.equal(row?.paused_in, 'writing');
+
+    // Room for the file's own quality, 8 chunks by the check's measure, and not for the 720p beside it: 1076 in all.
+    targets.stamps.set(OTHER_STAMP, { capacityChunks: 100, label: 'Second archive', problem: null });
+    await service.act(TEST_OPERATOR, IMPORT_ID, { action: 'use_stamp', batchId: OTHER_STAMP });
+    await service.settled();
+    row = await store.get();
+    assert.equal(row?.pause_reason, 'batch', await importNow());
+    assert.equal(row?.paused_in, 'checking');
+    assert.equal(
+      row?.pause_message,
+      'The archive stamp Second archive has room for about 100 more chunks, and this upload needs up to 1076. Choose another stamp, or buy a new one.',
+    );
+    assert.equal(node.segmentPosts(OTHER_STAMP).length, 0, 'nothing goes onto a stamp that cannot hold it all');
+  });
+
   it('refuses another stamp that the manager does not list as writable', async () => {
     targets.stamps.set(STAMP, { capacityChunks: 3, label: 'Small archive', problem: null });
     targets.stamps.set(OTHER_STAMP, { capacityChunks: 1e6, label: 'Old', problem: 'The archive stamp has run out.' });
