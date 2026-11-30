@@ -79,6 +79,15 @@ export type AuditAction =
   | 'archive.purchase.usable'
   | 'archive.purchase.failed'
   | 'archive.listing'
+  // Uploading a video, which the code calls an import: its start, what a user did to it, its pauses, and the stream
+  // given its recording. `docs/architecture/vod-upload.md`, "How it meets the rest".
+  | 'import.start'
+  | 'import.pause'
+  | 'import.resume'
+  | 'import.replace_file'
+  | 'import.use_stamp'
+  | 'import.cancel'
+  | 'import.done'
   // Stamp auto top-up's settings, as people change them: the numbers, a mark put on or taken off stamps, and a job's
   // pause; and Run jobs now, with how the run went.
   | 'funding.auto_topup.settings'

@@ -20,6 +20,7 @@ export { FundingBulkNotFoundError } from './FundingBulkNotFoundError.js';
 export { FundingBusyError } from './FundingBusyError.js';
 export { FundingManagerUnavailableError } from './FundingManagerUnavailableError.js';
 export { FundingRefusedError, type FundingRefusalProblem } from './FundingRefusedError.js';
+export { ImportNotFoundError, ImportRefusedError } from './ImportRefusedError.js';
 export { InvalidStateError } from './InvalidStateError.js';
 export { InvalidStateTransitionError } from './InvalidStateTransitionError.js';
 export { MediaTypeLockedError } from './MediaTypeLockedError.js';
