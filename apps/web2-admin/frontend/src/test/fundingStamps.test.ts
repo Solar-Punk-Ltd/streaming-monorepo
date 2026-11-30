@@ -15,6 +15,7 @@ import {
   NOT_USABLE_TEXT,
   readDays,
   reportsBatches,
+  stampFundNeeds,
   tickableBatches,
   TOP_UP_ONLY_TEXT,
   WALLET_UNREAD_TEXT,
@@ -525,5 +526,32 @@ describe('what a dilution comes to', () => {
 
   it('asks for nothing with nothing ticked', () => {
     expect(dilute([]).problems).toEqual(['Tick a batch to dilute it.']);
+  });
+});
+
+describe('what Fund all enters for a stamp operation', () => {
+  it('brings a node short for its top-ups to their cost plus 10% of it, while the row still says what it lacks', () => {
+    const check = checkStamps(makeStampView(), selection([BATCH.stage]));
+    // 5.21838526464 xBZZ plus 10% of it, less the 5 it holds: 0.740223791104, rounded up.
+    expect([...stampFundNeeds(check.ledgerOf)]).toEqual([
+      ['stage-1:bee', { fundPlur: '7410000000000000', noGas: false }],
+    ]);
+    expect(check.ledgerOf.get('stage-1:bee')?.fundPlur).toBe('2190000000000000');
+  });
+
+  it('leaves out a node that holds its top-ups, though under their cost plus the margin', () => {
+    const view = makeStampView();
+    // The catalogue's 30 days cost 1.30459631616 xBZZ: a node holding 1.4 holds them, under the 1.435 with the margin.
+    if (view.catalogue) view.catalogue = { ...view.catalogue, xbzzPlur: '14000000000000000' };
+    const check = checkStamps(view, selection([BATCH.catalogue]));
+    expect(check.problems).toEqual([]);
+    expect(stampFundNeeds(check.ledgerOf).size).toBe(0);
+  });
+
+  it('funds a dilution with the gas alone, since it costs no xBZZ', () => {
+    const view = makeStampView();
+    if (view.catalogue) view.catalogue = { ...view.catalogue, xdaiWei: '0' };
+    const check = checkStamps(view, selection([BATCH.catalogue], { operation: 'dilute' }));
+    expect([...stampFundNeeds(check.ledgerOf)]).toEqual([['catalogue:bee', { fundPlur: null, noGas: true }]]);
   });
 });

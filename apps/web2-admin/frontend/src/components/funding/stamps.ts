@@ -18,7 +18,7 @@ import {
 
 import { shortHex } from '../../format';
 import { formatShort, roundUpUnits } from './amounts';
-import { allNodes, nodeGroups, type NodeGroup } from './balance';
+import { allNodes, fundNeeds, fundWithMargin, nodeGroups, type FundNeed, type NodeGroup } from './balance';
 
 /**
  * The Stamps tab's arithmetic and checks: the batches the page lists, which of them can be ticked, and what the ticked
@@ -357,8 +357,8 @@ export interface NodeLedger {
   /** What it lacks for them, exactly, in PLUR, or null when it lacks nothing or that is not known. */
   shortPlur: string | null;
   /**
-   * What it lacks rounded up to three decimals of xBZZ, in PLUR, or null: the amount the row says, and the one Fund
-   * all enters on the Balance tab, so a node funded with it is not short by a rounding.
+   * What it lacks rounded up to three decimals of xBZZ, in PLUR, or null: the amount the row and the bar say. Fund all
+   * enters it with the price margin on top ({@link stampFundNeeds}).
    */
   fundPlur: string | null;
   /** Whether it holds no xDAI to pay the gas, which a top-up and a dilution both cost. */
@@ -516,4 +516,19 @@ export function checkStamps(view: Inventory & Pick<FundingView, 'postage'>, sele
 
   const totalCostPlur = priced ? sumBaseUnits(lines.map((line) => line.costPlur ?? '0')) : null;
   return { lines, lineOf, ledgerOf: ledgers, totalCostPlur, problems };
+}
+
+/**
+ * What Fund all enters for the nodes of the ticked batches, by node id, in the order of the ledgers: for a node short
+ * of xBZZ for its top-ups, enough to hold their cost plus the price margin (`fundWithMargin`), and 0.01 xDAI for one
+ * that holds none. The nodes are the ones the bar names, as before the margin: a dilution costs no xBZZ, so its nodes
+ * need the gas alone.
+ */
+export function stampFundNeeds(ledgerOf: ReadonlyMap<string, NodeLedger>): ReadonlyMap<string, FundNeed> {
+  const withMargin = new Map<string, FundNeed>();
+  for (const [nodeId, ledger] of ledgerOf) {
+    const fundPlur = ledger.costPlur === null ? null : fundWithMargin(ledger.costPlur, ledger.shortPlur);
+    withMargin.set(nodeId, { fundPlur, noGas: ledger.noGas });
+  }
+  return fundNeeds(withMargin);
 }

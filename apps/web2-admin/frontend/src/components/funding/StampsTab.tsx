@@ -15,7 +15,7 @@ import { purchaseRefusal } from '../archive/archiveText';
 import { formatShort, formatUnits } from './amounts';
 import { ArchiveStampsFooter, useArchiveStamps } from './ArchiveStamps';
 import { autoTopUpUnread, AutoTopUpBar, useAutoTopUpMarks } from './AutoTopUpMarks';
-import { fundNeeds, type FundNeed } from './balance';
+import { fundingOnly, type FundNeed } from './balance';
 import { BatchBuyDialog } from './BatchBuyDialog';
 import { buyOfferOf, latestPurchases, purchasesReadFailed, useBatchPurchases, type BuyOffer } from './batchPurchases';
 import { BatchTable, type BuyControls } from './BatchTable';
@@ -32,12 +32,14 @@ import {
   DAYS_MIN,
   readDays,
   reportsBatches,
+  stampFundNeeds,
   stepCount,
   tickableBatches,
   type StampCheck,
   type StampSelection,
 } from './stamps';
 import { SelectAllBar, withTicks } from './Ticks';
+import type { FundingWizardRequest } from './wizard';
 
 /** Said while a stamp bulk is still on its way, so a second one does not start before the first has settled. */
 const WAIT_FOR_STAMPS = 'Wait for the stamp operations above to finish.';
@@ -169,7 +171,9 @@ function Summary({
 
 /**
  * What the ticked batches come to, why the operation cannot be asked for yet, the button that asks for it, and beside
- * it Fund all while a ticked batch's node is short of xBZZ or has no xDAI: the nodes the bar names so.
+ * it Fund all while a ticked batch's node is short of xBZZ or has no xDAI: the nodes the bar names so, each funded with
+ * the price margin. While those are the only reasons, the button stays on and opens the funding wizard, which asks for
+ * the operation once the nodes hold what they need; any other reason turns it off.
  */
 function StampBar({
   check,
@@ -179,6 +183,7 @@ function StampBar({
   blocked,
   onGo,
   onFund,
+  onWizard,
 }: {
   check: StampCheck;
   operation: FundingStampOperationKind;
@@ -187,11 +192,14 @@ function StampBar({
   blocked: string | null;
   onGo: () => void;
   onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
+  onWizard: (request: FundingWizardRequest) => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
   const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
   const verb = operation === 'topup' ? 'Top up' : 'Dilute';
-  const needs = fundNeeds(check.ledgerOf);
+  const action = `${verb} ${batchCount(check.lines.length)}`;
+  const needs = stampFundNeeds(check.ledgerOf);
+  const wizard = blocked === null && fundingOnly(check.problems, check.ledgerOf);
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
@@ -205,8 +213,12 @@ function StampBar({
         ))}
         <Stack direction="row" spacing={1}>
           {/* Always with its count, which also tells it from the operation switch's button of the same verb. */}
-          <Button variant="contained" disabled={problems.length > 0} onClick={onGo}>
-            {verb} {batchCount(check.lines.length)}
+          <Button
+            variant="contained"
+            disabled={problems.length > 0 && !wizard}
+            onClick={wizard ? () => onWizard({ action, needs, proceed: onGo }) : onGo}
+          >
+            {action}
           </Button>
           {needs.size > 0 ? (
             <Button variant="outlined" onClick={() => onFund(needs)}>
@@ -352,7 +364,8 @@ function useBuyNew(view: FundingView | null, load: () => void) {
  * shows; each operation is then followed until it comes to its end, and the view is read again once they have
  * settled. A ticked batch shows what it costs and leaves, and its node's xBZZ after, or in red what it lacks for its
  * top-ups. While a ticked batch's node is short of xBZZ or has no xDAI for the gas, Fund all beside the button opens
- * the Balance tab with what each such node lacks entered. A new stamp bulk waits while one is on its way, the one made
+ * the Balance tab with what each such node lacks entered, the xBZZ with the price margin, and the button, while those
+ * are the only reasons it cannot ask, opens the funding wizard (`onWizard`). A new stamp bulk waits while one is on its way, the one made
  * here or the one the view says is open, which the page follows after a reload too. Switching the operation clears the
  * ticks, since a dilution cannot be undone. Select all, above the tables, ticks every batch that has a tick box, the
  * catalogue's among them, and Clear unticks them all; the tick box in front of a group's name ticks or clears the
@@ -374,11 +387,14 @@ export function StampsTab({
   selection,
   onSelection,
   onFund,
+  onWizard,
 }: {
   selection: StampSelection;
   onSelection: Dispatch<SetStateAction<StampSelection>>;
   /** Fund all: opens the Balance tab with what each of these nodes lacks entered. */
   onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
+  /** Opens the funding wizard for an operation whose only problems are funding ones. */
+  onWizard: (request: FundingWizardRequest) => void;
 }) {
   const { operation, days, steps, ticked } = selection;
   const [confirming, setConfirming] = useState(false);
@@ -533,6 +549,7 @@ export function StampsTab({
               blocked={followed && !followed.settled ? WAIT_FOR_STAMPS : null}
               onGo={openConfirm}
               onFund={onFund}
+              onWizard={onWizard}
             />
           ) : null}
           {marks.controls ? (
@@ -551,6 +568,7 @@ export function StampsTab({
           onConfirm={(choice) => void buyNew.confirm(choice)}
           onClose={buyNew.close}
           onFund={onFund}
+          onWizard={onWizard}
         />
       ) : null}
 

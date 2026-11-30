@@ -29,11 +29,12 @@ import {
 import { formatTimeLeft, shortHex } from '../../format';
 import { chunkCount, formatCapacity } from '../archive/archiveText';
 import { formatShort, formatUnits, roundUpUnits } from './amounts';
-import type { FundNeed } from './balance';
+import { fundWithMargin, type FundNeed } from './balance';
 import type { BuyOffer } from './batchPurchases';
 import { DaysPicker, readDaysFrom } from './DaysPicker';
 import { DepthRows, type DepthRow } from './DepthRows';
 import { dayCount } from './stamps';
+import type { FundingWizardRequest } from './wizard';
 
 /** Why the days typed cannot be priced. */
 export const BUY_DAYS_PROBLEM = `The days are a whole number, ${BATCH_BUY_MIN_DAYS} or more.`;
@@ -103,10 +104,12 @@ export interface BatchBuyDialogProps {
   onClose: () => void;
   /** Opens the Balance tab with what the node lacks entered, as Fund all does. */
   onFund?: (needs: ReadonlyMap<string, FundNeed>) => void;
+  /** Opens the funding wizard for the batch, while the node's wallet is all that keeps it from being bought. */
+  onWizard?: (request: FundingWizardRequest) => void;
 }
 
 /** The dialog's content, mounted afresh each time it opens, so a second purchase starts from the recommendation. */
-function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund }: BatchBuyDialogProps) {
+function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, onWizard }: BatchBuyDialogProps) {
   const { node, purpose, replacesBatchId } = offer;
   const [least, most] = batchBuyDepthRange(purpose);
   const recommended = node.replacement ?? { depth: least, immutable: true };
@@ -182,20 +185,21 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund }: 
 
   const shortfall = quote?.shortfallPlur ?? null;
   const noGas = node.xdaiWei !== null && BigInt(node.xdaiWei) === 0n;
-  const fund =
-    onFund && (shortfall !== null || noGas)
-      ? () =>
-          onFund(
-            new Map([
-              [
-                node.nodeId,
-                {
-                  fundPlur: shortfall === null ? null : roundUpUnits(BigInt(shortfall), XBZZ_DECIMALS).toString(),
-                  noGas,
-                },
-              ],
-            ]),
-          )
+  // What the node needs: the batch's cost plus the price margin, less what it holds, and 0.01 xDAI when it holds none.
+  const needs: ReadonlyMap<string, FundNeed> | null =
+    shortfall !== null || noGas
+      ? new Map([[node.nodeId, { fundPlur: quote ? fundWithMargin(quote.costPlur, shortfall) : null, noGas }]])
+      : null;
+  const fund = onFund && needs ? () => onFund(needs) : null;
+  // Every check but the wallet's passes, so the batch can be bought once its node holds what it needs.
+  const fundingOnly =
+    problem !== null &&
+    needs !== null &&
+    choice !== null &&
+    batchBuyProblem(purpose, choice, { postage, walletXbzzPlur: null, walletXdaiWei: null }) === null;
+  const wizard =
+    onWizard && needs && fundingOnly
+      ? () => onWizard({ action: 'Buy', needs, proceed: () => setConfirming(true) })
       : null;
 
   return (
@@ -303,8 +307,8 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund }: 
         </Button>
         <Button
           variant="contained"
-          disabled={busy || problem !== null || choice === null}
-          onClick={() => setConfirming(true)}
+          disabled={busy || (problem !== null && wizard === null) || choice === null}
+          onClick={wizard ?? (() => setConfirming(true))}
         >
           {quote ? `Next: ${xbzz(quote.costPlur)}` : 'Next'}
         </Button>
@@ -318,8 +322,9 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund }: 
  * recommendation, the depth and kind of the batch it replaces and {@link BATCH_BUY_DEFAULT_DAYS} days, with a way back
  * to it once changed. The calculator is the Stamps tab's days and the buy dialogs' depth rows, priced with the common
  * `batchBuyQuote`: each depth's size and cost for the days, then for the picked one its life at today's price, the
- * paying node's wallet and what it is short of, with Fund it, which opens the Balance tab with that entered. The common
- * `batchBuyProblem` says why a choice cannot be bought. A confirm step names the batch, the exact cost and what follows
+ * paying node's wallet and what it is short of, with Fund it, which opens the Balance tab with that entered, with the
+ * price margin on the xBZZ. The common `batchBuyProblem` says why a choice cannot be bought; while the wallet is all it
+ * refuses, Next stays on and opens the funding wizard, which comes back to the confirm step. A confirm step names the batch, the exact cost and what follows
  * the purchase before `onConfirm`, whose choice carries the cost, so the API refuses it when the price moved. The dialog
  * sends nothing itself, and shows the caller's `refusal`.
  */

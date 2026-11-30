@@ -7,7 +7,7 @@ import {
   type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { formatUnits, readAmount } from './amounts';
+import { formatUnits, readAmount, roundUpUnits } from './amounts';
 
 /** Gnosis Chain's block explorer, where a transfer is looked up by its hash. The one place the page names it. */
 export const EXPLORER_TX_URL = 'https://gnosis.blockscout.com/tx/';
@@ -100,9 +100,10 @@ export const GAS_WEI = NODE_GAS_FUND_WEI;
 export const GAS_XDAI = formatUnits(GAS_WEI, FUNDING_KIND_DECIMALS.xdai);
 
 /**
- * What a node lacks for what is ticked on the Stamps or the Chequebooks tab, as that tab's ledger of it says: the xBZZ
- * it lacks, rounded up to three decimals, in PLUR, or null when it lacks none, and whether it holds no xDAI for the
- * gas.
+ * What a node needs for what is ticked on the Stamps or the Chequebooks tab, or for a batch Buy new buys: the xBZZ Fund
+ * all or Fund it enters, in PLUR, or null when it lacks none, and whether it holds no xDAI for the gas. For a stamp
+ * operation the xBZZ carries the price margin ({@link fundWithMargin}); for a chequebook deposit it is what the node
+ * lacks, exactly. Either is rounded up to three decimals.
  */
 export interface FundNeed {
   readonly fundPlur: string | null;
@@ -115,6 +116,66 @@ export interface FundNeed {
  */
 export function fundNeeds(ledgers: ReadonlyMap<string, FundNeed>): ReadonlyMap<string, FundNeed> {
   return new Map([...ledgers].filter(([, need]) => need.fundPlur !== null || need.noGas));
+}
+
+/**
+ * The margin Fund all and Fund it add for a stamp operation, in percent of the operation's cost: the price of postage
+ * may rise while the xBZZ is on its way, and the node still holds enough. A chequebook deposit takes none.
+ */
+export const FUND_PRICE_MARGIN_PERCENT = 10;
+
+/**
+ * The xBZZ Fund all or Fund it enters for a node short of it for a stamp operation: enough to bring the node to the
+ * operation's cost plus {@link FUND_PRICE_MARGIN_PERCENT} of that cost, `cost × 1.10 − what it holds`, rounded up to
+ * three decimals, in PLUR. `shortPlur` is what the node lacks for the cost itself, exactly, or null when it lacks none,
+ * and then it needs nothing: the margin changes the amount, not when funding is asked for.
+ */
+export function fundWithMargin(costPlur: string, shortPlur: string | null): string | null {
+  if (shortPlur === null) return null;
+  const margin = (BigInt(costPlur) * BigInt(FUND_PRICE_MARGIN_PERCENT) + 99n) / 100n;
+  return roundUpUnits(BigInt(shortPlur) + margin, FUNDING_KIND_DECIMALS.xbzz).toString();
+}
+
+/**
+ * Whether every reason an operation cannot be asked for is a funding one: a node short of xBZZ or holding no xDAI. The
+ * Stamps and the Chequebooks tabs' checks say one sentence for each, which `ledgers` count, among `problems`. Then the
+ * operation's button opens the funding wizard rather than standing disabled; any other reason still disables it.
+ */
+export function fundingOnly(problems: readonly string[], ledgers: ReadonlyMap<string, FundNeed>): boolean {
+  let funding = 0;
+  for (const need of ledgers.values()) funding += (need.fundPlur === null ? 0 : 1) + (need.noGas ? 1 : 0);
+  return funding > 0 && problems.length === funding;
+}
+
+/**
+ * The xBZZ fields Fund all or Fund it filled in with the price margin, by node id, each with the amount as it entered
+ * it. `margin` says whether `needs` carry it, as a stamp operation's do; a fill without it, a chequebook deposit's,
+ * takes its nodes off.
+ */
+export function marginFills(
+  current: ReadonlyMap<string, string>,
+  needs: ReadonlyMap<string, FundNeed>,
+  margin: boolean,
+): ReadonlyMap<string, string> {
+  const next = new Map(current);
+  for (const [nodeId, need] of needs) {
+    if (need.fundPlur === null) continue;
+    if (margin) next.set(nodeId, formatUnits(need.fundPlur, FUNDING_KIND_DECIMALS.xbzz));
+    else next.delete(nodeId);
+  }
+  return next;
+}
+
+/** The nodes whose xBZZ field still holds the amount Fund all or Fund it entered with the price margin, by id. */
+export function marginNodes(drafts: Drafts, fills: ReadonlyMap<string, string>): string[] {
+  return [...fills].filter(([nodeId, amount]) => drafts[nodeId]?.xbzz === amount).map(([nodeId]) => nodeId);
+}
+
+/** The Balance tab's line for the nodes whose xBZZ field holds the price margin, named by their labels. */
+export function marginLine(labels: readonly string[]): string {
+  const names =
+    labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}` : (labels[0] ?? '');
+  return `The xBZZ filled in for ${names} includes a ${FUND_PRICE_MARGIN_PERCENT}% margin for price moves.`;
 }
 
 /**

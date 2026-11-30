@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FundingChequebookItem, FundingView } from '@streaming-monorepo/web2-admin-common';
@@ -33,8 +34,11 @@ import {
   TARGET_TOO_LARGE_PROBLEM,
   TARGET_UNDER_FLOOR_PROBLEM,
   WALLET_UNREAD_TEXT,
+  FIRST_CHEQUEBOOK_SELECTION,
+  type ChequebookSelection,
 } from '../components/funding/chequebooks';
-import { NO_STAGES, WAIT_FOR_CHEQUEBOOKS } from '../components/funding/ChequebooksTab';
+import { ChequebooksTab, NO_STAGES, WAIT_FOR_CHEQUEBOOKS } from '../components/funding/ChequebooksTab';
+import type { FundingWizardRequest } from '../components/funding/wizard';
 import { FundingPage } from '../pages/FundingPage';
 import {
   makeChequebook,
@@ -496,13 +500,16 @@ describe('the moves', () => {
     expect(row.getByText('Short 0.501 xBZZ')).toHaveAttribute('title', '0.5004 xBZZ short');
     expect(row.queryByRole('button', { name: /Fund/ })).not.toBeInTheDocument();
     expect(screen.getByText('stage-1-uploader is short of 0.501 xBZZ for its deposit.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    // Short of xBZZ and nothing else: Apply stays on, and opens the funding wizard.
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Fund all' }));
     expect(screen.getByRole('tab', { name: 'Balance', selected: true })).toBeInTheDocument();
     const field = await screen.findByRole('textbox', { name: 'xBZZ to send to stage-1-uploader' });
+    // A deposit takes no price margin: exactly what the node lacks, rounded up, and no margin line.
     expect(field).toHaveValue('0.501');
     expect(field).toHaveFocus();
+    expect(screen.queryByText(/margin for price moves/)).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'xDAI to send to stage-1-uploader' })).toHaveValue('');
     expect(screen.getByRole('checkbox', { name: 'Send to stage-1-uploader' })).toBeChecked();
 
@@ -528,7 +535,7 @@ describe('the moves', () => {
     expect(row.getByText('No xDAI for gas')).toBeInTheDocument();
     expect(row.queryByRole('button', { name: /Fund/ })).not.toBeInTheDocument();
     expect(screen.getByText('stage-1-uploader holds no xDAI to pay the gas.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Fund all' }));
     const xdai = await screen.findByRole('textbox', { name: 'xDAI to send to stage-1-uploader' });
@@ -976,5 +983,52 @@ describe('a chequebook bulk still open', () => {
     const stoppedAt = pollsOf(fetchMock);
     await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS * 3));
     expect(pollsOf(fetchMock)).toBe(stoppedAt);
+  });
+});
+
+/** The Chequebooks tab alone, its selection kept as the Funding page keeps it, and what it asks of the wizard spied on. */
+function ChequebooksAlone({ onWizard }: { onWizard: (request: FundingWizardRequest) => void }) {
+  const [selection, setSelection] = useState<ChequebookSelection>(FIRST_CHEQUEBOOK_SELECTION);
+  return (
+    <ChequebooksTab selection={selection} onSelection={setSelection} onFund={() => undefined} onWizard={onWizard} />
+  );
+}
+
+async function openChequebooksAlone() {
+  const onWizard = vi.fn<(request: FundingWizardRequest) => void>();
+  renderWithProviders(<ChequebooksAlone onWizard={onWizard} />);
+  await screen.findByRole('heading', { name: 'Main stage' });
+  return onWizard;
+}
+
+describe('the funding wizard, from the Chequebooks tab', () => {
+  it('opens from Apply while funding is all that is missing, with exactly what the deposit lacks', async () => {
+    serve(() => makeChequebookView());
+    const onWizard = await openChequebooksAlone();
+    typeTarget('7.0004');
+    tick('stage-1-uploader');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+    expect(onWizard).toHaveBeenCalledTimes(1);
+    const request = onWizard.mock.calls[0]?.[0];
+    expect(request?.action).toBe('Apply');
+    // A deposit takes no price margin: 0.5004 xBZZ short, rounded up.
+    expect([...(request?.needs.keys() ?? [])]).toEqual(['stage-1:bee']);
+    expect(request?.needs.get('stage-1:bee')).toMatchObject({ fundPlur: xbzz('0.501'), noGas: false });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Once the node holds it, the wizard asks for the moves, which opens the tab's own confirm.
+    act(() => request?.proceed());
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('stays off for any other problem', async () => {
+    serve(() => makeChequebookView());
+    const onWizard = await openChequebooksAlone();
+    tick('stage-1-uploader');
+
+    expect(screen.getByText(TARGET_EMPTY_PROBLEM)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(onWizard).not.toHaveBeenCalled();
   });
 });

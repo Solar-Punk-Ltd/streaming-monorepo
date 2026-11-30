@@ -8,6 +8,8 @@ import {
   allNodes,
   checkSend,
   hasDrafts,
+  marginLine,
+  marginNodes,
   nodeGroups,
   TOKENS,
   unconfirmedNodes,
@@ -25,6 +27,9 @@ import { WalletCard } from './WalletCard';
 
 /** Said while a send is still on its way, so a second one does not race the first for the wallet's nonces. */
 const WAIT_FOR_TRANSFERS = 'Wait for the transfers above to finish.';
+
+/** No field filled in with the price margin. */
+const EMPTY_FILLS: ReadonlyMap<string, string> = new Map();
 
 /** The totals against the wallet's balances, why Send cannot send yet, and Send. */
 function SendBar({
@@ -82,16 +87,20 @@ function SendBar({
  * the Stamps or the Chequebooks tab raises its nodes' fields in it to what they lack. A send clears it, and so does
  * Clear all, above the tables, which unticks every node and empties every amount typed; there is no Select all, since
  * typing an amount ticks its node. `focus` is the first field Fund all entered, which takes the focus as the tab is
- * drawn.
+ * drawn. While a node's xBZZ field holds the amount Fund all or Fund it entered for a stamp operation, a line above the
+ * tables names it and says that amount includes the price margin.
  */
 export function BalanceTab({
   drafts,
   onDrafts,
   focus,
+  margins = EMPTY_FILLS,
 }: {
   drafts: Drafts;
   onDrafts: Dispatch<SetStateAction<Drafts>>;
   focus: NodeFocus | null;
+  /** The xBZZ amounts Fund all or Fund it entered with the price margin, by node id (`marginFills`). */
+  margins?: ReadonlyMap<string, string>;
 }) {
   const snackbar = useSnackbar();
   const [pinning, setPinning] = useState(false);
@@ -106,6 +115,11 @@ export function BalanceTab({
   const unconfirmed = useMemo(() => (view ? unconfirmedNodes(view) : []), [view]);
   const labels = useMemo(() => new Map(view ? allNodes(view).map((node) => [node.nodeId, node.label]) : []), [view]);
   const check = useMemo(() => (view ? checkSend(view, drafts) : null), [view, drafts]);
+  // The nodes whose xBZZ field holds what Fund all or Fund it entered with the price margin, by their labels.
+  const withMargin = useMemo(
+    () => marginNodes(drafts, margins).flatMap((nodeId) => (labels.has(nodeId) ? [labels.get(nodeId) ?? nodeId] : [])),
+    [drafts, margins, labels],
+  );
 
   const onSettled = useCallback(() => {
     setFollowed((current) => current && { ...current, settled: true });
@@ -159,6 +173,7 @@ export function BalanceTab({
               </Button>
             </Stack>
           ) : null}
+          {withMargin.length > 0 ? <Alert severity="info">{marginLine(withMargin)}</Alert> : null}
           {groups.map((group) => (
             <NodeTable
               key={group.key}

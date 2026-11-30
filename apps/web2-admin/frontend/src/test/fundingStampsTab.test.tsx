@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FundingStampItem, FundingView } from '@streaming-monorepo/web2-admin-common';
@@ -7,8 +8,16 @@ import { EXPLORER_TX_URL } from '../components/funding/balance';
 import { BULK_POLL_LIMIT_MS, BULK_POLL_MS } from '../components/funding/BulkProgress';
 import { DILUTE_NOTE, readAgainFailed, READING_AGAIN, TOP_UP_NOTE } from '../components/funding/StampDialog';
 import { READ_BACK_NOTE, STAMP_DROPPED_NOTE, STAMP_NOT_KNOWN_YET_NOTE } from '../components/funding/StampProgress';
-import { DAYS_PROBLEM, EXPIRED_TEXT, NO_PRICE_PROBLEM, WALLET_UNREAD_TEXT } from '../components/funding/stamps';
-import { NO_BATCHES_REPORTED, TODAYS_PRICE_CAPTION } from '../components/funding/StampsTab';
+import {
+  DAYS_PROBLEM,
+  EXPIRED_TEXT,
+  FIRST_STAMP_SELECTION,
+  NO_PRICE_PROBLEM,
+  WALLET_UNREAD_TEXT,
+  type StampSelection,
+} from '../components/funding/stamps';
+import { NO_BATCHES_REPORTED, StampsTab, TODAYS_PRICE_CAPTION } from '../components/funding/StampsTab';
+import type { FundingWizardRequest } from '../components/funding/wizard';
 import { FundingPage } from '../pages/FundingPage';
 import {
   BATCH,
@@ -20,6 +29,7 @@ import {
   makeView,
   POSTAGE,
   THIRTY_DAYS_DEPTH_20,
+  xbzz,
 } from './fundingFixtures';
 import { jsonError, jsonOk, mockFetch, renderWithProviders, type Route } from './helpers';
 
@@ -550,7 +560,8 @@ describe('topping up', () => {
     expect(row.queryByText('No xDAI for gas')).not.toBeInTheDocument();
     expect(row.queryByRole('button', { name: /Fund/ })).not.toBeInTheDocument();
     expect(screen.getByText('stage-1-uploader is short of 0.219 xBZZ for its top-ups.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Top up 1 batch' })).toBeDisabled();
+    // Short of xBZZ and nothing else: the button stays on, and opens the funding wizard.
+    expect(screen.getByRole('button', { name: 'Top up 1 batch' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Fund all' })).toBeEnabled();
 
     // Gone once nothing ticked lacks anything.
@@ -609,13 +620,17 @@ describe('topping up', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fund all' }));
     expect(screen.getByRole('tab', { name: 'Balance', selected: true })).toBeInTheDocument();
     const field = await screen.findByRole('textbox', { name: 'xBZZ to send to stage-1-uploader' });
-    expect(field).toHaveValue('2.828');
+    // Its top-up costs 7.8282… xBZZ and it holds 5: the cost plus 10% of it, less the 5, is 3.6110…, rounded up.
+    expect(field).toHaveValue('3.611');
     expect(field).toHaveFocus();
+    expect(
+      screen.getByText('The xBZZ filled in for stage-1-uploader includes a 10% margin for price moves.'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Send to stage-1-uploader' })).toBeChecked();
     expect(screen.getByRole('textbox', { name: 'xDAI to send to stage-1-uploader' })).toHaveValue('');
     // The catalogue node lacks nothing, so Fund all leaves it as it was.
     expect(screen.getByRole('checkbox', { name: 'Send to catalogue-node' })).not.toBeChecked();
-    expect(screen.getByText(/2\.828 of 12\.5 xBZZ/)).toBeInTheDocument();
+    expect(screen.getByText(/3\.611 of 12\.5 xBZZ/)).toBeInTheDocument();
 
     // Back on the Stamps tab, the days and the ticks are as they were, the node as short, since nothing was sent.
     fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
@@ -628,8 +643,12 @@ describe('topping up', () => {
     // A Balance tab picked by hand keeps what Fund all entered, and puts the focus nowhere.
     fireEvent.click(screen.getByRole('tab', { name: 'Balance' }));
     const kept = await screen.findByRole('textbox', { name: 'xBZZ to send to stage-1-uploader' });
-    expect(kept).toHaveValue('2.828');
+    expect(kept).toHaveValue('3.611');
     expect(kept).not.toHaveFocus();
+
+    // Changed by hand, the field no longer holds what Fund all entered, and the line goes.
+    fireEvent.change(kept, { target: { value: '3' } });
+    expect(screen.queryByText(/includes a 10% margin/)).not.toBeInTheDocument();
   });
 
   it('raises what was typed on the Balance tab to what the node lacks, never lowers it, and keeps every other node as typed', async () => {
@@ -656,9 +675,10 @@ describe('topping up', () => {
     await screen.findByRole('heading', { name: 'Catalogue batch' });
     tick('stage-1-uploader');
 
-    // Short of 0.219 xBZZ and with no xDAI: both its fields, typed lower, are raised; the catalogue node's stays.
+    // Short of 0.219 xBZZ and with no xDAI: both its fields, typed lower, are raised, the xBZZ to the 5.218 xBZZ top-up
+    // plus 10% of it, less the 5 it holds, rounded up; the catalogue node's stays.
     const xbzzField = await fundAllFromStamps();
-    expect(xbzzField).toHaveValue('0.219');
+    expect(xbzzField).toHaveValue('0.741');
     expect(xbzzField).toHaveFocus();
     expect(field('xDAI to send to stage-1-uploader')).toHaveValue('0.01');
     expect(field('xBZZ to send to catalogue-node')).toHaveValue('2');
@@ -1170,5 +1190,75 @@ describe('a stamp bulk still open', () => {
     const stoppedAt = pollsOf(fetchMock);
     await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS * 3));
     expect(pollsOf(fetchMock)).toBe(stoppedAt);
+  });
+});
+
+/** The Stamps tab alone, its selection kept as the Funding page keeps it, and what it asks of the wizard spied on. */
+function StampsAlone({ onWizard }: { onWizard: (request: FundingWizardRequest) => void }) {
+  const [selection, setSelection] = useState<StampSelection>(FIRST_STAMP_SELECTION);
+  return <StampsTab selection={selection} onSelection={setSelection} onFund={() => undefined} onWizard={onWizard} />;
+}
+
+async function openStampsAlone() {
+  const onWizard = vi.fn<(request: FundingWizardRequest) => void>();
+  renderWithProviders(<StampsAlone onWizard={onWizard} />);
+  await screen.findByRole('heading', { name: 'Catalogue batch' });
+  return onWizard;
+}
+
+describe('the funding wizard, from the Stamps tab', () => {
+  it('opens from the button while funding is all that is missing, with the margin, and goes on to the confirm', async () => {
+    serve(() => makeStampView());
+    const onWizard = await openStampsAlone();
+    tick('stage-1-uploader');
+    fireEvent.click(screen.getByRole('button', { name: 'Top up 1 batch' }));
+
+    expect(onWizard).toHaveBeenCalledTimes(1);
+    const request = onWizard.mock.calls[0]?.[0];
+    expect(request?.action).toBe('Top up 1 batch');
+    expect([...(request?.needs ?? [])]).toEqual([['stage-1:bee', { fundPlur: xbzz('0.741'), noGas: false }]]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Once the node holds it, the wizard asks for the top-up, which opens the tab's own confirm.
+    act(() => request?.proceed());
+    expect(await screen.findByRole('dialog', { name: 'Top up 1 batch?' })).toBeInTheDocument();
+  });
+
+  it('opens for a dilution whose node holds no xDAI, for the gas alone', async () => {
+    const view = makeStampView();
+    if (view.catalogue) view.catalogue = { ...view.catalogue, xdaiWei: '0' };
+    serve(() => view);
+    const onWizard = await openStampsAlone();
+    fireEvent.click(screen.getByRole('button', { name: 'Dilute' }));
+    tick('catalogue-node', 'Dilute');
+    fireEvent.click(screen.getByRole('button', { name: 'Dilute 1 batch' }));
+
+    const request = onWizard.mock.calls[0]?.[0];
+    expect(request?.action).toBe('Dilute 1 batch');
+    expect([...(request?.needs ?? [])]).toEqual([['catalogue:bee', { fundPlur: null, noGas: true }]]);
+  });
+
+  it('stays off while any other problem stands beside the funding one', async () => {
+    const view = makeStampView({ postage: null });
+    if (view.catalogue) view.catalogue = { ...view.catalogue, xdaiWei: '0' };
+    serve(() => view);
+    const onWizard = await openStampsAlone();
+    tick('catalogue-node');
+
+    expect(screen.getByText(NO_PRICE_PROBLEM)).toBeInTheDocument();
+    expect(screen.getByText('catalogue-node holds no xDAI to pay the gas.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Top up 1 batch' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Fund all' })).toBeInTheDocument();
+    expect(onWizard).not.toHaveBeenCalled();
+  });
+
+  it('asks for the operation as before while nothing is missing', async () => {
+    serve(() => makeStampView());
+    const onWizard = await openStampsAlone();
+    tick('catalogue-node');
+    fireEvent.click(screen.getByRole('button', { name: 'Top up 1 batch' }));
+
+    expect(await screen.findByRole('dialog', { name: 'Top up 1 batch?' })).toBeInTheDocument();
+    expect(onWizard).not.toHaveBeenCalled();
   });
 });

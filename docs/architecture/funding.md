@@ -114,8 +114,38 @@ The settings of [auto top-up](#auto-top-up), and what its three jobs are doing.
 
 Each node pays for its own stamp and chequebook operations, so the Stamps and Chequebooks tabs show
 any node short of xBZZ or out of xDAI. One Fund all button, beside the tab's action button, fills in
-on the Balance tab what every short node lacks: its xBZZ rounded up to three decimals, and 0.01 xDAI
-for a node with none, leaving every other amount as it was.
+on the Balance tab what every short node needs, leaving every other amount as it was:
+
+- **For a stamp operation**, Fund all on the Stamps tab and Fund it in Buy new, renewing a batch
+  too: enough xBZZ to bring the node to the operation's cost plus 10% of that cost,
+  `cost × 1.10 − what it holds`, rounded up to three decimals. The margin covers a price that rises
+  while the xBZZ is on its way. The Balance tab says while a field holds such an amount.
+- **For a chequebook deposit**, Fund all on the Chequebooks tab: exactly the xBZZ the node lacks,
+  rounded up to three decimals. A deposit's amount does not move with the price.
+- **For the gas**, 0.01 xDAI for a node with none.
+
+Fund all and Fund it appear only while a node lacks what the operation itself costs: the margin
+changes the amount, not when funding is asked for.
+
+### The funding wizard
+
+An operation whose only problems are funding ones, a node short of xBZZ or holding no xDAI, keeps
+its button on: the Stamps tab's Top up or Dilute, the Chequebooks tab's Apply, and Buy new's Next.
+The button opens the funding wizard, a dialog that takes the short nodes through their funding and
+then asks for the operation. Any other problem still turns the button off. The wizard takes five
+steps:
+
+1. **What's needed:** each node and what it needs, as Fund all would enter it, and whether the
+   brand wallet holds it all.
+2. **Send:** the transfers from the brand wallet, behind the password, as the Balance tab sends them.
+3. **Arrival:** each transfer followed until it is mined.
+4. **Run:** the operation asked for at a fresh price. When the price has moved so far that a node is
+   short again, the wizard comes back for just the difference.
+5. **Done:** each transfer and operation with its link on Gnosis Chain's block explorer.
+
+Closing the wizard midway is safe: what was sent stays sent, the transfers are followed on the Balance
+tab, and the operation can be asked for again. Fund all and Fund it stay, for funding by hand on the
+Balance tab.
 
 The Stamps and Chequebooks tabs take Select all and Clear, and a checkbox before each group's name
 ticks or clears that group. The Balance tab takes Clear all only.
@@ -137,7 +167,9 @@ be changed, a whole number of days from 2. The calculator shows the cost in xBZZ
 at today's price, what the batch holds before its fullest bucket fills (Swarm's effective volume of
 an unencrypted batch without erasure coding, not its `2^depth` chunks), the paying node's wallet,
 and what the wallet is short of.
-A short wallet is filled on the Balance tab. A confirm comes before the purchase and no password,
+A short wallet is filled on the Balance tab with Fund it, with the price margin, or through the
+funding wizard, which Next opens while the wallet is all that keeps the batch from being bought
+([The funding wizard](#the-funding-wizard)). A confirm comes before the purchase and no password,
 since the node pays from its own wallet. A price that moved between the dialog and the confirm
 refuses the purchase with the new cost.
 

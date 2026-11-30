@@ -3,7 +3,7 @@ import { Alert, Box, Button, InputAdornment, Paper, Stack, TextField, Typography
 import { XBZZ_DECIMALS, type FundingChequebookItem, type FundingView } from '@streaming-monorepo/web2-admin-common';
 
 import { acceptsAmountTyping, formatShort, formatUnits } from './amounts';
-import { fundNeeds, type FundNeed } from './balance';
+import { fundingOnly, fundNeeds, type FundNeed } from './balance';
 import { followBulk, type FollowedBulk } from './BulkProgress';
 import { ChequebookDialog } from './ChequebookDialog';
 import { ChequebookProgress } from './ChequebookProgress';
@@ -26,6 +26,7 @@ import {
 } from './chequebooks';
 import { FundingFrame, useFundingView } from './FundingFrame';
 import { SelectAllBar, withTicks } from './Ticks';
+import type { FundingWizardRequest } from './wizard';
 
 /** Said while a chequebook bulk is still on its way, so a second one does not start before the first has settled. */
 export const WAIT_FOR_CHEQUEBOOKS = 'Wait for the chequebook operations above to finish.';
@@ -114,22 +115,27 @@ function Summary({ check }: { check: ChequebookCheck }) {
 
 /**
  * What Apply would do, why it cannot ask for it yet, Apply, and beside it Fund all while a ticked chequebook's node is
- * short of xBZZ for its deposit or has no xDAI for the gas: the nodes the bar names so.
+ * short of xBZZ for its deposit or has no xDAI for the gas: the nodes the bar names so, funded with exactly what they
+ * lack. While those are the only reasons, Apply stays on and opens the funding wizard, which asks for the moves once the
+ * nodes hold what they need; any other reason turns it off.
  */
 function ChequebookBar({
   check,
   blocked,
   onGo,
   onFund,
+  onWizard,
 }: {
   check: ChequebookCheck;
   blocked: string | null;
   onGo: () => void;
   onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
+  onWizard: (request: FundingWizardRequest) => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
   const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
   const needs = fundNeeds(check.ledgerOf);
+  const wizard = blocked === null && fundingOnly(check.problems, check.ledgerOf);
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
@@ -142,7 +148,11 @@ function ChequebookBar({
           </Typography>
         ))}
         <Stack direction="row" spacing={1}>
-          <Button variant="contained" disabled={problems.length > 0} onClick={onGo}>
+          <Button
+            variant="contained"
+            disabled={problems.length > 0 && !wizard}
+            onClick={wizard ? () => onWizard({ action: 'Apply', needs, proceed: onGo }) : onGo}
+          >
             Apply
           </Button>
           {needs.size > 0 ? (
@@ -178,11 +188,14 @@ export function ChequebooksTab({
   selection,
   onSelection,
   onFund,
+  onWizard,
 }: {
   selection: ChequebookSelection;
   onSelection: Dispatch<SetStateAction<ChequebookSelection>>;
   /** Fund all: opens the Balance tab with what each of these nodes lacks entered. */
   onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
+  /** Opens the funding wizard for moves whose only problems are funding ones. */
+  onWizard: (request: FundingWizardRequest) => void;
 }) {
   const { target, ticked } = selection;
   const [confirming, setConfirming] = useState(false);
@@ -273,6 +286,7 @@ export function ChequebooksTab({
               blocked={followed && !followed.settled ? WAIT_FOR_CHEQUEBOOKS : null}
               onGo={openConfirm}
               onFund={onFund}
+              onWizard={onWizard}
             />
           ) : null}
         </>

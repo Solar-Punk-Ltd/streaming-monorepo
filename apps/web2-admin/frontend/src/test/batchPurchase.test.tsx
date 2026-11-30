@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -27,6 +28,9 @@ import {
   purchasesReadFailed,
 } from '../components/funding/batchPurchases';
 import { moveText } from '../components/funding/BatchPurchaseLines';
+import { FIRST_STAMP_SELECTION, type StampSelection } from '../components/funding/stamps';
+import { StampsTab } from '../components/funding/StampsTab';
+import type { FundingWizardRequest } from '../components/funding/wizard';
 import { FundingPage } from '../pages/FundingPage';
 import {
   BATCH,
@@ -36,6 +40,7 @@ import {
   makeNode,
   makeStampView,
   THIRTY_DAYS_DEPTH_20,
+  xbzz as xbzzPlur,
 } from './fundingFixtures';
 import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
 
@@ -306,10 +311,16 @@ describe('Buy new on the Stamps tab', () => {
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
     expect(dialog.getByText('Short 0.219 xBZZ for this batch.')).toBeInTheDocument();
     expect(dialog.getByText(/The node's wallet is \d+ PLUR short of the batch's cost\./)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: /^Next/ })).toBeDisabled();
+    // The wallet is all that keeps it from being bought: Next stays on, and opens the funding wizard.
+    expect(dialog.getByRole('button', { name: /^Next/ })).toBeEnabled();
 
     fireEvent.click(dialog.getByRole('button', { name: 'Fund it' }));
     expect(await screen.findByRole('tab', { name: 'Balance', selected: true })).toBeInTheDocument();
+    // The batch's cost plus 10% of it, less the 5 xBZZ the wallet holds, rounded up, with the line that says so.
+    expect(await screen.findByRole('textbox', { name: 'xBZZ to send to rung-720p' })).toHaveValue('0.741');
+    expect(
+      screen.getByText('The xBZZ filled in for rung-720p includes a 10% margin for price moves.'),
+    ).toBeInTheDocument();
   });
 
   it('shows the refusal in the dialog and reads the view again, so it prices at the new price', async () => {
@@ -567,5 +578,50 @@ describe('Buy new on the Stamps tab', () => {
     });
     await waitFor(() => expect(callsTo(fetchMock, FUNDING).length).toBeGreaterThan(views));
     expect(await screen.findByText('The new batch pays for uploads on every stage that takes it.')).toBeInTheDocument();
+  });
+});
+
+/** The Stamps tab alone, its selection kept as the Funding page keeps it, and what it asks of the wizard spied on. */
+function StampsAlone({ onWizard }: { onWizard: (request: FundingWizardRequest) => void }) {
+  const [selection, setSelection] = useState<StampSelection>(FIRST_STAMP_SELECTION);
+  return <StampsTab selection={selection} onSelection={setSelection} onFund={() => undefined} onWizard={onWizard} />;
+}
+
+describe('the funding wizard, from Buy new', () => {
+  /** Buy new's dialog for rung-720p, on the Stamps tab alone. */
+  async function openBuyNew() {
+    const onWizard = vi.fn<(request: FundingWizardRequest) => void>();
+    renderWithProviders(<StampsAlone onWizard={onWizard} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
+    return { onWizard, dialog: within(screen.getByRole('dialog')) };
+  }
+
+  it('opens from Next while the wallet is all that keeps the batch from being bought, and comes back to the confirm', async () => {
+    serve();
+    const { onWizard, dialog } = await openBuyNew();
+    // Depth 22 for 30 days is 5.218 xBZZ, more than the 5 the wallet holds.
+    fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
+    fireEvent.click(dialog.getByRole('button', { name: /^Next/ }));
+
+    expect(onWizard).toHaveBeenCalledTimes(1);
+    const request = onWizard.mock.calls[0]?.[0];
+    expect(request?.action).toBe('Buy');
+    // The batch's cost plus 10% of it, less the 5 xBZZ the wallet holds, rounded up.
+    expect([...(request?.needs.values() ?? [])]).toEqual([{ fundPlur: xbzzPlur('0.741'), noGas: false }]);
+    expect(screen.queryByRole('dialog', { name: 'Buy this batch?' })).not.toBeInTheDocument();
+
+    act(() => request?.proceed());
+    expect(await screen.findByRole('dialog', { name: 'Buy this batch?' })).toBeInTheDocument();
+  });
+
+  it('keeps Next off for any other problem, the wallet short as well', async () => {
+    serve();
+    const { onWizard, dialog } = await openBuyNew();
+    fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Days' }), { target: { value: '1' } });
+
+    expect(dialog.getByText(BUY_DAYS_PROBLEM)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: /^Next/ })).toBeDisabled();
+    expect(onWizard).not.toHaveBeenCalled();
   });
 });

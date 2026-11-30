@@ -4,17 +4,24 @@ import {
   checkSend,
   fundAll,
   fundFocus,
+  FUND_PRICE_MARGIN_PERCENT,
+  fundingOnly,
   fundNeeds,
+  fundWithMargin,
   GAS_XDAI,
   hasDrafts,
+  marginFills,
+  marginLine,
+  marginNodes,
   nodeCaption,
   nodeGroups,
   nodeName,
   txUrl,
   unconfirmedNodes,
   EXPLORER_TX_URL,
+  type FundNeed,
 } from '../components/funding/balance';
-import { draft, makeNode, makeView, WALLET } from './fundingFixtures';
+import { draft, makeNode, makeView, WALLET, xbzz } from './fundingFixtures';
 
 describe('the nodes, grouped', () => {
   it('puts the catalogue node in a group of its own on top, then each stage in the order the admin answers', () => {
@@ -258,6 +265,84 @@ describe('what Fund all of the Stamps or the Chequebooks tab enters', () => {
       kind: 'xdai',
     });
     expect(fundFocus(new Map())).toBeNull();
+  });
+});
+
+describe('the price margin of a stamp operation', () => {
+  it('is 10% of the cost', () => {
+    expect(FUND_PRICE_MARGIN_PERCENT).toBe(10);
+  });
+
+  it('brings a short node to the cost plus 10% of it, rounded up to three decimals', () => {
+    // A 5.21838526464 xBZZ top-up on a node holding 5: 5.740223791104 less 5, rounded up.
+    expect(fundWithMargin(xbzz('5.21838526464'), xbzz('0.21838526464'))).toBe(xbzz('0.741'));
+    // 10% of the cost, not of the shortfall: a node 0.001 short of a 2 xBZZ cost is funded with 0.201.
+    expect(fundWithMargin(xbzz('2'), xbzz('0.001'))).toBe(xbzz('0.201'));
+    // A margin of a whole PLUR at least, rounded up like the rest.
+    expect(fundWithMargin('1', '1')).toBe(xbzz('0.001'));
+  });
+
+  it('asks for nothing from a node that holds the cost, even under the cost plus the margin', () => {
+    expect(fundWithMargin(xbzz('5'), null)).toBeNull();
+  });
+});
+
+describe('whether only funding keeps an operation from being asked for', () => {
+  const short: FundNeed = { fundPlur: xbzz('0.741'), noGas: false };
+  const noGas: FundNeed = { fundPlur: null, noGas: true };
+  const fine: FundNeed = { fundPlur: null, noGas: false };
+
+  it('is so when each problem is one of the ledgers says a node is short of xBZZ or holds no xDAI', () => {
+    const ledgers = new Map<string, FundNeed>([
+      ['a', short],
+      ['b', { fundPlur: xbzz('1'), noGas: true }],
+      ['c', fine],
+    ]);
+    expect(fundingOnly(['a is short', 'b is short', 'b has no xDAI'], ledgers)).toBe(true);
+    expect(fundingOnly(['b has no xDAI'], new Map([['b', noGas]]))).toBe(true);
+  });
+
+  it('is not so with any other problem, or with none', () => {
+    const ledgers = new Map([['a', short]]);
+    expect(fundingOnly(['The days are not a number.', 'a is short'], ledgers)).toBe(false);
+    expect(fundingOnly([], new Map([['c', fine]]))).toBe(false);
+    expect(fundingOnly(['Tick a batch to top it up.'], new Map())).toBe(false);
+  });
+});
+
+describe('the Balance tab’s line on the margin', () => {
+  const needs = new Map([
+    ['stage-1:bee', { fundPlur: xbzz('0.741'), noGas: false }],
+    ['stage-2:360p', { fundPlur: null, noGas: true }],
+  ]);
+
+  it('keeps the xBZZ fields Fund all filled in with the margin, and drops them on a fill without it', () => {
+    const fills = marginFills(new Map(), needs, true);
+    expect([...fills]).toEqual([['stage-1:bee', '0.741']]);
+    expect([...marginFills(fills, needs, false)]).toEqual([]);
+    // A fill of other nodes keeps these.
+    expect([...marginFills(fills, new Map([['catalogue:bee', { fundPlur: xbzz('1'), noGas: false }]]), false)]).toEqual(
+      [['stage-1:bee', '0.741']],
+    );
+  });
+
+  it('names the nodes whose field still holds that amount', () => {
+    const fills = new Map([
+      ['stage-1:bee', '0.741'],
+      ['stage-2:360p', '1.2'],
+    ]);
+    expect(marginNodes({ 'stage-1:bee': draft('', '0.741'), 'stage-2:360p': draft('', '2') }, fills)).toEqual([
+      'stage-1:bee',
+    ]);
+    expect(marginNodes({}, fills)).toEqual([]);
+  });
+
+  it('says so of one node, two, or more', () => {
+    expect(marginLine(['a'])).toBe('The xBZZ filled in for a includes a 10% margin for price moves.');
+    expect(marginLine(['a', 'b'])).toBe('The xBZZ filled in for a and b includes a 10% margin for price moves.');
+    expect(marginLine(['a', 'b', 'c'])).toBe(
+      'The xBZZ filled in for a, b and c includes a 10% margin for price moves.',
+    );
   });
 });
 
