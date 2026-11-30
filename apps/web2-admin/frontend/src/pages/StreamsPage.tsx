@@ -24,6 +24,7 @@ import EditIcon from '@mui/icons-material/Edit';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import ImageNotSupportedOutlinedIcon from '@mui/icons-material/ImageNotSupportedOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import UploadIcon from '@mui/icons-material/Upload';
 import type { CatalogueWriteStatus, StageSummary, Stream } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../api';
@@ -36,6 +37,8 @@ import { useSnackbar } from '../components/Snackbar';
 import { RecordingCheckPanel, RecordingMark } from '../components/recordings/RecordingCheckPanel';
 import { CatalogueWriteBanner } from '../components/stages/CatalogueWriteBanner';
 import { unknownStageLabel } from '../components/stages/StageField';
+import { useImport } from '../components/upload/ImportProvider';
+import { UPLOAD_ENTRY_LABEL } from '../components/upload/uploadText';
 import { isLiveTest, TestLiveMark, TestMark, useLiveClock } from '../components/testStreams/TestStreamMarks';
 
 /** The filter's two values that are not a stage id. */
@@ -119,6 +122,7 @@ export function StreamsPage() {
   const [now, setNow] = useState(() => Date.now());
   // The time each live test has run, worked out again while one is live.
   const liveClock = useLiveClock(streams?.some(isLiveTest) ?? false);
+  const { current: upload, openPanel: openUpload } = useImport();
 
   const load = useCallback(() => {
     setError(null);
@@ -165,6 +169,12 @@ export function StreamsPage() {
 
   useEffect(load, [load]);
 
+  // An upload started from here makes a stream, and one that finishes gives it a recording: the list shows both.
+  const uploadMark = upload ? `${upload.id}@${upload.state === 'done' ? 'done' : 'on'}` : null;
+  useEffect(() => {
+    if (uploadMark !== null) load();
+  }, [uploadMark, load]);
+
   const confirmDelete = async () => {
     if (!toDelete) return;
     setDeleting(true);
@@ -192,6 +202,10 @@ export function StreamsPage() {
             <RefreshIcon />
           </IconButton>
         </Tooltip>
+        {/* A video file becomes a new upload stream, a draft whose recording the file is. */}
+        <Button variant="outlined" startIcon={<UploadIcon />} onClick={() => openUpload(null)}>
+          {UPLOAD_ENTRY_LABEL}
+        </Button>
         {/* Create New Stream makes a test stream too, with its Test stream box. */}
         <Button variant="contained" startIcon={<AddIcon />} onClick={() => navigate('/create')}>
           Create New Stream

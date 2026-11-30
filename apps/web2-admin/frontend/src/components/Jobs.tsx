@@ -1,8 +1,9 @@
-import { EXPORT_ACTIVE_STATES, exportFilePath } from '@streaming-monorepo/web2-admin-common';
+import { EXPORT_ACTIVE_STATES, exportFilePath, importHoldsPlace } from '@streaming-monorepo/web2-admin-common';
 import ArchiveIcon from '@mui/icons-material/Archive';
 import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
 import SaveAltIcon from '@mui/icons-material/SaveAlt';
+import UploadIcon from '@mui/icons-material/Upload';
 import { Badge, Box, IconButton, LinearProgress, Typography, useMediaQuery, type Theme } from '@mui/material';
 import type { MouseEvent, ReactNode } from 'react';
 
@@ -18,29 +19,46 @@ import {
 import { ExportProvider, useExport } from './export/ExportProvider';
 import { needsDecision, outdatedLine, percentRead, widgetLine } from './export/exportText';
 import { useSnackbar } from './Snackbar';
+import { ImportProvider, useImport } from './upload/ImportProvider';
+import {
+  importNeedsDecision,
+  importWidgetLine,
+  isProcessing,
+  percentReceived,
+  processingPercent,
+  waitingFor,
+} from './upload/uploadText';
 
-/** The export and the archive on the server, which every page and every signed-in user shares. */
+/** The export, the archive and the upload on the server, which every page and every signed-in user shares. */
 export function JobProviders({ children }: { children: ReactNode }) {
   return (
     <ExportProvider>
-      <ArchiveProvider>{children}</ArchiveProvider>
+      <ArchiveProvider>
+        <ImportProvider>{children}</ImportProvider>
+      </ArchiveProvider>
     </ExportProvider>
   );
 }
 
 /**
- * The jobs on the server as indicators in the header of every page, for every signed-in user: the export's and the
- * archive's, side by side. The one that holds the place a job has comes first, so a running archive shows before a
+ * The jobs on the server as indicators in the header of every page, for every signed-in user: the export's, the
+ * archive's and the upload's, side by side. The one that holds the place a job has comes first, so a running archive shows before a
  * kept export file, and a running export before an archive a user paused. Below `sm` each is its icon, with its close
  * button once the job is done.
  */
 export function JobIndicators() {
   const { current: archive } = useArchive();
+  const { current: upload } = useImport();
   const narrow = useMediaQuery((theme: Theme) => theme.breakpoints.down('sm'), { noSsr: true });
+  const exportIndicator = <ExportIndicator key="export" narrow={narrow} />;
+  const archiveIndicator = <ArchiveIndicator key="archive" narrow={narrow} />;
+  const uploadIndicator = <UploadIndicator key="upload" narrow={narrow} />;
   const indicators =
-    archive !== null && archive.holdsPlace
-      ? [<ArchiveIndicator key="archive" narrow={narrow} />, <ExportIndicator key="export" narrow={narrow} />]
-      : [<ExportIndicator key="export" narrow={narrow} />, <ArchiveIndicator key="archive" narrow={narrow} />];
+    upload !== null && importHoldsPlace(upload.state)
+      ? [uploadIndicator, exportIndicator, archiveIndicator]
+      : archive !== null && archive.holdsPlace
+        ? [archiveIndicator, exportIndicator, uploadIndicator]
+        : [exportIndicator, archiveIndicator, uploadIndicator];
   return (
     <Box
       sx={{
@@ -135,12 +153,51 @@ function ArchiveIndicator({ narrow }: { narrow: boolean }) {
   );
 }
 
+/** The upload's indicator: its stream and file, how far it is, and once done, close. */
+function UploadIndicator({ narrow }: { narrow: boolean }) {
+  const { current, sending, followPanel, dismiss } = useImport();
+  const snackbar = useSnackbar();
+  if (!current) return null;
+  if (current.state === 'done' && current.dismissed) return null;
+  const done = current.state === 'done';
+  const mine = sending !== null && sending.importId === current.id ? sending : null;
+  const received = mine ? Math.max(mine.bytesReceived, current.bytesReceived) : current.bytesReceived;
+  const waiting = mine ? null : waitingFor(current, Date.now());
+
+  return (
+    <JobIndicator
+      job="upload"
+      Icon={UploadIcon}
+      tone={importNeedsDecision(current) ? 'warning' : done ? 'success' : 'primary'}
+      name={`${current.streamTitle} · ${current.file.fileName}`}
+      line={importWidgetLine(current, received, waiting)}
+      lineWarning={waiting !== null}
+      progress={
+        current.state === 'receiving'
+          ? percentReceived(current.file.sizeBytes, received)
+          : isProcessing(current.state)
+            ? processingPercent(current)
+            : undefined
+      }
+      narrow={narrow}
+      onOpen={followPanel}
+      onClose={
+        done
+          ? () => {
+              dismiss().catch((error: unknown) => snackbar.error(errorMessage(error, 'It could not be closed.')));
+            }
+          : undefined
+      }
+    />
+  );
+}
+
 /** Orange when the job needs a decision, green once it is done, the look's accent otherwise. */
 type Tone = 'primary' | 'warning' | 'success';
 
 interface JobIndicatorProps {
   /** The name assistive technology gives the indicator, and the job its open button names. */
-  job: 'archive' | 'export';
+  job: 'archive' | 'export' | 'upload';
   Icon: typeof ArchiveIcon;
   tone: Tone;
   /** The stream's title and the qualities: `Opening keynote · 720p`. */

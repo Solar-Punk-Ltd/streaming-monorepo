@@ -1,0 +1,598 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  IMPORT_PART_MAX_BYTES,
+  type ExportSummary,
+  type ImportActionRequest,
+  type ImportOptionsResponse,
+  type ImportQuality,
+  type ImportStartRequest,
+  type ImportSummary,
+} from '@streaming-monorepo/web2-admin-common';
+
+import { ImportOffsetError } from '../api';
+import { JobIndicators, JobProviders } from '../components/Jobs';
+import { useImport } from '../components/upload/ImportProvider';
+import { RateMeter, sendFile } from '../components/upload/sender';
+import { UploadPanel } from '../components/upload/UploadPanel';
+import { chunksEstimate, fileMismatch, PART_LATE_MS, waitingFor } from '../components/upload/uploadText';
+import { ApiError } from '../http';
+import { makeArchiveStamp, makeArchiveStamps } from './fundingFixtures';
+import { jsonError, jsonOk, makeStream, renderWithProviders, waitForPageHandedBack } from './helpers';
+
+const STREAM_ID = '3c2b1a09-8f7e-4d6c-9b5a-0f1e2d3c4b5a';
+const IMPORT_ID = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const MIB = 1024 * 1024;
+const LAST_MODIFIED = Date.parse('2026-11-20T09:00:00.000Z');
+const STAMP = makeArchiveStamp();
+
+function videoFile(name = 'talk.mp4', size = 9 * MIB, lastModified = LAST_MODIFIED): File {
+  return new File([new Uint8Array(size)], name, { type: 'video/mp4', lastModified });
+}
+
+function makeImport(overrides: Partial<ImportSummary> = {}): ImportSummary {
+  return {
+    id: IMPORT_ID,
+    streamId: STREAM_ID,
+    streamTitle: 'Workshop recording',
+    file: { fileName: 'talk.mp4', sizeBytes: 9 * MIB, lastModified: LAST_MODIFIED },
+    batchId: STAMP.batchId,
+    batchLabel: 'Talks',
+    state: 'receiving',
+    pauseReason: null,
+    pauseMessage: null,
+    pausedAt: null,
+    pausedIn: null,
+    bytesReceived: 0,
+    lastPartAt: null,
+    receivingBytesPerSecond: null,
+    check: null,
+    qualities: [],
+    startedBy: 'admin',
+    startedByYou: true,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    dismissed: false,
+    actions: ['pause', 'replace_file', 'cancel'],
+    ...overrides,
+  };
+}
+
+function quality(overrides: Partial<ImportQuality>): ImportQuality {
+  return {
+    name: 'source',
+    label: null,
+    by: null,
+    width: 1920,
+    height: 1080,
+    state: 'waiting',
+    preparedSeconds: 600,
+    segmentsTotal: 300,
+    segmentsWritten: 0,
+    bytes: 375_000_000,
+    chunksPosted: 0,
+    chunksSynced: 0,
+    ...overrides,
+  };
+}
+
+function makeOptions(overrides: Partial<ImportOptionsResponse> = {}): ImportOptionsResponse {
+  return {
+    streamId: STREAM_ID,
+    title: 'Workshop recording',
+    refusal: null,
+    current: null,
+    maxBytes: 20_000_000_000,
+    partMaxBytes: IMPORT_PART_MAX_BYTES,
+    qualities: [
+      { name: 'source', label: 'The file’s own quality', required: true },
+      { name: '1080p', label: '1080p', required: false },
+      { name: '720p', label: '720p', required: false },
+      { name: '480p', label: '480p', required: false },
+      { name: '360p', label: '360p', required: false },
+    ],
+    replacesExport: false,
+    ...overrides,
+  };
+}
+
+function makeExport(overrides: Partial<ExportSummary> = {}): ExportSummary {
+  return {
+    id: '0f1e2d3c-4b5a-4968-8776-655443322110',
+    streamId: 'another-stream',
+    streamTitle: 'Opening keynote',
+    rendition: '720p',
+    quality: '720p',
+    state: 'reading',
+    pauseReason: null,
+    pauseMessage: null,
+    pausedAt: null,
+    segmentsTotal: 100,
+    segmentsRead: 25,
+    segmentsMissing: 0,
+    bytesRead: 250_000_000,
+    estimatedBytes: 1_000_000_000,
+    durationSeconds: 200,
+    fileName: null,
+    sizeBytes: null,
+    partial: false,
+    startedBy: 'other-operator',
+    startedByYou: false,
+    startedAt: '2026-11-10T10:00:00.000Z',
+    finishedAt: null,
+    dismissed: false,
+    actions: ['pause', 'cancel'],
+    ...overrides,
+  };
+}
+
+/**
+ * The admin's API as the upload sees it, held in memory: the import, the export and no archive, the stamps, an
+ * upload stream's options. Parts land at the offset the server holds and nowhere else. With `holdParts`, a part
+ * waits until the console aborts it, as one on a slow line does.
+ */
+interface FakeApi {
+  current: ImportSummary | null;
+  exported: ExportSummary | null;
+  options: ImportOptionsResponse;
+  holdParts: boolean;
+  created: unknown[];
+  started: ImportStartRequest[];
+  parts: { offset: number; size: number }[];
+  /** Every offset a part was sent at, the refused ones too. */
+  tried: number[];
+  aborted: number;
+  actions: ImportActionRequest[];
+}
+
+function installApi(overrides: Partial<FakeApi> = {}): FakeApi {
+  const api: FakeApi = {
+    current: null,
+    exported: null,
+    options: makeOptions(),
+    holdParts: false,
+    created: [],
+    started: [],
+    parts: [],
+    tried: [],
+    aborted: 0,
+    actions: [],
+    ...overrides,
+  };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://admin.test');
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const path = url.pathname;
+    const body = () => JSON.parse(String(init?.body ?? '{}')) as unknown;
+
+    if (path === '/api/import' && method === 'GET') return jsonOk({ import: api.current });
+    if (path === '/api/export' && method === 'GET') return jsonOk({ export: api.exported });
+    if (path === '/api/archive' && method === 'GET') return jsonOk({ archive: null });
+    if (path === '/api/archive/stamps' && method === 'GET') return jsonOk(makeArchiveStamps({ stamps: [STAMP] }));
+    if (path === '/api/streams/upload' && method === 'POST') {
+      api.created.push(body());
+      return jsonOk(makeStream({ id: STREAM_ID, title: 'Workshop recording' }), 201);
+    }
+    if (path === `/api/streams/${STREAM_ID}/import` && method === 'GET') return jsonOk(api.options);
+    if (path === `/api/streams/${STREAM_ID}/import` && method === 'POST') {
+      const start = body() as ImportStartRequest;
+      api.started.push(start);
+      api.current = makeImport({ file: start.file, batchId: start.batchId });
+      return jsonOk(api.current, 201);
+    }
+    if (path === `/api/import/${IMPORT_ID}/file` && method === 'PUT') {
+      const offset = Number(url.searchParams.get('offset'));
+      const part = init?.body as Blob;
+      api.tried.push(offset);
+      if (api.holdParts) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            api.aborted += 1;
+            reject(new DOMException('The part was aborted.', 'AbortError'));
+          });
+        });
+      }
+      const current = api.current!;
+      if (current.state !== 'receiving') {
+        return jsonError(409, { error: 'import_refused', problem: 'not_now', message: 'Not taking its file now.' });
+      }
+      if (offset !== current.bytesReceived) {
+        return jsonError(409, { error: 'import_offset', bytesReceived: current.bytesReceived });
+      }
+      api.parts.push({ offset, size: part.size });
+      const bytesReceived = offset + part.size;
+      const whole = bytesReceived >= current.file.sizeBytes;
+      api.current = { ...current, bytesReceived, state: whole ? 'checking' : 'receiving' };
+      return jsonOk({ bytesReceived });
+    }
+    if (path === `/api/import/${IMPORT_ID}/actions` && method === 'POST') {
+      const request = body() as ImportActionRequest;
+      api.actions.push(request);
+      const current = api.current!;
+      if (request.action === 'pause') {
+        api.current = {
+          ...current,
+          state: 'paused',
+          pauseReason: 'user',
+          pausedIn: 'receiving',
+          actions: ['resume', 'cancel'],
+        };
+      }
+      if (request.action === 'replace_file') {
+        api.current = { ...current, file: request.file, bytesReceived: 0, state: 'receiving', pauseReason: null };
+      }
+      if (request.action === 'cancel') api.current = null;
+      return jsonOk({ import: api.current });
+    }
+    throw new Error(`unmocked request: ${method} ${path}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return api;
+}
+
+/** Opens the panel as the Streams page and an upload stream's page do. */
+function Openers() {
+  const { openPanel } = useImport();
+  return (
+    <>
+      <button type="button" onClick={() => openPanel(null)}>
+        open a new upload
+      </button>
+      <button type="button" onClick={() => openPanel(STREAM_ID)}>
+        open the stream upload
+      </button>
+    </>
+  );
+}
+
+function renderConsole() {
+  return renderWithProviders(
+    <JobProviders>
+      <Openers />
+      <JobIndicators />
+      <UploadPanel />
+    </JobProviders>,
+  );
+}
+
+/** Opens the panel for the upload stream, picks the file and waits until Start can be pressed. */
+async function startIntoStream(file = videoFile()) {
+  fireEvent.click(screen.getByRole('button', { name: 'open the stream upload' }));
+  const start = await screen.findByRole('dialog', { name: 'Upload into “Workshop recording”' });
+  fireEvent.change(within(start).getByLabelText('video file'), { target: { files: [file] } });
+  await waitFor(() => expect(within(start).getByRole('button', { name: 'Start upload' })).toBeEnabled());
+  return start;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('sending the file in parts', () => {
+  const quiet = () => undefined;
+
+  it('sends each part at the offset the server holds, from where it holds the file', async () => {
+    const offsets: number[] = [];
+    const sendPart = vi.fn(async (_id: string, offset: number, part: Blob) => {
+      offsets.push(offset);
+      return offset + part.size;
+    });
+    const stop = await sendFile({
+      importId: IMPORT_ID,
+      file: new Blob([new Uint8Array(25)]),
+      from: 5,
+      partBytes: 10,
+      signal: new AbortController().signal,
+      onProgress: quiet,
+      sendPart,
+    });
+    expect(stop).toBeNull();
+    expect(offsets).toEqual([5, 15]);
+  });
+
+  it('goes on from the offset a refused part names, as the server holds the file', async () => {
+    const offsets: number[] = [];
+    const sendPart = vi.fn(async (_id: string, offset: number, part: Blob) => {
+      offsets.push(offset);
+      if (offsets.length === 1) throw new ImportOffsetError(12);
+      return offset + part.size;
+    });
+    await sendFile({
+      importId: IMPORT_ID,
+      file: new Blob([new Uint8Array(30)]),
+      from: 0,
+      partBytes: 10,
+      signal: new AbortController().signal,
+      onProgress: quiet,
+      sendPart,
+    });
+    expect(offsets).toEqual([0, 12, 22]);
+  });
+
+  it('tries a part the network lost again, and gives up after the waits', async () => {
+    const sleep = vi.fn(async () => undefined);
+    let fails = 1;
+    const flaky = vi.fn(async (_id: string, offset: number, part: Blob) => {
+      if (fails-- > 0) throw new TypeError('Failed to fetch');
+      return offset + part.size;
+    });
+    const options = {
+      importId: IMPORT_ID,
+      file: new Blob([new Uint8Array(10)]),
+      from: 0,
+      partBytes: 10,
+      signal: new AbortController().signal,
+      onProgress: quiet,
+      sleep,
+      retryWaits: [1, 2, 3],
+    };
+    expect(await sendFile({ ...options, sendPart: flaky })).toBeNull();
+    expect(flaky).toHaveBeenCalledTimes(2);
+
+    const down = vi.fn(async (): Promise<number> => {
+      throw new TypeError('Failed to fetch');
+    });
+    sleep.mockClear();
+    expect(await sendFile({ ...options, sendPart: down })).toEqual({ kind: 'failed', message: 'Failed to fetch' });
+    expect(sleep).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops at once on a part the server refuses, and quietly when aborted', async () => {
+    const refused = vi.fn(async (): Promise<number> => {
+      throw new ApiError('The upload is not taking its file now.', 'import_refused', 409);
+    });
+    const base = {
+      importId: IMPORT_ID,
+      file: new Blob([new Uint8Array(20)]),
+      from: 0,
+      partBytes: 10,
+      onProgress: quiet,
+    };
+    expect(await sendFile({ ...base, signal: new AbortController().signal, sendPart: refused })).toEqual({
+      kind: 'refused',
+      message: 'The upload is not taking its file now.',
+    });
+    expect(refused).toHaveBeenCalledTimes(1);
+
+    const controller = new AbortController();
+    const sendPart = vi.fn(async (_id: string, offset: number, part: Blob) => offset + part.size);
+    const stop = await sendFile({ ...base, signal: controller.signal, sendPart, onProgress: () => controller.abort() });
+    expect(stop).toEqual({ kind: 'aborted' });
+    expect(sendPart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what the panel works out', () => {
+  it('measures the rate over the last seconds', () => {
+    const meter = new RateMeter();
+    meter.add(0, 0);
+    expect(meter.rate()).toBeNull();
+    meter.add(2_000, 4_000_000);
+    expect(meter.rate()).toBe(2_000_000);
+  });
+
+  it('tells a file picked again from another one by its name, size and last change', () => {
+    const started = { fileName: 'talk.mp4', sizeBytes: 9 * MIB, lastModified: LAST_MODIFIED };
+    expect(fileMismatch(videoFile(), started)).toBeNull();
+    expect(fileMismatch(videoFile('other.mp4'), started)).toMatch(/not the file the upload started with/);
+    expect(fileMismatch(videoFile('talk.mp4', 9 * MIB, LAST_MODIFIED + 1), started)).toMatch(/not the file/);
+  });
+
+  it('says how long a receiving upload has waited for a part, once it is late', () => {
+    const now = Date.parse('2026-11-30T12:00:00.000Z');
+    const recent = new Date(now - PART_LATE_MS + 1_000).toISOString();
+    expect(waitingFor(makeImport({ lastPartAt: recent }), now)).toBeNull();
+    expect(waitingFor(makeImport({ lastPartAt: new Date(now - 180_000).toISOString() }), now)).toBe('3 min');
+    expect(waitingFor(makeImport({ state: 'checking', lastPartAt: recent }), now)).toBeNull();
+  });
+
+  it('estimates more room on the stamp for each quality added', () => {
+    const alone = chunksEstimate(1_000_000_000, ['source']);
+    expect(alone).toBeGreaterThan(1_000_000_000 / 4096);
+    expect(chunksEstimate(1_000_000_000, ['source', '720p'])).toBeGreaterThan(alone);
+  });
+});
+
+describe('the upload panel', () => {
+  it('makes an upload stream, starts the import onto the stamp and sends the file in parts', async () => {
+    const api = installApi();
+    renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'open a new upload' }));
+    const panel = await screen.findByRole('dialog', { name: 'Upload a video' });
+
+    fireEvent.change(within(panel).getByRole('textbox', { name: /Title/ }), {
+      target: { value: 'Workshop recording' },
+    });
+    fireEvent.change(within(panel).getByLabelText('video file'), { target: { files: [videoFile()] } });
+    // The 480p and the 1080p are not wanted; the file's own quality cannot be unticked.
+    fireEvent.click(within(panel).getByRole('checkbox', { name: '480p' }));
+    fireEvent.click(within(panel).getByRole('checkbox', { name: '1080p' }));
+    expect(within(panel).getByRole('checkbox', { name: 'The file’s own quality' })).toBeDisabled();
+    await waitFor(() =>
+      expect(within(panel).getByRole('combobox', { name: 'Archive stamp' })).toHaveValue(STAMP.batchId),
+    );
+    fireEvent.click(within(panel).getByRole('button', { name: 'Start upload' }));
+
+    await waitFor(() =>
+      expect(api.parts).toEqual([
+        { offset: 0, size: 8 * MIB },
+        { offset: 8 * MIB, size: MIB },
+      ]),
+    );
+    expect(api.created).toEqual([
+      { title: 'Workshop recording', description: '', scheduledStartTime: expect.any(String) },
+    ]);
+    expect(api.started).toEqual([
+      {
+        file: { fileName: 'talk.mp4', sizeBytes: 9 * MIB, lastModified: LAST_MODIFIED },
+        batchId: STAMP.batchId,
+        qualities: ['source', '720p', '360p'],
+      },
+    ]);
+    // The panel follows the import now, and the header shows it to everyone.
+    expect(await screen.findByRole('dialog', { name: '“Workshop recording”' })).toBeInTheDocument();
+    const widget = screen.getByRole('status', { name: 'upload', hidden: true });
+    expect(within(widget).getByText(/talk\.mp4/)).toBeInTheDocument();
+  });
+
+  it('says which job holds the place, and starts nothing while an export does', async () => {
+    const api = installApi({ exported: makeExport() });
+    renderConsole();
+    await screen.findByRole('status', { name: 'export' });
+    fireEvent.click(screen.getByRole('button', { name: 'open a new upload' }));
+    const panel = await screen.findByRole('dialog', { name: 'Upload a video' });
+
+    expect(
+      within(panel).getByText(/The export of “Opening keynote” \(720p\), started by other-operator/),
+    ).toBeVisible();
+    fireEvent.change(within(panel).getByRole('textbox', { name: /Title/ }), { target: { value: 'A talk' } });
+    fireEvent.change(within(panel).getByLabelText('video file'), { target: { files: [videoFile()] } });
+    await waitFor(() =>
+      expect(within(panel).getByRole('combobox', { name: 'Archive stamp' })).toHaveValue(STAMP.batchId),
+    );
+    expect(within(panel).getByRole('button', { name: 'Start upload' })).toBeDisabled();
+    expect(api.created).toEqual([]);
+  });
+
+  it('asks before a start deletes the kept export file', async () => {
+    const api = installApi({ options: makeOptions({ replacesExport: true }) });
+    renderConsole();
+    const panel = await startIntoStream();
+    expect(within(panel).getByText('Starting deletes the exported file kept on the server.')).toBeVisible();
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Start upload' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete the exported file?' });
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Keep it' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete the exported file?' })).toBeNull());
+    await waitForPageHandedBack();
+    expect(api.started).toEqual([]);
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Start upload' }));
+    const again = await screen.findByRole('dialog', { name: 'Delete the exported file?' });
+    fireEvent.click(within(again).getByRole('button', { name: 'Start upload' }));
+    await waitFor(() => expect(api.started).toHaveLength(1));
+  });
+
+  it('comes to front after a reload, and goes on from what the server holds once the same file is picked', async () => {
+    const api = installApi({ current: makeImport({ bytesReceived: 8 * MIB }) });
+    renderConsole();
+    // Nobody opened it: the upload this user started waits for its file.
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    expect(within(panel).getByText(/This tab does not hold the file/)).toBeVisible();
+
+    fireEvent.change(within(panel).getByLabelText('the same video file'), {
+      target: { files: [videoFile('other.mp4')] },
+    });
+    expect(await within(panel).findByText(/not the file the upload started with/)).toBeVisible();
+    expect(api.parts).toEqual([]);
+
+    fireEvent.change(within(panel).getByLabelText('the same video file'), { target: { files: [videoFile()] } });
+    await waitFor(() => expect(api.parts).toEqual([{ offset: 8 * MIB, size: MIB }]));
+    // Straight from the offset the server holds: nothing it holds is sent again.
+    expect(api.tried).toEqual([8 * MIB]);
+  });
+
+  it('stops sending on Pause, and the server records the pause for everyone', async () => {
+    const api = installApi({ holdParts: true });
+    renderConsole();
+    const start = await startIntoStream();
+    fireEvent.click(within(start).getByRole('button', { name: 'Start upload' }));
+
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Pause' }));
+    await waitFor(() => expect(api.actions).toEqual([{ action: 'pause' }]));
+    expect(api.aborted).toBe(1);
+    expect(await within(panel).findByRole('button', { name: 'Resume' })).toBeInTheDocument();
+  });
+
+  it('sends another file in place of one the admin cannot take, from its first byte', async () => {
+    const api = installApi({
+      current: makeImport({
+        state: 'paused',
+        pauseReason: 'file',
+        pauseMessage: 'The file is no video the admin can take: ffprobe found no picture track in it.',
+        pausedIn: 'checking',
+        bytesReceived: 9 * MIB,
+        actions: ['replace_file', 'cancel'],
+      }),
+    });
+    renderConsole();
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    expect(within(panel).getByText(/found no picture track/)).toBeVisible();
+
+    fireEvent.change(within(panel).getByLabelText('another video file'), {
+      target: { files: [videoFile('fixed.mp4', 2 * MIB)] },
+    });
+    await waitFor(() => expect(api.parts).toEqual([{ offset: 0, size: 2 * MIB }]));
+    expect(api.actions).toEqual([
+      { action: 'replace_file', file: { fileName: 'fixed.mp4', sizeBytes: 2 * MIB, lastModified: LAST_MODIFIED } },
+    ]);
+  });
+
+  it('shows another user’s upload in the header, and cancels it once confirmed', async () => {
+    const api = installApi({
+      current: makeImport({
+        startedBy: 'other-operator',
+        startedByYou: false,
+        bytesReceived: 2_359_296,
+        receivingBytesPerSecond: 1_000_000,
+        lastPartAt: new Date().toISOString(),
+      }),
+    });
+    renderConsole();
+    const widget = await screen.findByRole('status', { name: 'upload' });
+    expect(within(widget).getByText('25% uploaded')).toBeVisible();
+
+    fireEvent.click(within(widget).getByRole('button', { name: 'open the upload' }));
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    expect(within(panel).getByText(/other-operator’s browser sends the file/)).toBeVisible();
+    expect(within(panel).getByText(/1 MB\/s · about 8 s left/)).toBeVisible();
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cancel upload' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Cancel the upload?' });
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel upload' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cancel the upload?' })).toBeNull());
+    await waitForPageHandedBack();
+    expect(api.actions).toEqual([{ action: 'cancel' }]);
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'upload' })).toBeNull());
+  });
+
+  it('shows the server’s processing, quality by quality', async () => {
+    installApi({
+      current: makeImport({
+        state: 'writing',
+        bytesReceived: 9 * MIB,
+        startedByYou: false,
+        startedBy: 'other-operator',
+        actions: ['pause', 'cancel'],
+        check: {
+          container: 'mov,mp4,m4a,3gp,3g2,mj2',
+          videoCodec: 'hevc',
+          audioCodec: 'aac',
+          width: 1920,
+          height: 1080,
+          durationSeconds: 600,
+          rotation: 0,
+          frameRate: 30,
+          bitrate: 5_000_000,
+          transcodeReason: 'its video is HEVC, which not every browser plays.',
+        },
+        qualities: [
+          quality({ name: 'source', label: '1080p', by: 'transcode', state: 'writing', segmentsWritten: 150 }),
+          quality({ name: '360p', label: '360p', by: 'transcode', state: 'waiting', segmentsTotal: null }),
+        ],
+      }),
+    });
+    renderConsole();
+    const widget = await screen.findByRole('status', { name: 'upload' });
+    // The source is prepared and half written, the 360p not begun: each counts its preparing, writing and syncing.
+    expect(within(widget).getByText('Processing, 25%')).toBeVisible();
+
+    fireEvent.click(within(widget).getByRole('button', { name: 'open the upload' }));
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    const steps = within(panel).getByRole('list', { name: 'processing steps' });
+    expect(within(steps).getByText(/re-encoded, writing to Swarm, 150 of 300 segments/)).toBeVisible();
+    expect(within(steps).getByText('360p')).toBeVisible();
+    expect(within(panel).getByText(/re-encoded: its video is HEVC/)).toBeVisible();
+  });
+});
