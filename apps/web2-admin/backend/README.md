@@ -2270,7 +2270,9 @@ user decides.
 | `problem`    | anything else, in the message: ffmpeg failed, a quality came out with another number of segments, a tag that stopped moving | resume, cancel                    |
 
 **Use another stamp** writes the whole recording onto it, every quality from
-its first segment, with the file still in the buffer. **Cancel** deletes the
+its first segment, with the file still in the buffer. It starts again at the
+check, which holds the new stamp's room against the whole recording before
+anything is posted onto it. **Cancel** deletes the
 import's row and its buffer; the chunks already posted stay on the stamp for
 the stamp's life, and the stream takes a new upload. A restart carries on with
 an import left working, after the last segment in its ledger.

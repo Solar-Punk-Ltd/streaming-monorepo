@@ -48,7 +48,6 @@ import type {
   ImportRow,
   ImportStore,
   ImportView,
-  ImportWorkingState,
 } from './ImportStore.js';
 import { planRung } from './plan.js';
 import { judgeUpload } from './probe.js';
@@ -536,10 +535,10 @@ export class ImportService {
         }
         await this.stopJob(importId);
         // The whole recording goes onto the one stamp: every quality from its first segment, the file still in the
-        // buffer. A pause in the check goes back to the check, which sizes the new stamp; any later one to the cut.
+        // buffer. It goes back to the check wherever it paused, so the new stamp's room is held against the whole
+        // recording before anything is posted onto it.
         await this.store.changeStamp(importId, batchId);
-        const to: ImportWorkingState = view.paused_in === 'checking' ? 'checking' : 'preparing';
-        if (!(await this.store.resume(importId, to))) throw notNow();
+        if (!(await this.store.resume(importId, 'checking'))) throw notNow();
         await this.clearCuts(importId);
         logger.info(
           `[Import] ${describeActor(actor)} moved the upload of "${view.stream_title}" onto stamp ${batchId.slice(0, 8)}…`,
