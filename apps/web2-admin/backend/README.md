@@ -2320,6 +2320,17 @@ line or audit row holds a secret: the view says a channel is saved, and a failur
 `kept`, `notification.channel.enabled` with the switch, `notification.channel.remove`, and `notification.channel.test`
 with whether it went out and why not. A refusal is not audited, and neither is the removal of a channel never saved.
 
+Every notice the admin tries on a channel is recorded in `notification_sends` (migration 037), through
+`SentNoticeRepository`, and the Funding page's History tab reads it
+([docs/architecture/funding-history.md](../../../docs/architecture/funding-history.md), "Notices"). A notice has one row
+on a channel: its title and text as the channel was last handed them, what it tells of, when it was raised, `sent` once
+the channel took it or `failed` with the reason of its last try, how many times the channel was tried, and the first and
+the last try. The notification dispatcher records a try where it tries a channel: in `notify` for each channel that is
+on, and for a waiting notice tried again, whose text starts with the line that says when it was raised. A failed try
+counts on the channel's latest row when that row failed and tells of the same subjects, in any order, and a taken one
+turns that row `sent`. Any other try makes a row, so a notice sent again after its channel took it, as a daily repeat
+is, makes a new one. A try that cannot be recorded is logged and stops no send. A test notice is in the audit log alone.
+
 ## Migrations
 
 The schema is the files in `src/migrations/`, named `NNN_name.sql`. They are

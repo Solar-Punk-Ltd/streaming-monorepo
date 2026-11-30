@@ -57,6 +57,7 @@ import { channelSecretKeyFrom } from './domain/notifications/channelSecrets.js';
 import { NotificationDispatcher } from './domain/notifications/NotificationDispatcher.js';
 import { NotificationRepository } from './domain/notifications/NotificationRepository.js';
 import { NotificationService } from './domain/notifications/NotificationService.js';
+import { SentNoticeRepository } from './domain/notifications/SentNoticeRepository.js';
 import { PostgresAuditLog } from './domain/PostgresAuditLog.js';
 import { PublishService } from './domain/PublishService.js';
 import { createRecordings, type RecordingCheckService } from './domain/recordings/index.js';
@@ -383,6 +384,8 @@ async function main(): Promise<void> {
   batchPurchases.boot();
   // The admin's notification channels, set on the Notifications page, and the notices that wait for one.
   const notificationStore = new NotificationRepository(database.pool);
+  // The record of every notice tried on a channel, which the Funding page's History tab reads.
+  const sentNotices = new SentNoticeRepository(database.pool);
   // Stamp auto top-up's settings, marks and pauses, and what its three jobs keep between their runs.
   const autoTopUpStore = new StampAutoTopUpRepository(database.pool);
   // A channel's secret is sealed under a key derived from BRAND_WALLET_SECRET: without that secret no channel can be
@@ -425,7 +428,13 @@ async function main(): Promise<void> {
     jobs: [
       new AutoTopUpAlertJob(
         autoTopUpStore,
-        new NotificationDispatcher({ store: notificationStore, key: channelSecretKey, channelFrom, logger }),
+        new NotificationDispatcher({
+          store: notificationStore,
+          key: channelSecretKey,
+          channelFrom,
+          logger,
+          sent: sentNotices,
+        }),
         logger,
       ),
       new AutoTopUpWalletJob({ funding: fundingService, store: autoTopUpStore }),
