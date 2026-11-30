@@ -46,7 +46,9 @@ its own.
 
 - **Result** picks among Pending, Done, Failed and Unknown.
 - **From** and **To** bound the lines by their moment.
-- **Order** is by a line's moment: the newest first, or the oldest first.
+- **Order** is by a line's moment: the newest first, or the oldest first. Lines of one moment, to
+  the millisecond, follow their ids as text. A notice line's id is `notice:` and its row's number
+  padded with zeros to 19 digits, so the notices of one moment keep their own order among the rest.
 - A page holds 50 lines, and the tab reads the page after it on demand. A line that arrives while
   you page shows on the first page of the next read.
 
