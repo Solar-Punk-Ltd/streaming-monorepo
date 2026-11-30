@@ -68,6 +68,9 @@ same next index. So the writing is split:
 - **The uploader is the only writer of each stream's feeds.** Each stage signs with a key of its own,
   and a stream takes its stage's address as its owner, so the owner on the catalogue entry is the
   owner of the feeds the viewer plays. The admin holds no stage's key.
+- **The admin writes an uploaded video.** A video a user uploads has no stage, and the admin writes
+  its segments and playlists itself, signed with the brand key
+  ([vod-upload.md](vod-upload.md)).
 - **The uploader reports, the admin rewrites the entry.** A state report moves the stream to live
   or recorded, and the admin writes that onto the stream's catalogue entry. With an adaptive bitrate
   ladder, the stream's topic is the topic of the master playlist, each rung's feed topic is derived
@@ -91,8 +94,9 @@ and the settings.
   so it carries no Bee address of its own.
 - **One export at a time, for the whole admin.** One node reads it, and a second export would only
   halve the speed of both. While one is reading, paused or waiting, nobody can start another, and
-  every signed-in user sees it in the header of every page. An archive takes the
-  same place, so neither starts while the other holds it ([Archiving a recording](#archiving-a-recording)).
+  every signed-in user sees it in the header of every page. An archive and an import take the
+  same place, so none starts while another holds it ([Archiving a recording](#archiving-a-recording),
+  [vod-upload.md](vod-upload.md#one-place-one-buffer)).
   A finished export's panel offers "Archive this quality", since the recording is on the node then.
 - **The last file is kept.** The finished MP4 stays until it is cleared or the next export starts
   and replaces it, so saving it again costs no Swarm read. Its stream's page shows it above the OBS
@@ -266,7 +270,7 @@ The dialog works like this:
 
 ### The job
 
-One job exists at a time for the whole admin, an export or an archive. An archive is started from
+One job exists at a time for the whole admin, an export, an archive or an import. An archive is started from
 the stream's page, from the Archive page, or from the download panel's finished export, where the
 recording is already on the node and every chunk of it is readable. A further copy of an archived
 quality is started from the Archive page alone
@@ -298,8 +302,8 @@ who started it.
 
 Chunks already copied stay on Swarm whatever the user chooses, and the quality shows as partial.
 
-- **One place for a job.** The export and the archive take one shared lock at start, check that the
-  other holds no place, then begin. A kept export file holds none. An archive that a user paused,
+- **One place for a job.** The export, the archive and the import take one shared lock at start, check that
+  no other holds the place, then begin. A kept export file holds none. An archive that a user paused,
   or that waits for the user's confirm of a purchase, gives its place up, so an export can run
   meanwhile, and it resumes from its ledger once the place is free. Any other pause keeps the place.
   The widget shows the running job, and a paused archive beside it.

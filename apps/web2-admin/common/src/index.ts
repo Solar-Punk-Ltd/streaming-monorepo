@@ -6,6 +6,7 @@ export * from './batchPurchase.js';
 export * from './chequebookPlan.js';
 export * from './funding.js';
 export * from './export.js';
+export * from './import.js';
 export * from './ingest.js';
 export * from './lostRecordings.js';
 export * from './notifications.js';

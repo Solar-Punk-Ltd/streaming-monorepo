@@ -1,14 +1,18 @@
 /**
- * The one place a job has, for the whole admin: an export and an archive never run together, since both read through
- * the one catalogue node. Each takes the same transaction-scoped advisory lock when it starts, or takes the place
- * again, and looks at the other's table under it. `docs/architecture/web2-admin.md`, "The job".
+ * The one place a job has, for the whole admin: an export, an archive and an import never run together, since all
+ * three work through the one catalogue node, and the export and the import share one buffer on the disk. Each takes
+ * the same transaction-scoped advisory lock when it starts, or takes the place again, and looks at the others' tables
+ * under it. `docs/architecture/web2-admin.md`, "The job", and `docs/architecture/vod-upload.md`, "One place, one
+ * buffer".
  *
  * - An export holds the place in every state but `done`; a kept export file holds none.
  * - An archive holds it unless it is `done`, waiting for a user to confirm a purchase, or paused by a user
  *   (`archiveHoldsPlace` of the admin's common types, which this SQL repeats).
+ * - An import holds it in every state but `done` (`importHoldsPlace`), a user's pause included: its file stays in
+ *   the buffer.
  */
 
-/** The advisory lock both take: `JOBS` in ASCII. */
+/** The advisory lock all three take: `JOBS` in ASCII. */
 export const JOB_PLACE_LOCK = 0x4a4f4253;
 
 export const TAKE_JOB_PLACE_LOCK_SQL = `SELECT pg_advisory_xact_lock(${JOB_PLACE_LOCK})`;
@@ -27,4 +31,15 @@ export const ARCHIVE_HOLDS_PLACE_SQL = `SELECT 1 FROM archive_jobs
  */
 export interface ArchivePlace {
   archiveHoldingPlace(): Promise<string | null>;
+}
+
+/** A row when an import holds the place. */
+export const IMPORT_HOLDS_PLACE_SQL = `SELECT 1 FROM stream_imports WHERE state <> 'done' LIMIT 1`;
+
+/**
+ * What an export and an archive ask before they start: whether an import holds the place, and the sentence that says
+ * which. The import's service answers it; null when none does.
+ */
+export interface ImportPlace {
+  importHoldingPlace(): Promise<string | null>;
 }
