@@ -226,20 +226,19 @@ export function fileMismatch(file: File, started: ImportFile): string | null {
 }
 
 /**
- * An upper bound of the chunks the picked qualities take on a stamp, before the file is checked. The file's own
- * quality is the file's size. A lower rung is guessed from the rungs' bitrates against the tallest rung's, as if the
- * file were at the tallest rung's bitrate: a guess, which the check replaces with the qualities' own bytes.
+ * An estimate of the chunks the picked qualities take on a stamp, before the file is checked. The file's own quality
+ * is the file's size. A lower rung is guessed from the rungs' bitrates against the tallest rung's, as if the file were
+ * at the tallest rung's bitrate. The segments are left out: before the check the bytes carry nearly all of it, and
+ * the import checks the room again with the real numbers before it writes each quality.
  */
 export function chunksEstimate(sizeBytes: number, qualities: readonly string[]): number {
   const top = IMPORT_LADDER[IMPORT_LADDER.length - 1];
-  // Two-second segments of a video at the tallest rung's bitrate.
   const seconds = (sizeBytes * 8) / (top.kbps * 1000);
-  const segments = Math.ceil(seconds / 2);
   let chunks = 0;
   for (const name of qualities) {
     const rung = IMPORT_LADDER.find((candidate) => candidate.name === name);
     const bytes = rung ? Math.min(sizeBytes, (rung.kbps * 1000 * seconds) / 8) : sizeBytes;
-    chunks += importChunksEstimate(bytes, segments);
+    chunks += importChunksEstimate(bytes, 0);
   }
   return chunks;
 }
