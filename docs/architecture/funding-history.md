@@ -119,7 +119,10 @@ times the channel was tried, and the first and the last try.
   every tick: both count on the row the first try made, which ends as sent or stays failed with
   its last reason. A notice sent again after the channel took it, as a daily repeat is, is a new
   row.
-- A try is found again by what the notice tells of: the warnings and coming top-ups it names.
+- A try is found again by what the notice tells of, the warnings and coming top-ups it names: it
+  counts on the channel's latest row that names the same ones, in any order, when that row was
+  last tried less than a day before. The other notices tried on the channel meanwhile make no
+  difference. A try a day or more after its row's last try makes a new row.
 - The notification dispatcher records a try where it tries a channel: when a notice goes out on
   every channel that is on, and when a waiting notice is tried again on its channel.
 - A test notice is in the audit log, with the channel and whether it went out.

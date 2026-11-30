@@ -73,17 +73,20 @@ export interface SentNoticeQuery {
  */
 export interface SentNoticeStore {
   /**
-   * Records one try, so that a notice has one row on a channel however many times it is tried:
+   * Records one try, so that a notice has one row on a channel however many times it is tried. A try is found again
+   * by what it tells of: its row is the channel's latest row with the same subjects, whatever their order, whose last
+   * try is less than `NOTIFICATION_WAIT_SECONDS` before this one.
    *
-   * - A try that failed is counted on the channel's latest row when that row is `failed` and tells of the same
-   *   subjects, whatever their order: its `attempts` goes up by one, and its title, text, `raisedAt`, `error` and
-   *   `at` become this try's. Any other failed try makes a row, `failed`, with `attempts` 1 and `firstAt` at `at`.
-   * - A try the channel took turns that same latest `failed` row of the same subjects to `sent`, in the same way and
-   *   with its `error` cleared. With no such row it makes one, `sent`, with `attempts` 1.
+   * - A try that failed is counted on that row when the row is `failed`: its `attempts` goes up by one, and its
+   *   title, text, `raisedAt`, `error` and `at` become this try's. Any other failed try makes a row, `failed`, with
+   *   `attempts` 1 and `firstAt` at `at`.
+   * - A try the channel took turns that same `failed` row to `sent`, in the same way and with its `error` cleared.
+   *   With no such row it makes one, `sent`, with `attempts` 1.
    *
    * So a notice no channel took, which its sender sends again every tick, and a notice that waits for a channel and
-   * is tried again every tick, each stay one row, which ends `sent` or stays `failed` with its last error. A notice
-   * sent again after the channel took it, as a daily repeat is, makes a new row.
+   * is tried again every tick, each stay one row, which ends `sent` or stays `failed` with its last error, whatever
+   * other notices the channel is tried with meanwhile. A notice sent again after the channel took it, as a daily
+   * repeat is, makes a new row, and so does a try a day or more after its row's last try.
    */
   recordTry(tried: SentNoticeTry): Promise<void>;
   /** The rows the query asks for, in its order, `limit` at most, after its cursor. */
