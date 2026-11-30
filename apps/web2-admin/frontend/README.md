@@ -451,7 +451,9 @@ reads no OBS details and shows none, nor Finalize or Test this setup, and its st
 uploaded video". Where a broadcast stream shows its OBS details, it shows Upload while it holds no
 video, and where its upload stands while one runs. Publish stays disabled until it holds its video,
 with the sentence the API refuses it with; then it is published as any recording, with no stage.
-Its edit form has no stage picker, and a save sends no stage.
+Its edit form has no stage picker and no media type, and a save sends no stage. Wherever the API
+refuses it with 409 `upload_stream`, in the edit form, a publish or a key action, the console says
+the sentence `UPLOAD_STREAM_REFUSALS` holds for that action.
 
 #### A test stream's page
 
@@ -917,8 +919,10 @@ otherwise.
 One import runs at a time for the whole admin, in the place a job has, which it shares with the
 export and the archive, and every signed-in user sees it (`docs/architecture/vod-upload.md`).
 
-- **The panel.** Upload a video on the Streams page opens it for a new upload stream: a title, the
-  file, the qualities and the archive stamp. On an upload stream's page, Upload opens it for that
+- **The panel.** Upload a video on the Streams page opens it for a new upload stream: a title and a
+  description, which any stream needs, the video's date, today unless another day is picked, which
+  is the catalogue's date and the one its playlists are dated from, kept as noon in UTC of that day
+  so it reads the same in every time zone, then the file, the qualities and the archive stamp. On an upload stream's page, Upload opens it for that
   stream while it holds no recording. The file's own quality is always ticked; which lower ones are
   made depends on the file's picture size, as the check drops a quality above the file's. The stamp
   picker shows each writable stamp's room, and a stamp without the room the file and the qualities

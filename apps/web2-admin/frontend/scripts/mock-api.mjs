@@ -5380,8 +5380,12 @@ async function handle(req, res) {
   // An upload stream: a draft with the upload mark, with no stage, for a video file to be uploaded into.
   if (path === '/api/streams/upload' && method === 'POST') {
     const input = await readJson(req);
-    if (typeof input.title !== 'string' || input.title.trim() === '') {
-      return send(res, 400, { error: 'validation_error', errors: ['A title is required.'] });
+    // What any stream needs, as the API's form check says: a title and a description.
+    const missing = ['title', 'description'].filter(
+      (field) => typeof input[field] !== 'string' || !input[field].trim(),
+    );
+    if (missing.length > 0) {
+      return send(res, 400, { error: 'validation_error', errors: missing.map((field) => `A ${field} is required.`) });
     }
     if (input.stageId != null || (input.mediaType !== undefined && input.mediaType !== 'video')) {
       return send(res, 400, { error: 'validation_error', errors: ['An upload stream has no stage, and is a video.'] });

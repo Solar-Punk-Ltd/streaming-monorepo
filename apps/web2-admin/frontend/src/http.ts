@@ -12,7 +12,13 @@
  * says nothing useful.
  */
 
-import { REQUESTED_WITH_HEADER, REQUESTED_WITH_VALUE } from '@streaming-monorepo/web2-admin-common';
+import {
+  REQUESTED_WITH_HEADER,
+  REQUESTED_WITH_VALUE,
+  UPLOAD_STREAM_ERROR,
+  UPLOAD_STREAM_REFUSALS,
+  type UploadStreamAction,
+} from '@streaming-monorepo/web2-admin-common';
 
 import { SIGN_IN_MESSAGES } from './authMessages';
 import { mappedApiError } from './errors';
@@ -114,8 +120,14 @@ async function readFailure(res: Response, fallback: string): Promise<ApiFailure>
       error?: string;
       message?: string;
       errors?: string[];
+      action?: string;
     };
     const code = err.error ?? null;
+    // An upload stream's refusal says what it refused in `action`, and the console has a sentence for each, the same
+    // wherever it comes back: the edit form, a publish before the video, a key action.
+    if (err.error === UPLOAD_STREAM_ERROR && err.action && Object.hasOwn(UPLOAD_STREAM_REFUSALS, err.action)) {
+      return { message: UPLOAD_STREAM_REFUSALS[err.action as UploadStreamAction], code };
+    }
     // `errors` first: that is where yup failures put the only useful text.
     // Reading `error` ahead of it shows the operator the literal string
     // "validation_error" and throws the reason away.
