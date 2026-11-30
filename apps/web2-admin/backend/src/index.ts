@@ -461,10 +461,10 @@ async function main(): Promise<void> {
   autoTopUpTick.start();
 
   // The Funding page's History tab: one timeline of the funding actions taken through the admin, read from the
-  // journals, the purchases and the audit log.
+  // journals, the purchases, the audit log and the record of the notices sent.
   const fundingHistory = new FundingHistoryService({
     journals: new FundingHistoryRepository(database.pool),
-    notices: null,
+    notices: sentNotices,
   });
 
   // Archiving a recording: copied through the catalogue node onto an archive stamp, sharing the export's place. A job
