@@ -433,6 +433,43 @@ describe('BeeImportNode', () => {
     assert.equal(bee.dataUploads.length, before);
   });
 
+  it('writes a slot as the same chunk, byte for byte, under another stamp', async () => {
+    const other = randomBytes(32).toString('hex');
+    const short = '#EXTM3U\n#EXT-X-VERSION:3\n';
+    const long = `#EXTM3U\n${'#EXTINF:2,\n'.repeat(600)}`;
+    for (const [index, text] of [short, long].entries()) {
+      const slot = { topic: randomUUID(), index: 0 };
+      const first = await beeNode.postPlaylist(
+        bee.url,
+        BATCH,
+        await beeNode.createTag(bee.url, live()),
+        slot,
+        text,
+        live(),
+      );
+      const again = await beeNode.postPlaylist(
+        bee.url,
+        other,
+        await beeNode.createTag(bee.url, live()),
+        slot,
+        text,
+        live(),
+      );
+      assert.equal(again, first, `slot ${index}: the same address`);
+      const under = (batch: string) => bee.under(batch, 'soc').find((upload) => upload.address === first)!.bytes;
+      assert.deepEqual(under(other), under(BATCH), `slot ${index}: the same chunk, signature included`);
+    }
+    assert.ok(new TextEncoder().encode(long).length > 4096, 'the long one wraps a chunk tree');
+    // The wrapped one's tree went under both stamps too: its root is the one chunk both slots wrap.
+    const roots = (batch: string) =>
+      bee.dataUploads.filter((upload) => upload.batch === batch && upload.redundancy === null);
+    assert.equal(roots(BATCH).length, 1, 'the long playlist’s data, uploaded once under each stamp');
+    assert.deepEqual(
+      roots(other).map((upload) => upload.address),
+      roots(BATCH).map((upload) => upload.address),
+    );
+  });
+
   it('signs as the brand key it was given', () => {
     assert.match(beeNode.owner, /^[0-9a-f]{40}$/);
   });
