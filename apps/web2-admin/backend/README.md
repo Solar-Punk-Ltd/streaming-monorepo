@@ -1893,9 +1893,10 @@ the user's name: `funding.auto_topup.settings`, `.mark`, `.unmark`, `.job` and `
 | POST   | `/api/funding/auto-top-up/run`       | No body. Run jobs now: the jobs that are not paused run at once, in order, as the next tick would run them, or right after the tick under way; the view answered shows their runs. `409 jobs_running` while another backend holds the tick lock and runs them                                                                                                                                                                                                           |
 
 A marked stamp shows a coming top-up while its alert is recorded and the manager's inventory reads it with a price of
-postage: the figures are the alert's, and when it falls due is the plan's now, as is `ttlSeconds`, the stamp's time
-left in the inventory read for the view. `sendAt` is the end of the alert's wait, while something is sent for it and
-the alert was given.
+postage: the figures are the alert's, which the alert job records again within a tick once a top-up of the stamp is
+confirmed or the numbers are saved, and when it falls due is the plan's now, as is `ttlSeconds`, the stamp's time left
+in the inventory read for the view. `sendAt` is the end of the alert's wait, while something is sent for it and the
+alert was given.
 
 The view's `notifications` are the channels of the Notifications page, in the order of `NOTIFICATION_CHANNEL_KINDS`,
 read from `NotificationRepository` (migration 035): whether each was saved and is on, when it last took a notice, why

@@ -25,9 +25,17 @@ export interface AutoTopUpJobRow {
 }
 
 /**
- * The alert for a marked stamp's coming top-up, the `alert_*` columns of its mark. The alert job records it when the
- * stamp comes within two look-aheads of the threshold, and records it again with new figures when the top-up lacks
- * more than `sendPlur` (`autoTopUpWithinAlert`), which clears `alertedAt`. The wallet job reads it and never writes it.
+ * The alert for a marked stamp's coming top-up, the `alert_*` columns of its mark. It covers that one top-up. The alert
+ * job records it when the stamp comes within two look-aheads of the threshold, and records it again with the figures
+ * of the next top-up:
+ *
+ * - when the top-up lacks more than `sendPlur` (`autoTopUpWithinAlert`), which clears `alertedAt`;
+ * - once a top-up of the stamp, by the stamp job or by hand, was confirmed after it was recorded, from a reading made
+ *   after that, which clears `alertedAt`;
+ * - when the numbers were saved after it was recorded, which keeps `alertedAt` while the send is within `sendPlur` and
+ *   adds no gas, and clears it otherwise.
+ *
+ * The wallet job reads it and never writes it.
  */
 export interface AutoTopUpAlert {
   /** The whole days the top-up adds. */
@@ -110,6 +118,13 @@ export interface AutoTopUpJournalledTopUp {
   state: FundingItemState;
 }
 
+/** A stamp's latest confirmed top-up, by the stamp job or by hand, from the stamp journal. */
+export interface AutoTopUpConfirmedTopUp {
+  batchId: string;
+  /** When the admin recorded it confirmed, by the database's clock. */
+  confirmedAt: Date;
+}
+
 /** What the wallet job sent since a moment, from the send journal's rows the system asked for. */
 export interface AutoTopUpJournalledSends {
   /** The sum of its xBZZ transfers that did not fail, PLUR as a decimal string. */
@@ -183,6 +198,11 @@ export interface StampAutoTopUpStore {
    * the Auto top-up tab's row of the stamp shows.
    */
   lastSystemTopUps(batchIds: readonly string[]): Promise<AutoTopUpJournalledTopUp[]>;
+  /**
+   * Each of these stamps' latest confirmed top-up, whoever asked for it, from the stamp journal: the alert job records
+   * a stamp's alert again once one was confirmed after it.
+   */
+  lastConfirmedTopUps(batchIds: readonly string[]): Promise<AutoTopUpConfirmedTopUp[]>;
   /** What the system sent from the brand wallet since `since`, from the send journal: the daily ceiling counts it. */
   systemSendsSince(since: Date): Promise<AutoTopUpJournalledSends>;
 }

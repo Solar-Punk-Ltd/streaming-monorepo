@@ -4,6 +4,7 @@ import type { AutoTopUpJobRunner } from '../../../src/domain/funding/autoTopUpJo
 import type { SendLockOutcome } from '../../../src/domain/funding/FundingTransferRepository.js';
 import type {
   AutoTopUpAlert,
+  AutoTopUpConfirmedTopUp,
   AutoTopUpJobRow,
   AutoTopUpJournalledSends,
   AutoTopUpJournalledTopUp,
@@ -36,7 +37,8 @@ export function jobsThatRun(): AutoTopUpJobRunner[] {
  * `0x` and 64 lower-case hex digits.
  *
  * `lastSystemTopUps` and `systemSendsSince` read the in-memory journals it is given, the rows the system asked for, as
- * the SQL reads the two tables. Without them both answer nothing.
+ * the SQL reads the two tables, and `lastConfirmedTopUps` the stamp journal's confirmed top-ups, whoever asked. Without
+ * them all three answer nothing.
  */
 export class InMemoryStampAutoTopUpStore implements StampAutoTopUpStore {
   settingsRow: AutoTopUpSettingsRow | null = null;
@@ -203,6 +205,19 @@ export class InMemoryStampAutoTopUpStore implements StampAutoTopUpStore {
       });
     }
     return batchIds.flatMap((batchId) => (latest.has(batchId) ? [latest.get(batchId)!] : []));
+  }
+
+  async lastConfirmedTopUps(batchIds: readonly string[]): Promise<AutoTopUpConfirmedTopUp[]> {
+    const latest = new Map<string, Date>();
+    for (const row of this.journals.stamps?.rows.values() ?? []) {
+      if (row.kind !== 'topup' || row.state !== 'confirmed' || !batchIds.includes(row.batchId)) continue;
+      const known = latest.get(row.batchId);
+      if (known === undefined || row.updatedAt.getTime() > known.getTime()) latest.set(row.batchId, row.updatedAt);
+    }
+    return batchIds.flatMap((batchId) => {
+      const confirmedAt = latest.get(batchId);
+      return confirmedAt ? [{ batchId, confirmedAt }] : [];
+    });
   }
 
   async systemSendsSince(since: Date): Promise<AutoTopUpJournalledSends> {

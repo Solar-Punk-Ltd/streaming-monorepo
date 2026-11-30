@@ -24,6 +24,7 @@ import {
   AutoTopUpAlertJob,
   alertJobInputOf,
   alertReadingOf,
+  type AlertJobHistory,
   type AlertJobInput,
   type AlertStampNode,
   type AlertStampReading,
@@ -37,6 +38,7 @@ import {
 } from '../../src/domain/funding/StampAutoTopUpStore.js';
 import type { NotifyOutcome, Notifier, OutgoingNotice, RetryOutcome } from '../../src/domain/notifications/Notifier.js';
 
+import type { FundingStampRow } from '../../src/domain/funding/FundingStampRepository.js';
 import { markedStampsOf, type AutoTopUpTickContext } from '../../src/domain/funding/autoTopUpJobs.js';
 import { NotificationDispatcher } from '../../src/domain/notifications/NotificationDispatcher.js';
 import { channelSecretKeyFrom, sealChannelSecret } from '../../src/domain/notifications/channelSecrets.js';
@@ -49,6 +51,7 @@ import {
   NODE_A,
   NODE_CATALOGUE,
   WALLET_A as FAKE_WALLET_A,
+  InMemoryFundingStampStore,
   fundingBatch,
   stampInventory,
 } from './support/fundingFakes.js';
@@ -142,9 +145,14 @@ function input(
     walletJobPaused: false,
     readings: new Map(Object.entries(readings)),
     estimateDepths: Object.values(readings).flatMap((reading) => (reading.state === 'operable' ? [reading.depth] : [])),
+    settingsSavedAt: null,
+    confirmedTopUps: new Map(),
     ...extra,
   };
 }
+
+/** No numbers saved and no confirmed top-up. */
+const NO_HISTORY: AlertJobHistory = { settingsSavedAt: null, confirmedTopUps: new Map() };
 
 const RICH = node('node-a', WALLET_A, 100n * XBZZ, XDAI);
 
@@ -321,6 +329,133 @@ describe('the alert job records an alert', () => {
       input({ [BATCH_1]: unreadOf(BATCH_1), [BATCH_2]: { state: 'waiting', name: stampName(BATCH_2) } }, at(HOUR)),
     );
     assert.deepEqual([alertOf(BATCH_1), alertOf(BATCH_2)], alerts);
+  });
+});
+
+describe('an alert covers one top-up', () => {
+  /** Under 3 days, to 5, a day ahead: a stamp under 5 days is listed, and one topped up to the level stays listed. */
+  const UNDER_3_TO_5: AutoTopUpSettings = {
+    ...AUTO_TOPUP_DEFAULTS,
+    topUpUnderDays: 3,
+    topUpToDays: 5,
+    lookAheadDays: 1,
+  };
+  const UNDER_3_TO_4: AutoTopUpSettings = { ...UNDER_3_TO_5, topUpToDays: 4 };
+  const SHORT = node('node-a', WALLET_A, 0n, XDAI);
+  const SHORT_OF_GAS = node('node-a', WALLET_A, 0n, 0n);
+
+  /** The figures the plan gives now. */
+  function planned(ttlSeconds: number, settings: AutoTopUpSettings) {
+    const { days, costPlur, costWithMarginPlur } = plan(ttlSeconds, settings);
+    return { days, costPlur, costWithMarginPlur };
+  }
+
+  function figures(alert: AutoTopUpAlert | null) {
+    return alert === null
+      ? null
+      : { days: alert.days, costPlur: alert.costPlur, costWithMarginPlur: alert.costWithMarginPlur };
+  }
+
+  describe('a top-up confirmed after the alert', () => {
+    it('gives a stamp still listed fresh figures, to be given afresh', async () => {
+      await run(input({ [BATCH_1]: operable(BATCH_1, 2.5 * DAY, RICH) }, T0, { settings: UNDER_3_TO_5 }));
+      assert.equal(alertOf(BATCH_1)?.days, 2);
+      assert.equal(alertOf(BATCH_1)?.alertedAt, T0, 'given');
+
+      const confirmedTopUps = new Map([[BATCH_1, at(50 * 60)]]);
+      await run(
+        input({ [BATCH_1]: operable(BATCH_1, 4.9 * DAY, RICH) }, at(HOUR), { settings: UNDER_3_TO_5, confirmedTopUps }),
+      );
+      const alert = alertOf(BATCH_1)!;
+      assert.deepEqual(figures(alert), planned(4.9 * DAY, UNDER_3_TO_5));
+      assert.equal(alert.recordedAt.getTime(), at(HOUR).getTime());
+      assert.equal(alert.alertedAt, null, 'the next top-up, to be given afresh');
+    });
+
+    it('takes no figures from a reading made before the top-up was confirmed, and takes them at the next run', async () => {
+      await run(input({ [BATCH_1]: operable(BATCH_1, 2.5 * DAY, RICH) }, T0, { settings: UNDER_3_TO_5 }));
+      const before = alertOf(BATCH_1);
+
+      const confirmedTopUps = new Map([[BATCH_1, at(HOUR + 5 * 60)]]);
+      await run(
+        input({ [BATCH_1]: operable(BATCH_1, 2.45 * DAY, RICH) }, at(HOUR), {
+          settings: UNDER_3_TO_5,
+          confirmedTopUps,
+        }),
+      );
+      assert.deepEqual(alertOf(BATCH_1), before, 'the reading may not hold the top-up yet');
+
+      await run(
+        input({ [BATCH_1]: operable(BATCH_1, 4.9 * DAY, RICH) }, at(HOUR + 10 * 60), {
+          settings: UNDER_3_TO_5,
+          confirmedTopUps,
+        }),
+      );
+      const alert = alertOf(BATCH_1)!;
+      assert.deepEqual(figures(alert), planned(4.9 * DAY, UNDER_3_TO_5));
+      assert.equal(alert.recordedAt.getTime(), at(HOUR + 10 * 60).getTime());
+      assert.equal(alert.alertedAt, null);
+    });
+  });
+
+  describe('the numbers saved after the alert', () => {
+    it('give fresh figures, and keep the notice given while the send does not grow', async () => {
+      await run(input({ [BATCH_1]: operable(BATCH_1, 3.5 * DAY, RICH) }, T0, { settings: UNDER_3_TO_5 }));
+      assert.equal(alertOf(BATCH_1)?.days, 2);
+      assert.equal(alertOf(BATCH_1)?.alertedAt, T0);
+
+      await run(
+        input({ [BATCH_1]: operable(BATCH_1, 3.45 * DAY, RICH) }, at(HOUR), {
+          settings: UNDER_3_TO_4,
+          settingsSavedAt: at(30 * 60),
+        }),
+      );
+      const alert = alertOf(BATCH_1)!;
+      assert.deepEqual(figures(alert), planned(3.45 * DAY, UNDER_3_TO_4));
+      assert.equal(alert.days, 1);
+      assert.equal(alert.recordedAt.getTime(), at(HOUR).getTime());
+      assert.equal(alert.alertedAt, T0, 'the notice given covers a send that did not grow');
+    });
+
+    it('give fresh figures to be given afresh when the send grows, or a gas send is added', async () => {
+      await run(input({ [BATCH_1]: operable(BATCH_1, 3.5 * DAY, SHORT) }, T0, { settings: UNDER_3_TO_4 }));
+      const first = alertOf(BATCH_1)!;
+      assert.equal(first.alertedAt, T0);
+
+      await run(
+        input({ [BATCH_1]: operable(BATCH_1, 3.45 * DAY, SHORT) }, at(HOUR), {
+          settings: UNDER_3_TO_5,
+          settingsSavedAt: at(30 * 60),
+        }),
+      );
+      const grown = alertOf(BATCH_1)!;
+      assert.ok(BigInt(grown.sendPlur) > BigInt(first.sendPlur));
+      assert.equal(grown.alertedAt, null);
+
+      store.markRows.get(BATCH_1)!.alert = { ...grown, alertedAt: at(2 * HOUR) };
+      await run(
+        input({ [BATCH_1]: operable(BATCH_1, 3.4 * DAY, SHORT_OF_GAS) }, at(3 * HOUR), {
+          settings: UNDER_3_TO_4,
+          settingsSavedAt: at(150 * 60),
+        }),
+      );
+      const gas = alertOf(BATCH_1)!;
+      assert.ok(BigInt(gas.sendPlur) <= BigInt(grown.sendPlur), 'the send is within the last one');
+      assert.equal(gas.gasSend, true);
+      assert.equal(gas.days, 1);
+      assert.equal(gas.alertedAt, null, 'the notice given named no gas');
+    });
+  });
+
+  it('keeps an alert recorded after the last save and the last confirmed top-up', async () => {
+    const history = { settingsSavedAt: at(-HOUR), confirmedTopUps: new Map([[BATCH_1, at(-30 * 60)]]) };
+    await run(input({ [BATCH_1]: operable(BATCH_1, 3.5 * DAY, RICH) }, T0, { settings: UNDER_3_TO_5, ...history }));
+    const recorded = alertOf(BATCH_1);
+    assert.equal(recorded?.recordedAt, T0);
+    await run(
+      input({ [BATCH_1]: operable(BATCH_1, 2.9 * DAY, RICH) }, at(14 * HOUR), { settings: UNDER_3_TO_5, ...history }),
+    );
+    assert.deepEqual(alertOf(BATCH_1), recorded);
   });
 });
 
@@ -625,7 +760,7 @@ describe('the alert job in a tick', () => {
         pin: 'pinned',
       },
     });
-    assert.equal(alertJobInputOf(tick, false).readings.size, 1);
+    assert.equal(alertJobInputOf(tick, false, NO_HISTORY).readings.size, 1);
   });
 
   it('reads a pin that is missing or names another address as one waiting for a person', async () => {
@@ -670,7 +805,7 @@ describe('the alert job in a tick', () => {
   it('counts a stamp whose node reads behind on the chain in the monthly estimate, as the tab and the ceiling do', async () => {
     const behind = await context(withStageBatch({}, { chainLagBlocks: 500 }));
     assert.equal(alertReadingOf(behind, behind.stamps[0]!)?.state, 'unread');
-    assert.deepEqual(alertJobInputOf(behind, false).estimateDepths, [20]);
+    assert.deepEqual(alertJobInputOf(behind, false, NO_HISTORY).estimateDepths, [20]);
   });
 
   it('reads a batch not usable yet as waiting, and leaves a stamp whose node the admin funds no more', async () => {
@@ -680,7 +815,7 @@ describe('the alert job in a tick', () => {
     inventory.stages[0]!.nodes.splice(0, 1);
     const orphan = await context(inventory);
     assert.equal(alertReadingOf(orphan, orphan.stamps[0]!), null);
-    assert.equal(alertJobInputOf(orphan, false).readings.size, 0);
+    assert.equal(alertJobInputOf(orphan, false, NO_HISTORY).readings.size, 0);
   });
 
   it('names the catalogue batch and an archive stamp as the Stamps tab does', async () => {
@@ -715,5 +850,75 @@ describe('the alert job in a tick', () => {
     assert.equal(result.ok, true);
     assert.ok(alertOf(BATCH_STAGE) !== null);
     assert.match(notifier.sent.at(-1)!.text, /the wallet job is paused/);
+  });
+
+  describe('reads from the store what renews an alert', () => {
+    let journal: InMemoryFundingStampStore;
+    /** An alert recorded two hours before the tick, with figures no plan gives. */
+    const stale: AutoTopUpAlert = {
+      days: 9,
+      costPlur: '1',
+      costWithMarginPlur: '2',
+      sendPlur: '0',
+      gasSend: false,
+      recordedAt: at(-2 * HOUR),
+      alertedAt: at(-2 * HOUR),
+    };
+
+    /** A top-up of the stage's batch in the journal, asked for by `kind`, in `state` since `at`. */
+    async function journalled(kind: FundingStampRow['requestedByKind'], state: FundingStampRow['state'], since: Date) {
+      const requestId = `00000000-0000-4000-8000-${String(journal.rows.size).padStart(12, '0')}`;
+      await journal.insertAll([
+        {
+          requestId,
+          bulkId: requestId,
+          position: 0,
+          nodeId: NODE_A,
+          nodeLabel: 'Main stage uploader',
+          batchId: BATCH_STAGE,
+          kind: 'topup',
+          days: 7,
+          steps: null,
+          expectedDepth: 20,
+          newDepth: null,
+          amountPerChunkPlur: '1',
+          costPlur: '1',
+          requestedByUserId: null,
+          requestedBy: kind === 'system' ? 'stamp auto top-up' : 'operator',
+          requestedByKind: kind,
+        },
+      ]);
+      journal.rows.set(requestId, { ...journal.rows.get(requestId)!, state, updatedAt: since });
+    }
+
+    beforeEach(async () => {
+      journal = new InMemoryFundingStampStore();
+      store = new InMemoryStampAutoTopUpStore({ stamps: journal });
+      job = new AutoTopUpAlertJob(store, notifier, silent);
+      await store.mark([{ batchId: BATCH_STAGE, nodeId: NODE_A, nodeLabel: 'Main stage uploader' }], 'operator', T0);
+      await store.setAlert(BATCH_STAGE, stale);
+    });
+
+    it('a top-up by hand confirmed after the alert', async () => {
+      await journalled('operator', 'confirmed', at(-HOUR));
+      await job.run(await context(withStageBatch({ ttlSeconds: 7.5 * DAY })));
+      assert.equal(alertOf(BATCH_STAGE)?.days, plan(7.5 * DAY).days);
+      assert.equal(alertOf(BATCH_STAGE)?.recordedAt, T0);
+    });
+
+    it('the numbers saved after the alert', async () => {
+      await store.saveSettings(AUTO_TOPUP_DEFAULTS, 'operator', at(-HOUR));
+      await job.run(await context(withStageBatch({ ttlSeconds: 7.5 * DAY })));
+      assert.equal(alertOf(BATCH_STAGE)?.days, plan(7.5 * DAY).days);
+      assert.equal(alertOf(BATCH_STAGE)?.alertedAt, stale.alertedAt, 'the send did not grow');
+    });
+
+    it('and nothing for a top-up not confirmed, or confirmed before the alert', async () => {
+      await journalled('system', 'submitted', at(-HOUR));
+      await journalled('system', 'confirmed', at(-3 * HOUR));
+      await store.saveSettings(AUTO_TOPUP_DEFAULTS, 'operator', at(-3 * HOUR));
+      await job.run(await context(withStageBatch({ ttlSeconds: 7.5 * DAY })));
+      assert.deepEqual(alertOf(BATCH_STAGE), stale);
+    });
   });
 });

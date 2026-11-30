@@ -254,6 +254,12 @@ that meets a person's open send or stamp operation waits for the next tick.
 - **The amount rule.** A send is at most what its alert said. When a top-up lacks more than that,
   a new alert goes out with the new figure and its day counts again. The margin covers a day of
   the price's fastest rise: the price oracle moves it by at most 0.08% each 152 blocks, 9.5% a day.
+- **One alert, one top-up.** An alert covers the one top-up it names. Once a top-up of the stamp,
+  by the stamp job or by hand, is confirmed, the next tick whose reading holds it records the next
+  top-up's alert afresh, and its day counts again. When the numbers are saved, the next tick records
+  every alert again with the new figures; the notice already given still counts while the send is
+  no larger and adds no gas. The top-ups coming up on the Auto top-up tab show the alert's figures,
+  so they show the next top-up's within a tick of a top-up or a save.
 
 What a marked stamp's state means for the stamp job:
 

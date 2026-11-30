@@ -12,6 +12,7 @@ import type {
   AutoTopUpAlert,
   AutoTopUpJobRow,
   AutoTopUpJournalledSends,
+  AutoTopUpConfirmedTopUp,
   AutoTopUpJournalledTopUp,
   AutoTopUpMarkRow,
   AutoTopUpNoticesRow,
@@ -358,6 +359,23 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
     return batchIds.flatMap((batchId) => {
       const row = latest.get(batchId);
       return row ? [{ batchId, at: row.created_at, days: row.days, costPlur: row.cost_plur, state: row.state }] : [];
+    });
+  }
+
+  async lastConfirmedTopUps(batchIds: readonly string[]): Promise<AutoTopUpConfirmedTopUp[]> {
+    if (batchIds.length === 0) return [];
+    // A row is updated no more once it is confirmed, so its updated_at is when the admin recorded it so.
+    const result = await this.pool.query<{ batch_id: string; confirmed_at: Date }>(
+      `SELECT batch_id, MAX(updated_at) AS confirmed_at
+         FROM funding_stamp_operations
+        WHERE kind = 'topup' AND state = 'confirmed' AND batch_id = ANY($1::text[])
+        GROUP BY batch_id`,
+      [batchIds],
+    );
+    const latest = new Map(result.rows.map((row) => [row.batch_id, row.confirmed_at]));
+    return batchIds.flatMap((batchId) => {
+      const confirmedAt = latest.get(batchId);
+      return confirmedAt ? [{ batchId, confirmedAt }] : [];
     });
   }
 

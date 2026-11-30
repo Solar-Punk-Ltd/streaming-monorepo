@@ -54,7 +54,9 @@ import { estimateDepthsOf, stampNameOf } from './autoTopUpReadings.js';
  * reads every marked stamp against the rule and:
  *
  * - records the alert of a stamp that comes within two look-aheads of the threshold: the days, the cost, the cost plus
- *   the margin and what the brand wallet sends its node, and records it anew when the node lacks more than it said;
+ *   the margin and what the brand wallet sends its node, and records it anew when the node lacks more than it said,
+ *   once a top-up of the stamp was confirmed after it, and when the numbers were saved after it, since it covers one
+ *   top-up at the numbers it was recorded under;
  * - clears the alert of a stamp that is healthy again, which a top-up makes it, or that expired;
  * - sends the "top-ups coming up" notice when a stamp turns upcoming, at most once a day, listing every recorded alert
  *   not given yet, and with no notification channel on counts an alert as given when it is recorded;
@@ -109,6 +111,13 @@ export interface AlertJobInput {
   walletJobPaused: boolean;
   /** Every marked stamp, with how the funding view reads it now, by batch id. A mark with none is left as it is. */
   readings: ReadonlyMap<string, AlertStampReading>;
+  /** When the numbers were last saved, or null while none were: an alert recorded before it is recorded again. */
+  settingsSavedAt: Date | null;
+  /**
+   * When each marked stamp's latest top-up, by the stamp job or by hand, was recorded confirmed, by batch id: an alert
+   * recorded before it is recorded again, from a reading made after it.
+   */
+  confirmedTopUps: ReadonlyMap<string, Date>;
   /**
    * The depths the monthly estimate counts, one for each marked stamp that can be topped up (`estimateDepthsOf`), so
    * the warning counts the stamps the Auto top-up tab's estimate and the wallet job's daily ceiling count.
@@ -201,11 +210,16 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
   /** One run in a tick: the tick's reading of the marked stamps, and whether the wallet job is paused. */
   async run(context: AutoTopUpTickContext): Promise<AutoTopUpJobResult> {
     const walletJob = (await this.store.jobs()).find((row) => row.job === 'wallet');
-    const input = alertJobInputOf(context, walletJob?.paused === true);
-    return this.runReadings(
-      input,
-      context.stamps.map((stamp) => stamp.mark),
-    );
+    const marks = context.stamps.map((stamp) => stamp.mark);
+    const [saved, topUps] = await Promise.all([
+      this.store.settings(),
+      this.store.lastConfirmedTopUps(marks.map((mark) => mark.batchId)),
+    ]);
+    const input = alertJobInputOf(context, walletJob?.paused === true, {
+      settingsSavedAt: saved?.updatedAt ?? null,
+      confirmedTopUps: new Map(topUps.map((topUp) => [topUp.batchId, topUp.confirmedAt])),
+    });
+    return this.runReadings(input, marks);
   }
 
   /** The run over readings already made, for these marks. */
@@ -242,8 +256,15 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
       }
       const lack = lacks.get(walletKey(reading.node))!;
       const sendPlur = lack.lackByBatch.get(mark.batchId) ?? '0';
-      if (mark.alert !== null && (BigInt(sendPlur) === 0n || autoTopUpWithinAlert(sendPlur, mark.alert.sendPlur))) {
-        continue;
+      let alertedAt: Date | null = null;
+      const old = mark.alert;
+      if (old !== null) {
+        const renewal = alertRenewal(old, input.confirmedTopUps.get(mark.batchId) ?? null, input.settingsSavedAt, now);
+        if (renewal === 'wait') continue;
+        const within = BigInt(sendPlur) === 0n || autoTopUpWithinAlert(sendPlur, old.sendPlur);
+        if (renewal === 'keep' && within) continue;
+        // The notice already given covers fresh figures whose send is within it and adds no gas.
+        if (renewal === 'saved' && within && (old.gasSend || !lack.lacksGas)) alertedAt = old.alertedAt;
       }
       const alert: AutoTopUpAlert = {
         days: plan.days,
@@ -252,7 +273,7 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
         sendPlur,
         gasSend: lack.lacksGas,
         recordedAt: now,
-        alertedAt: null,
+        alertedAt,
       };
       await this.store.setAlert(mark.batchId, alert);
       alerts.set(mark.batchId, alert);
@@ -620,8 +641,37 @@ export function alertReadingOf(context: AutoTopUpTickContext, stamp: AutoTopUpMa
   };
 }
 
+/**
+ * Whether a recorded alert still covers the stamp's coming top-up, since an alert covers one top-up only:
+ *
+ * - `toppedUp`: a top-up of the stamp was confirmed after it was recorded, and the reading, made after `now`, holds it;
+ * - `wait`: one was confirmed after it was recorded but after `now` too, so the reading may not hold it yet, and the
+ *   alert waits for the next run as it is;
+ * - `saved`: the numbers were saved after it was recorded;
+ * - `keep`: neither, and the amount rule alone records it again.
+ */
+function alertRenewal(
+  alert: AutoTopUpAlert,
+  confirmedTopUpAt: Date | null,
+  settingsSavedAt: Date | null,
+  now: Date,
+): 'toppedUp' | 'wait' | 'saved' | 'keep' {
+  if (confirmedTopUpAt !== null && confirmedTopUpAt.getTime() > alert.recordedAt.getTime()) {
+    return confirmedTopUpAt.getTime() <= now.getTime() ? 'toppedUp' : 'wait';
+  }
+  if (settingsSavedAt !== null && settingsSavedAt.getTime() > alert.recordedAt.getTime()) return 'saved';
+  return 'keep';
+}
+
+/** What the alert job reads of the store beside the tick: when the numbers were saved, and the confirmed top-ups. */
+export type AlertJobHistory = Pick<AlertJobInput, 'settingsSavedAt' | 'confirmedTopUps'>;
+
 /** The alert job's input from a tick's context. */
-export function alertJobInputOf(context: AutoTopUpTickContext, walletJobPaused: boolean): AlertJobInput {
+export function alertJobInputOf(
+  context: AutoTopUpTickContext,
+  walletJobPaused: boolean,
+  history: AlertJobHistory,
+): AlertJobInput {
   const readings = new Map<string, AlertStampReading>();
   for (const stamp of context.stamps) {
     const reading = alertReadingOf(context, stamp);
@@ -637,5 +687,6 @@ export function alertJobInputOf(context: AutoTopUpTickContext, walletJobPaused: 
     walletJobPaused,
     readings,
     estimateDepths: estimateDepthsOf(context.stamps),
+    ...history,
   };
 }

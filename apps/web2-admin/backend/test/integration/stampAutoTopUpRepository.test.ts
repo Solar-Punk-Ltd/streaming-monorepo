@@ -1,8 +1,8 @@
 /**
  * Migrations 034 and 035 against the real database, through the repository stamp auto top-up keeps its state with:
  * the settings, the three jobs, the marks with their alerts, the warnings, the notices row, the tick's lock, and the
- * two reads of the journals' system rows. Needs Postgres, like the rest of this suite; `DATABASE_URL`
- * overrides the connection.
+ * reads of the journals: the system's rows, and the confirmed top-ups. Needs Postgres, like the rest of this suite;
+ * `DATABASE_URL` overrides the connection.
  *
  * Every row it writes is in the suite's throwaway database; it empties the tables before each test.
  */
@@ -386,6 +386,27 @@ describe("the journals' system rows", () => {
     const sends = await store.systemSendsSince(new Date(AT.getTime() + 1));
 
     assert.deepEqual(sends, { xbzzPlur: (2n ** 100n + 3n).toString(), gasNodeIds: ['stage-1:node-9'] });
+  });
+
+  it("answers each stamp's latest confirmed top-up, whoever asked for it, by when it was recorded confirmed", async () => {
+    const system = topUp(BATCH_A);
+    const byHand = topUp(BATCH_A, { requestedByKind: 'operator', requestedBy: 'operator-a' });
+    const submitted = topUp(BATCH_A);
+    const failed = topUp(BATCH_A);
+    const notYet = topUp(BATCH_B);
+    await stamps.insertAll([system, byHand, submitted, failed, notYet]);
+    await stamps.update(system.requestId, { state: 'confirmed', error: null });
+    await stamps.update(byHand.requestId, { state: 'confirmed', error: null });
+    await stamps.update(submitted.requestId, { state: 'submitted', error: null });
+    await stamps.update(failed.requestId, { state: 'failed', error: 'refused' });
+    const updatedAt = async (requestId: string, at: Date) =>
+      database.pool.query('UPDATE funding_stamp_operations SET updated_at = $2 WHERE request_id = $1', [requestId, at]);
+    await updatedAt(system.requestId, AT);
+    await updatedAt(byHand.requestId, LATER);
+    for (const row of [submitted, failed]) await updatedAt(row.requestId, new Date(LATER.getTime() + 60_000));
+
+    assert.deepEqual(await store.lastConfirmedTopUps([BATCH_A, BATCH_B]), [{ batchId: BATCH_A, confirmedAt: LATER }]);
+    assert.deepEqual(await store.lastConfirmedTopUps([]), []);
   });
 
   it('answers nothing sent when the system sent nothing', async () => {
