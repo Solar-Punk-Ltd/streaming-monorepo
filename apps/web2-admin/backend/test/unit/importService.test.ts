@@ -351,6 +351,42 @@ describe('ImportService: a whole run', () => {
     await service.settled();
     assert.equal((await store.get())?.state, 'done', await importNow());
   });
+
+  it("lands the cut's progress and the tag's counts before the save that ends each step, so none leaves an older value behind", async () => {
+    // Progress and count saves take a while to land; the cut's last report is short of the 9.5 s it ends at.
+    store.slowProgressMs = 40;
+    media.progressSeconds = 4;
+    await upload(['source']);
+    await runToEnd();
+    assert.equal((await store.get())?.state, 'done', await importNow());
+
+    const saves = store.saves.filter((save) => save.quality === 'source').map((save) => save.progress);
+    const cut = saves.findIndex((progress) => progress.state === 'writing');
+    const posted = saves.findIndex((progress) => progress.state === 'verifying');
+    assert.ok(cut >= 0 && posted > cut, 'the cut ended, then the posts');
+    assert.deepEqual(
+      saves.slice(cut + 1).filter((progress) => progress.preparedSeconds !== undefined),
+      [],
+      "no progress lands after the cut's own save",
+    );
+    const final = saves[posted]!.chunksPosted!;
+    assert.deepEqual(
+      saves
+        .slice(posted + 1)
+        .filter((progress) => progress.chunksPosted !== undefined && progress.chunksPosted < final),
+      [],
+      'no count lands under the one saved after the last post',
+    );
+    // And both were saved on the way, so the two above hold of saves that happened.
+    assert.ok(
+      saves.slice(0, cut).some((progress) => progress.preparedSeconds === 4),
+      'the cut saved its progress',
+    );
+    assert.ok(
+      saves.slice(cut, posted).some((progress) => progress.state === undefined && progress.chunksPosted !== undefined),
+      'the push window saved the counts',
+    );
+  });
 });
 
 describe('ImportService: it pauses, and a user decides', () => {

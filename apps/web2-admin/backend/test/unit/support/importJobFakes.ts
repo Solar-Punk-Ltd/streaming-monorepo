@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { access, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
   ImportFile,
@@ -42,6 +43,16 @@ import type { FakeStreams } from './exportFakes.js';
  */
 
 const WORKING: readonly ImportState[] = ['receiving', 'checking', 'preparing', 'writing', 'verifying'];
+
+/** A save of a cut's progress alone, or of a tag's counts alone. */
+function progressAlone(progress: ImportQualityProgress): boolean {
+  const fields = Object.entries(progress)
+    .filter(([, value]) => value !== undefined)
+    .map(([field]) => field)
+    .sort()
+    .join(',');
+  return fields === 'preparedSeconds' || fields === 'chunksPosted,chunksSynced';
+}
 
 /** A gate a fake call waits at until `open()`, which a test opens; an aborted signal lets the call go with an error. */
 export class Gate {
@@ -93,6 +104,13 @@ export class InMemoryImportStore implements ImportStore {
   finished: ImportFinish | null = null;
   /** The qualities `resetQuality` was asked for, in order. */
   readonly resets: string[] = [];
+  /**
+   * How long a save of a cut's progress or a tag's counts alone takes to land, as on a busy database: one of
+   * `preparedSeconds` alone, or of `chunksPosted` and `chunksSynced` alone. Every other save lands at once.
+   */
+  slowProgressMs = 0;
+  /** Every save of a quality that landed, in the order it landed. */
+  readonly saves: Array<{ quality: string; progress: ImportQualityProgress }> = [];
 
   constructor(private readonly streams: FakeStreams) {}
 
@@ -255,8 +273,10 @@ export class InMemoryImportStore implements ImportStore {
   }
 
   async saveQuality(id: string, name: string, progress: ImportQualityProgress): Promise<void> {
+    if (this.slowProgressMs > 0 && progressAlone(progress)) await delay(this.slowProgressMs);
     const quality = this.qualityRows.find((candidate) => candidate.import_id === id && candidate.name === name);
     if (!quality) return;
+    this.saves.push({ quality: name, progress: { ...progress } });
     if (progress.state !== undefined) quality.state = progress.state;
     if (progress.preparedSeconds !== undefined) quality.prepared_seconds = progress.preparedSeconds;
     if (progress.segmentsTotal !== undefined) quality.segments_total = progress.segmentsTotal;
@@ -421,6 +441,8 @@ export class FakeMedia implements ImportMedia {
   readonly sizes = new Map<string, { width: number; height: number }>();
   /** The variant every segment's bytes carry, so a cut made again can differ from the first. */
   variant = 0;
+  /** What the cut's last progress report says, in seconds, when not the file's whole length. */
+  progressSeconds: number | null = null;
   readonly calls: SegmentCall[] = [];
   readonly probes: string[] = [];
 
@@ -462,7 +484,8 @@ export class FakeMedia implements ImportMedia {
       await writeFile(segmentFile, bytes);
       segments.push({ file: segmentFile, duration, bytes: bytes.length });
     }
-    options.onProgress?.({ seconds: this.probeResult.duration, fraction: 1 });
+    const seconds = this.progressSeconds ?? this.probeResult.duration;
+    options.onProgress?.({ seconds, fraction: seconds / this.probeResult.duration });
     // The media module's own decision, as the real cut makes it: copy or re-encode, and the picture size.
     const plan = planRung(this.probeResult, rung);
     const size = this.sizes.get(rung.name) ?? { width: plan.width, height: plan.height };
