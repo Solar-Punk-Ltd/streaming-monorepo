@@ -41,6 +41,7 @@ export { StreamNotStartedError } from './StreamNotStartedError.js';
 export { StreamNotFoundError } from './StreamNotFoundError.js';
 export { StreamPublishedError } from './StreamPublishedError.js';
 export { TestStreamError } from './TestStreamError.js';
+export { UploadStreamError } from './UploadStreamError.js';
 export { ThumbnailCheckError } from './ThumbnailCheckError.js';
 export { ThumbnailNotAnImageError } from './ThumbnailNotAnImageError.js';
 export { ThumbnailNotFoundError } from './ThumbnailNotFoundError.js';

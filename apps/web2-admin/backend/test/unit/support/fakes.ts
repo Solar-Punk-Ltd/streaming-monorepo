@@ -108,6 +108,7 @@ export function streamRow(over: Partial<StreamRow> = {}): StreamRow {
     recording_verdict: null,
     recording_checked_at: null,
     test: false,
+    upload: false,
     report_order: 0,
     viewer_url: null,
     created_at: at,
@@ -206,7 +207,11 @@ export class FakeStreamStore
   }
 
   async insert(data: StreamInsertData): Promise<StreamRow> {
-    return { ...this.add(streamRow({ ...data, scheduled_start_time: toDate(data.scheduled_start_time) })) };
+    return {
+      ...this.add(
+        streamRow({ ...data, upload: data.upload ?? false, scheduled_start_time: toDate(data.scheduled_start_time) }),
+      ),
+    };
   }
 
   /**
@@ -289,7 +294,9 @@ export class FakeStreamStore
   }
 
   async rotatePublishKey(id: string, publishKey: string): Promise<StreamRow | null> {
-    if (!this.rows.has(id)) return null;
+    // As the SQL is: never an upload stream's key.
+    const row = this.rows.get(id);
+    if (!row || row.upload) return null;
     return this.patch(id, { publish_key: publishKey, publish_key_rotated_at: new Date('2026-09-11T11:00:00.000Z') });
   }
 
@@ -391,7 +398,7 @@ export class FakeStreamStore
   /** Finalize, conditional as the SQL is: a recorded stream not finalized yet, never a live one. */
   async finish(id: string, publishKey: string): Promise<StreamRow | null> {
     const row = this.rows.get(id);
-    if (!row || row.status !== 'vod' || row.finished_at !== null) return null;
+    if (!row || row.status !== 'vod' || row.finished_at !== null || row.upload) return null;
     const at = this.dbNow();
     return this.patch(id, { publish_key: publishKey, publish_key_rotated_at: at, finished_at: at });
   }
@@ -400,6 +407,7 @@ export class FakeStreamStore
   private restartWindowRanOut(row: StreamRow, windowMinutes: number): boolean {
     return (
       row.status === 'vod' &&
+      !row.upload &&
       row.finished_at === null &&
       (row.ended_at === null || row.ended_at.getTime() <= this.dbNow().getTime() - windowMinutes * 60_000)
     );
@@ -488,7 +496,9 @@ export class FakeStreamStore
   ): Promise<StreamRow | null> {
     const row = this.rows.get(id);
     if (!row || !allowedFrom.includes(row.status)) return null;
-    if (draftNeedsStage && row.status === 'draft' && row.stage_id === null) return null;
+    // An upload stream that holds its recording is claimed with no stage.
+    const recordedUpload = row.upload && row.manifest_index !== null;
+    if (draftNeedsStage && row.status === 'draft' && row.stage_id === null && !recordedUpload) return null;
     // A recorded draft is claimed only while its stage signs as its owner.
     if (draftNeedsStage && row.status === 'draft' && row.manifest_index !== null && row.stage_id !== null) {
       const stageOwner = this.stages?.ownerOf(row.stage_id) ?? null;

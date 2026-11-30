@@ -8,6 +8,7 @@ import {
   type StreamListResponse,
   type TestStreamInput,
   type ViewerUrlInput,
+  UPLOAD_STREAMS_PATH,
 } from '@streaming-monorepo/web2-admin-common';
 import express, { Request, RequestHandler, Response, Router } from 'express';
 
@@ -25,7 +26,9 @@ import {
   streamIdParamSchema,
   streamInputSchema,
   testStreamInputSchema,
+  uploadStreamInputSchema,
   viewerUrlInputSchema,
+  type UploadStreamInputBody,
 } from '../../schemas/stream.js';
 import { THUMBNAIL_MIME_TYPES, type StreamRow } from '../../types/index.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
@@ -117,6 +120,18 @@ export function createStreamsRouter(deps: StreamRoutesDeps): Router {
     validateBody(testStreamInputSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const created = await streamService.createTest(actorOf(req), req.body as TestStreamInput);
+      const response: Stream = toStream(created);
+      res.status(201).json(response);
+    }),
+  );
+
+  // An upload stream: created from a title, a description, tags and a date, marked for good, with no stage. An
+  // import gives it its recording. docs/architecture/vod-upload.md.
+  router.post(
+    UPLOAD_STREAMS_PATH.slice('/api/streams'.length),
+    validateBody(uploadStreamInputSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const created = await streamService.createUpload(actorOf(req), req.body as UploadStreamInputBody);
       const response: Stream = toStream(created);
       res.status(201).json(response);
     }),

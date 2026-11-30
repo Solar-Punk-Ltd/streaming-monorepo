@@ -7,6 +7,7 @@ import {
   type MediaType,
   type StreamStatus,
   type TestStreamInput,
+  type UploadStreamInput,
 } from '@streaming-monorepo/web2-admin-common';
 
 import {
@@ -34,6 +35,7 @@ import {
   ThumbnailNotAnImageError,
   ThumbnailNotFoundError,
   UnsupportedMediaTypeError,
+  UploadStreamError,
   type StageLockReason,
   type StageUnavailableReason,
 } from './errors/index.js';
@@ -82,6 +84,11 @@ export interface StreamInputValues {
   /** The stage to broadcast on, null for none, or absent to leave the stream's as it is. */
   stageId?: string | null;
 }
+
+/** A validated UploadStreamInput, with tags settled: what an upload stream is created from. */
+export type UploadStreamValues = Required<Pick<UploadStreamInput, 'title' | 'description' | 'scheduledStartTime'>> & {
+  tags: string[];
+};
 
 /**
  * Why a stage cannot take a new stream, or null when it can: the admin knows
@@ -139,6 +146,8 @@ export function ownerOnStage(stage: Pick<StageRow, 'owner'> | null, brandOwner: 
  */
 export function isMediaTypeLocked(stream: StreamRow, mediaType: MediaType): boolean {
   if (mediaType === stream.media_type) return false;
+  // An upload stream is video from its creation, in every status: the admin cuts a video file into its recording.
+  if (stream.upload) return true;
   return stream.status === 'published' || stream.status === 'live' || stream.status === 'vod';
 }
 
@@ -270,6 +279,41 @@ export class StreamService {
   }
 
   /**
+   * An upload stream: one of its own that holds an uploaded video in place of a broadcast, marked by this insert and
+   * never after. It has no stage, so its owner is the brand key's address, the key the admin signs its recording
+   * with, and its media type is video. It is a draft until an import gives it its recording.
+   * docs/architecture/vod-upload.md.
+   */
+  async createUpload(actor: OperatorActor, input: UploadStreamValues): Promise<StreamRow> {
+    const created = await this.streams.insert({
+      user_id: actor.userId,
+      topic: randomUUID(),
+      owner: ownerOnStage(null, this.feed.owner),
+      title: input.title,
+      description: input.description,
+      tags: input.tags,
+      media_type: 'video',
+      scheduled_start_time: input.scheduledStartTime,
+      // The column holds a key on every row. No encoder is ever given this one, and nothing changes it.
+      publish_key: newPublishKey(),
+      stage_id: null,
+      upload: true,
+    });
+
+    logger.info(`[Stream] ${describeActor(actor)} created upload ${describeStream(created)}`);
+    await recordAudit(this.audit, {
+      actor,
+      action: 'stream.create',
+      streamId: created.id,
+      topic: created.topic,
+      statusBefore: null,
+      statusAfter: created.status,
+      details: { title: created.title, mediaType: created.media_type, stageId: null, upload: true },
+    });
+    return created;
+  }
+
+  /**
    * Editing a published stream leaves it published and does not touch the
    * feed: what the feed says is what was published, until the operator
    * republishes explicitly. The same holds once the stream is live or
@@ -285,6 +329,8 @@ export class StreamService {
     if (!existing) throw new StreamNotFoundError(id);
     // Its title, media type and stage stay as it was created, and it has nothing else a form sets.
     if (existing.test) throw new TestStreamError(id, 'edit');
+    // No stage broadcasts an upload stream. A form that names none, or leaves the field out, is an edit like any.
+    if (existing.upload && input.stageId != null) throw new UploadStreamError(id, 'stage');
     if (isMediaTypeLocked(existing, input.mediaType)) {
       throw new MediaTypeLockedError(id, existing.media_type);
     }
@@ -392,7 +438,11 @@ export class StreamService {
         topic: before.topic,
         statusBefore: before.status,
         statusAfter: null,
-        details: { title: before.title, ...(before.test ? { test: true } : {}) },
+        details: {
+          title: before.title,
+          ...(before.test ? { test: true } : {}),
+          ...(before.upload ? { upload: true } : {}),
+        },
       });
       return;
     }
