@@ -15,6 +15,7 @@ import express, { Request, RequestHandler, Response, Router } from 'express';
 import type { ArchiveService } from '../../domain/archive/ArchiveService.js';
 import { UnsupportedMediaTypeError } from '../../domain/errors/index.js';
 import type { ExportService } from '../../domain/export/ExportService.js';
+import type { ImportService } from '../../domain/import/ImportService.js';
 import { IngestService } from '../../domain/IngestService.js';
 import { PublishService } from '../../domain/PublishService.js';
 import { StreamFinishService } from '../../domain/StreamFinishService.js';
@@ -50,6 +51,11 @@ export interface StreamRoutesDeps {
    * not about it, and then streams carry no `archive` and these routes answer 404.
    */
   archiveService?: ArchiveService;
+  /**
+   * Uploading a video: an upload stream's import options. The import itself lives under `/api/import`. Absent in the
+   * tests that are not about it, and then the route answers 404.
+   */
+  importService?: ImportService;
   requireAuth: RequestHandler;
 }
 
@@ -82,6 +88,7 @@ export function createStreamsRouter(deps: StreamRoutesDeps): Router {
     streamFinishService,
     exportService,
     archiveService,
+    importService,
     requireAuth,
   } = deps;
   /** The stream as the console reads it, with its archive when anything of it was copied. */
@@ -289,6 +296,20 @@ export function createStreamsRouter(deps: StreamRoutesDeps): Router {
       res.status(201).json(await exportService.start(actorOf(req), streamId(req), rendition));
     }),
   );
+
+  if (importService) {
+    // Uploading a video into an upload stream. GET answers what the upload panel offers: the largest file a start takes
+    // now, the qualities it may name, whether it deletes a kept export file, why none can start now if so, and the
+    // import on the server.
+    router.get(
+      '/:id/import',
+      validateParams(streamIdParamSchema),
+      asyncHandler(async (req: Request, res: Response) => {
+        res.set('Cache-Control', 'no-store');
+        res.json(await importService.optionsFor(streamId(req), actorOf(req).userId));
+      }),
+    );
+  }
 
   if (archiveService) {
     // Archiving the recording onto an archive stamp. GET answers what the panel and the stream's archive card offer:

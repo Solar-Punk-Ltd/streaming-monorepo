@@ -36,6 +36,8 @@ import {
   FundingRefusedError,
   FundingRunNotFoundError,
   FundingRunRefusedError,
+  ImportNotFoundError,
+  ImportRefusedError,
   InvalidCredentialsError,
   InvalidStateError,
   InvalidStateTransitionError,
@@ -288,6 +290,14 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
   }
   if (err instanceof ExportNotFoundError) {
     res.status(404).json({ error: 'export_not_found', id: err.exportId });
+    return;
+  }
+  if (err instanceof ImportRefusedError) {
+    res.status(409).json({ error: 'import_refused', problem: err.problem, message: err.message });
+    return;
+  }
+  if (err instanceof ImportNotFoundError) {
+    res.status(404).json({ error: 'import_not_found', id: err.importId });
     return;
   }
   if (err instanceof CatalogueStampUnavailableError) {
