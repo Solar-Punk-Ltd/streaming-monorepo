@@ -12,6 +12,7 @@ const AUTO = '/api/funding/auto-top-up';
 const SETTINGS = '/api/funding/auto-top-up/settings';
 const JOB_WALLET = '/api/funding/auto-top-up/jobs/wallet';
 const MARKS = '/api/funding/auto-top-up/marks';
+const RUN = '/api/funding/auto-top-up/run';
 
 /** The Funding view and the Auto top-up view, from a getter a test can change, and the writes a test answers. */
 function serve(auto: () => AutoTopUpView, writes: Route[] = []) {
@@ -76,6 +77,7 @@ describe('the Auto top-up tab', () => {
             coming: {
               due: false,
               dueAt: '2026-10-06T08:00:00.000Z',
+              ttlSeconds: 2 * 86_400 + 5 * 3600,
               days: 7,
               costPlur: xbzz('0.304'),
               costWithMarginPlur: xbzz('0.335'),
@@ -102,7 +104,10 @@ describe('the Auto top-up tab', () => {
     const coming = within(await screen.findByRole('table', { name: 'Top-ups coming up' }));
     const row = within(coming.getByText('pool-360p').closest('tr') as HTMLElement);
     expect(row.getByText(formatDateTime('2026-10-06T08:00:00.000Z'))).toBeInTheDocument();
-    expect(row.getByText('7 days')).toBeInTheDocument();
+    expect(coming.getByRole('columnheader', { name: 'Time Left (Current)' })).toBeInTheDocument();
+    expect(coming.queryByRole('columnheader', { name: 'Days' })).not.toBeInTheDocument();
+    expect(row.getByText('2 days 5 h')).toBeInTheDocument();
+    expect(row.queryByText('7 days')).not.toBeInTheDocument();
     expect(row.getByText('0.30 xBZZ')).toBeInTheDocument();
     expect(row.getByText('0.34 xBZZ')).toBeInTheDocument();
     expect(row.getByText('0.20 xBZZ and gas')).toBeInTheDocument();
@@ -308,6 +313,77 @@ describe('the Auto top-up tab', () => {
     await waitFor(() => expect(jobs.getByRole('switch', { name: 'Wallet job' })).not.toBeChecked());
     expect(jobs.getByText('Paused by operator, less than a minute ago.')).toBeInTheDocument();
     expect(bodiesOf(fetchMock, JOB_WALLET)).toEqual([{ paused: true }]);
+  });
+
+  it('runs the jobs at once with Run jobs now, under the jobs as Save numbers is under the numbers', async () => {
+    let auto = makeAutoTopUpView();
+    const fetchMock = serve(
+      () => auto,
+      [
+        {
+          path: RUN,
+          method: 'POST',
+          respond: () => {
+            const at = new Date().toISOString();
+            auto = {
+              ...auto,
+              jobs: auto.jobs.map((job) => ({ ...job, lastRunAt: at, lastOutcome: `The ${job.job} job ran now.` })),
+            };
+            return jsonOk(auto);
+          },
+        },
+      ],
+    );
+    await openTab();
+
+    const jobs = section('Jobs');
+    const run = await jobs.findByRole('button', { name: 'Run jobs now' });
+    expect(run).toHaveClass('MuiButton-contained');
+    const lastJob = jobs.getByRole('switch', { name: 'Stamp job' });
+    expect(lastJob.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(run);
+    expect(await jobs.findByText('Last run less than a minute ago: The stamp job ran now.')).toBeInTheDocument();
+    expect(jobs.getByText('Last run less than a minute ago: The alert job ran now.')).toBeInTheDocument();
+    const posts = fetchMock.mock.calls.filter(([url, init]) => String(url) === RUN && init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+  });
+
+  it('says why the jobs could not be run, and keeps their last runs', async () => {
+    serve(
+      () => makeAutoTopUpView(),
+      [
+        {
+          path: RUN,
+          method: 'POST',
+          respond: () =>
+            jsonError(409, {
+              error: 'jobs_running',
+              message: 'Another backend of the admin is running the jobs right now. Their runs show here once it ends.',
+            }),
+        },
+      ],
+    );
+    await openTab();
+
+    const jobs = section('Jobs');
+    fireEvent.click(await jobs.findByRole('button', { name: 'Run jobs now' }));
+    expect(
+      await jobs.findByText(
+        'Another backend of the admin is running the jobs right now. Their runs show here once it ends.',
+      ),
+    ).toBeInTheDocument();
+    const ran = formatAgo('2026-10-05T09:55:00.000Z');
+    expect(jobs.getByText(`Last run ${ran}: The alert job found nothing to do.`)).toBeInTheDocument();
+    expect(jobs.getByRole('button', { name: 'Run jobs now' })).toBeEnabled();
+  });
+
+  it('offers no run while every job is paused', async () => {
+    const paused = makeAutoTopUpView();
+    serve(() => ({ ...paused, jobs: paused.jobs.map((job) => ({ ...job, paused: true, pausedBy: 'operator' })) }));
+    await openTab();
+
+    expect(await section('Jobs').findByRole('button', { name: 'Run jobs now' })).toBeDisabled();
   });
 
   it('says why the view could not be read, with Retry', async () => {

@@ -33,13 +33,9 @@ import { nodeName, type FundingService } from './FundingService.js';
 import type { StampAutoTopUpStore } from './StampAutoTopUpStore.js';
 
 /**
- * What the wallet job uses of the store: what it sent in the last day, the stamps it topped up in it, and the warning
- * of a top-up it cannot send for.
+ * What the wallet job uses of the store: what it sent in the last day, and the warning of a top-up it cannot send for.
  */
-export type AutoTopUpWalletJobStore = Pick<
-  StampAutoTopUpStore,
-  'systemSendsSince' | 'lastSystemTopUps' | 'raiseWarning'
->;
+export type AutoTopUpWalletJobStore = Pick<StampAutoTopUpStore, 'systemSendsSince' | 'raiseWarning'>;
 
 export interface AutoTopUpWalletJobDeps {
   /** The send of the Balance tab, behind no password: the job calls the service the route calls. */
@@ -86,7 +82,7 @@ export interface AutoTopUpWalletRun {
 }
 
 export interface AutoTopUpWalletInput {
-  /** The ready, due stamps the system did not top up within the last day. */
+  /** The ready, due stamps. */
   due: readonly ReadyStamp[];
   settings: AutoTopUpSettings;
   /** The moment of the tick, in ms. */
@@ -259,8 +255,8 @@ function waitingText(plan: AutoTopUpWalletRun): string[] {
 /**
  * The wallet job of stamp auto top-up (docs/architecture/funding.md, "The three jobs"): it sends a short node from
  * the brand wallet what its due top-ups lack, with no password, through the send of the Balance tab, as the system
- * (`STAMP_AUTO_TOPUP`). It works over the marked stamps that are ready and due (`readStamp`), and leaves a stamp the
- * system topped up within the last day, which the stamp job leaves too. What it sends is `planWalletSends`'s. A send
+ * (`STAMP_AUTO_TOPUP`). It works over the marked stamps that are ready and due (`readStamp`), however recently the
+ * system topped one up before. What it sends is `planWalletSends`'s. A send
  * another send holds up (`FundingBusyError`) sends nothing in that run, and the next run works it out again.
  *
  * A due top-up it cannot send for, once its stamp has been due for an hour, raises the warning of a failed top-up
@@ -276,26 +272,12 @@ export class AutoTopUpWalletJob implements AutoTopUpJobRunner {
   async run(context: AutoTopUpTickContext): Promise<AutoTopUpJobResult> {
     const { settings, funding } = context;
     const now = context.now.getTime();
-    const ready = context.stamps
+    const due = context.stamps
       .map((stamp) => readStamp(stamp, settings, funding.postage))
       .filter((reading): reading is ReadyStamp => reading.state === 'ready' && reading.plan.phase === 'due');
-    if (ready.length === 0) return { ok: true, outcome: 'No marked stamp is due, so nothing was sent.' };
+    if (due.length === 0) return { ok: true, outcome: 'No marked stamp is due, so nothing was sent.' };
 
-    const since = new Date(now - AUTO_TOPUP_ONCE_PER_SECONDS * 1000);
-    const [sent, topUps] = await Promise.all([
-      this.deps.store.systemSendsSince(since),
-      this.deps.store.lastSystemTopUps(ready.map((stamp) => stamp.batch.batchId.toLowerCase())),
-    ]);
-    const recent = new Set(
-      topUps.filter((topUp) => topUp.at.getTime() > since.getTime()).map((topUp) => topUp.batchId.toLowerCase()),
-    );
-    const due = ready.filter((stamp) => !recent.has(stamp.batch.batchId.toLowerCase()));
-    if (due.length === 0) {
-      return {
-        ok: true,
-        outcome: 'Every due marked stamp was topped up within the last day, so nothing was sent for it again.',
-      };
-    }
+    const sent = await this.deps.store.systemSendsSince(new Date(now - AUTO_TOPUP_ONCE_PER_SECONDS * 1000));
     const input: AutoTopUpWalletInput = {
       due,
       settings,

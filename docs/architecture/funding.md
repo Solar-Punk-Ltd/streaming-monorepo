@@ -98,9 +98,11 @@ The settings of [auto top-up](#auto-top-up), and what its three jobs are doing.
 - **The numbers:** Top up when under (7 days), Top up to (14 days), Look ahead (1 day), Margin
   (10%), the xDAI warning (0.1 xDAI) and the daily ceiling, which is half the monthly estimate
   while the field is empty. Saving them asks for the password.
-- **A pause switch for each job**, with the job's last run and its outcome.
+- **A pause switch for each job**, with the job's last run and its outcome, and **Run jobs now**
+  under them, which runs the jobs that are not paused at once.
 - **Where things stand:** the monthly estimate for the marked stamps beside the brand wallet's
-  balances, what the wallet job sent in the last 24 hours, the top-ups coming up, the warnings that
+  balances, what the wallet job sent in the last 24 hours, the top-ups coming up with each stamp's
+  time left now (Time Left (Current), the manager's reading the jobs work from), the warnings that
   stand, and each notification channel: whether it is on, when it last took a notice and why one
   failed. The channels are set on the Notifications page ([notifications.md](notifications.md)).
 - **Disable auto top-up for this stamp**, under a warning about a marked stamp, a top-up that
@@ -217,6 +219,10 @@ A tick every 10 minutes reads the manager's inventory once and runs three jobs i
 pause switch on the Auto top-up tab. One backend runs a tick at a time, under a lock in the
 database.
 
+**Run jobs now** on the Auto top-up tab runs a tick at once, or right after the one under way. It
+runs what the next tick would run, by the same rules, so it needs no password. While another
+backend holds the lock it is refused, and that backend's run shows on the tab once it ends.
+
 1. **The alert job** moves no money. For a marked stamp within a day of the threshold it works out
    the days the top-up adds, its cost, the cost plus the margin, and what the brand wallet will
    send the stamp's node. It records that alert, shows it on the Auto top-up tab and sends it as a
@@ -260,7 +266,7 @@ What a marked stamp's state means for the stamp job:
 | Bought and waiting to be usable                        | Waits until the node calls it usable                                   |
 | Its node is unread, or its view of the chain is behind | Left for that tick. After an hour it is a failure                      |
 | Full                                                   | Topped up like any other. Room is a dilution's or a new batch's matter |
-| Topped up automatically in the last 24 hours           | Left, and reported as a failure: the price or a reading is far off     |
+| Topped up automatically a short while ago              | Topped up like any other once it is under the threshold again          |
 
 ### Notices and warnings
 
@@ -281,7 +287,7 @@ whichever backend runs the next tick. The alert job sends the notices of every w
 
 | Warning                             | Raised by      | For                                                                                                                                            |
 | ----------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| A top-up failed                     | the stamp job  | An operation refused or failed, a stamp due again within 24 hours, a node the admin funds no more                                              |
+| A top-up failed                     | the stamp job  | An operation refused or failed, a node the admin funds no more                                                                                 |
 | A top-up failed                     | the wallet job | A stamp due for an hour that no send can go for: the daily ceiling, a short brand wallet, an unconfirmed or changed address, an `unknown` send |
 | A top-up failed                     | the alert job  | A node unread or behind for an hour, and a node short for an hour while the wallet job is paused                                               |
 | The brand wallet is low, both kinds | the alert job  | The brand wallet's xBZZ under the monthly estimate, its xDAI under the threshold                                                               |
@@ -406,8 +412,11 @@ host.
   - at most the daily ceiling in any 24 hours, half the monthly estimate while none is saved;
   - one gas transfer to a node in 24 hours;
   - one send at a time, behind the 30 minutes an `unknown` item holds the next send back.
-- The stamp job tops up only: a marked stamp to the level and no further, at most once in 24
-  hours. Dilutions, purchases and chequebook moves stay a person's.
+- The stamp job tops up only: a marked stamp to the level and no further, from a current view of
+  the chain, and never while an earlier stamp operation is under way. Dilutions, purchases and
+  chequebook moves stay a person's. It has no daily limit of its own: a node that kept reporting
+  too little time left on a stamp would see it topped up at every tick, as long as the node holds
+  the xBZZ.
 - Every operation and every send gets an audit entry with its transaction hash.
 
 ## Settling a send

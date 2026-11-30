@@ -432,7 +432,18 @@ describe('the wallet job', () => {
     assert.match(failures()[0]![1], /it was sent gas within the last day already/);
   });
 
-  it('sends nothing for a node that holds what its top-up costs, nor for a stamp topped up within the day', async () => {
+  it('sends for a due stamp however recently the system topped it up', async () => {
+    const lack = planAt(6).costWithMarginPlur;
+    await journalledTopUp(NODE_A, BATCH_STAGE, 2);
+
+    const result = await job.run(await context([mark(NODE_A, BATCH_STAGE, alert(25, lack))], inventory({ days: 6 })));
+
+    assert.equal(result.ok, true, result.outcome);
+    assert.deepEqual(sentTransfers(), [['xbzz', NODE_A, lack]]);
+    assert.deepEqual(failures(), []);
+  });
+
+  it('sends nothing for a node that holds what its top-up costs, nor for a stamp that is not due', async () => {
     const plan = planAt(6);
     const covered = await job.run(
       await context(
@@ -444,15 +455,6 @@ describe('the wallet job', () => {
       ok: true,
       outcome: "Every due stamp's node holds what its top-up costs, so nothing was sent.",
     });
-
-    await journalledTopUp(NODE_A, BATCH_STAGE, 2);
-    const recent = await job.run(
-      await context([mark(NODE_A, BATCH_STAGE, alert(25, plan.costWithMarginPlur))], inventory({ days: 6 })),
-    );
-    assert.equal(
-      recent.outcome,
-      'Every due marked stamp was topped up within the last day, so nothing was sent for it again.',
-    );
 
     const healthy = await job.run(await context([mark(NODE_A, BATCH_STAGE, null)], inventory({ days: 8 })));
     assert.equal(healthy.outcome, 'No marked stamp is due, so nothing was sent.');

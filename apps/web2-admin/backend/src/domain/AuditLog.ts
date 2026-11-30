@@ -80,11 +80,12 @@ export type AuditAction =
   | 'archive.purchase.failed'
   | 'archive.listing'
   // Stamp auto top-up's settings, as people change them: the numbers, a mark put on or taken off stamps, and a job's
-  // pause.
+  // pause; and Run jobs now, with how the run went.
   | 'funding.auto_topup.settings'
   | 'funding.auto_topup.mark'
   | 'funding.auto_topup.unmark'
   | 'funding.auto_topup.job'
+  | 'funding.auto_topup.run'
   | 'funding.pin'
   | 'funding.transfer.request'
   | 'funding.transfer.sent'

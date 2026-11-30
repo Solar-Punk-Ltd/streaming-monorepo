@@ -1,5 +1,5 @@
 import { ADMIN_ERROR_STREAM_NOT_FOUND, ADMIN_ERROR_UNAUTHENTICATED } from '@streaming-monorepo/contracts';
-import { AUTO_TOPUP_NOT_MARKABLE_ERROR } from '@streaming-monorepo/web2-admin-common';
+import { AUTO_TOPUP_JOBS_RUNNING_ERROR, AUTO_TOPUP_NOT_MARKABLE_ERROR } from '@streaming-monorepo/web2-admin-common';
 import {
   NOT_TEST_STREAM_ERROR,
   NOTIFICATION_CHANNEL_NOT_SAVED_ERROR,
@@ -15,6 +15,7 @@ import {
   AdminRequiredError,
   ArchiveNotFoundError,
   ArchiveRefusedError,
+  AutoTopUpJobsRunningError,
   AutoTopUpNotMarkableError,
   CannotRemoveUserError,
   CatalogueMoveRefusedError,
@@ -288,6 +289,10 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
   }
   if (err instanceof AutoTopUpNotMarkableError) {
     res.status(409).json({ error: AUTO_TOPUP_NOT_MARKABLE_ERROR, message: err.message, problems: err.problems });
+    return;
+  }
+  if (err instanceof AutoTopUpJobsRunningError) {
+    res.status(409).json({ error: AUTO_TOPUP_JOBS_RUNNING_ERROR, message: err.message });
     return;
   }
   if (err instanceof FundingRefusedError) {

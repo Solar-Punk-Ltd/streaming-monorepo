@@ -12,14 +12,16 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import {
+  AutoTopUpJobsRunningError,
   AutoTopUpNotMarkableError,
   FundingManagerUnavailableError,
   FundingRefusedError,
   RequestShapeError,
 } from '../../src/domain/errors/index.js';
+import { AutoTopUpTick } from '../../src/domain/funding/AutoTopUpTick.js';
 import { StampAutoTopUpService } from '../../src/domain/funding/StampAutoTopUpService.js';
 
-import { InMemoryStampAutoTopUpStore } from './support/autoTopUpFakes.js';
+import { InMemoryStampAutoTopUpStore, jobsThatRun } from './support/autoTopUpFakes.js';
 import { InMemoryAuditLog, TEST_OPERATOR } from './support/fakes.js';
 import {
   BATCH_CATALOGUE,
@@ -28,6 +30,7 @@ import {
   DAY,
   FakeFundingManager,
   fundingBatch,
+  InMemoryFundingPinStore,
   InMemoryFundingStampStore,
   InMemoryFundingTransferStore,
   NODE_A,
@@ -50,7 +53,15 @@ function setup(over: { manager?: FakeFundingManager | null } = {}) {
   if (manager) manager.inventoryAnswer = stampInventory();
   const audit = new InMemoryAuditLog();
   const notifications = new InMemoryNotificationStore();
-  const service = new StampAutoTopUpService({ store, manager, audit, notifications, now: () => NOW });
+  const tick = new AutoTopUpTick({
+    store,
+    manager,
+    wallet: null,
+    pins: new InMemoryFundingPinStore(),
+    jobs: jobsThatRun(),
+    now: () => NOW,
+  });
+  const service = new StampAutoTopUpService({ store, manager, audit, notifications, tick, now: () => NOW });
   return { store, manager, audit, service, transfers, stamps, notifications };
 }
 
@@ -224,6 +235,7 @@ describe("stamp auto top-up's view", () => {
     assert.deepEqual(stage?.coming, {
       due: false,
       dueAt: new Date(NOW + plan.dueInSeconds * 1000).toISOString(),
+      ttlSeconds: 7.5 * DAY,
       days: 7,
       costPlur: '1000',
       costWithMarginPlur: '1100',
@@ -375,5 +387,77 @@ describe("stamp auto top-up's pauses", () => {
         { job: 'wallet', paused: false },
       ],
     );
+  });
+});
+
+describe("stamp auto top-up's Run jobs now", () => {
+  it('runs the jobs that are not paused at once, in order, and answers the view with their runs, audited', async () => {
+    const { service, audit } = setup();
+    await service.setJobPaused(TEST_OPERATOR, 'wallet', true);
+
+    const view = await service.runJobs(TEST_OPERATOR);
+
+    assert.deepEqual(
+      view.jobs.map((job) => [job.job, job.lastOk, job.lastOutcome]),
+      [
+        ['alert', true, 'The alert job ran.'],
+        ['wallet', null, null],
+        ['stamp', true, 'The stamp job ran.'],
+      ],
+    );
+    assert.equal(view.jobs[0]!.lastRunAt, new Date(NOW).toISOString());
+    assert.deepEqual(audit.entries.at(-1), {
+      actor: TEST_OPERATOR,
+      action: 'funding.auto_topup.run',
+      details: {
+        outcome: 'ran',
+        jobs: [
+          { job: 'alert', ok: true },
+          { job: 'stamp', ok: true },
+        ],
+      },
+    });
+  });
+
+  it('shows on each job why none ran when funding is not set up, and audits that', async () => {
+    const { service, audit } = setup({ manager: null });
+
+    const view = await service.runJobs(TEST_OPERATOR);
+
+    const problem = 'Funding is not set up: the admin has no MANAGER_API_URL and MANAGER_API_TOKEN.';
+    assert.deepEqual(
+      view.jobs.map((job) => [job.job, job.lastOk, job.lastOutcome]),
+      [
+        ['alert', false, problem],
+        ['wallet', false, problem],
+        ['stamp', false, problem],
+      ],
+    );
+    assert.deepEqual(audit.entries.at(-1)?.details, { outcome: 'unread', problem, jobs: ['alert', 'wallet', 'stamp'] });
+  });
+
+  it('is refused while another backend runs the jobs, and runs none of them here', async () => {
+    const { service, store, audit } = setup();
+    let release!: () => void;
+    store.lockGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Another backend's tick over the same database holds the lock while its run goes on.
+    const elsewhere = new AutoTopUpTick({
+      store,
+      manager: null,
+      wallet: null,
+      pins: new InMemoryFundingPinStore(),
+      jobs: [],
+      now: () => NOW,
+    });
+    const theirs = elsewhere.tick();
+
+    await assert.rejects(service.runJobs(TEST_OPERATOR), AutoTopUpJobsRunningError);
+
+    release();
+    await theirs;
+    assert.deepEqual(audit.entries.at(-1)?.details, { outcome: 'locked' });
+    assert.ok((await service.view()).jobs.every((job) => job.lastRunAt === null));
   });
 });

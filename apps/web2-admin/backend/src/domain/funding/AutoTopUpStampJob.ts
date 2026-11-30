@@ -1,5 +1,4 @@
 import {
-  AUTO_TOPUP_ONCE_PER_SECONDS,
   type FundingPostage,
   type FundingStampItem,
   type StampTopUpItemRequest,
@@ -29,8 +28,8 @@ import type { StampAutoTopUpStore } from './StampAutoTopUpStore.js';
 
 const logger = Logger.getInstance();
 
-/** What the stamp job uses of the store: the stamps the system topped up, and the warning of a failed top-up. */
-export type AutoTopUpStampJobStore = Pick<StampAutoTopUpStore, 'lastSystemTopUps' | 'raiseWarning' | 'clearWarning'>;
+/** What the stamp job uses of the store: the warning of a failed top-up. */
+export type AutoTopUpStampJobStore = Pick<StampAutoTopUpStore, 'raiseWarning' | 'clearWarning'>;
 
 export interface AutoTopUpStampJobDeps {
   /** The stamp operation of the Stamps tab, and its items as they stand: the job calls the service the route calls. */
@@ -44,8 +43,6 @@ export interface AutoTopUpStampRun {
   items: StampTopUpItemRequest[];
   /** The due stamps whose node is short: they wait for the wallet job's send. */
   short: string[];
-  /** The due stamps the system topped up within the last day: left, since a stamp due twice in a day is a failure. */
-  twice: string[];
   /** The stamps whose node or batch could not be read, or whose node's view of the chain is behind, with why. */
   unread: { batchId: string; reason: string }[];
   /** The stamps that ran out, or that their node holds no more: none takes a top-up. */
@@ -69,25 +66,20 @@ function topUpOf(stamp: ReadyStamp, postage: FundingPostage): StampTopUpItemRequ
 /**
  * The top-ups of one run (docs/architecture/funding.md, "The three jobs" and the stamp job's table): each wallet's due
  * stamps that it covers now, the xBZZ of the top-up and the xDAI of its gas after the ones before it, the least time
- * left first (`autoTopUpWalletPlan`). A stamp the system topped up within the last day is left. `recent` holds those
- * stamps' ids, in lower case.
+ * left first (`autoTopUpWalletPlan`). A due stamp is topped up however recently the system topped it up before.
  */
 export function planStampTopUps(
   readings: readonly AutoTopUpStampReading[],
-  recent: ReadonlySet<string>,
   postage: FundingPostage,
 ): AutoTopUpStampRun {
-  const run: AutoTopUpStampRun = { items: [], short: [], twice: [], unread: [], lost: [], unfunded: [] };
+  const run: AutoTopUpStampRun = { items: [], short: [], unread: [], lost: [], unfunded: [] };
   const due: ReadyStamp[] = [];
   for (const reading of readings) {
     const batchId = reading.stamp.mark.batchId.toLowerCase();
     if (reading.state === 'unread') run.unread.push({ batchId, reason: reading.reason });
     else if (reading.state === 'expired' || reading.state === 'gone') run.lost.push({ batchId, state: reading.state });
     else if (reading.state === 'unfunded') run.unfunded.push({ batchId, due: reading.due });
-    else if (reading.state === 'ready' && reading.plan.phase === 'due') {
-      if (recent.has(batchId)) run.twice.push(batchId);
-      else due.push(reading);
-    }
+    else if (reading.state === 'ready' && reading.plan.phase === 'due') due.push(reading);
   }
   for (const group of walletGroupsOf(due)) {
     for (const [index, item] of group.plan.items.entries()) {
@@ -104,11 +96,6 @@ function notesOf(run: AutoTopUpStampRun): string[] {
   return [
     ...(run.short.length > 0
       ? [`Waiting for the wallet job's send, since their node is short: ${listed(run.short)}.`]
-      : []),
-    ...(run.twice.length > 0
-      ? [
-          `Due again within a day of their last automatic top-up, so left: ${listed(run.twice)}. The price or a reading is far off.`,
-        ]
       : []),
     ...run.unread.map(({ batchId, reason }) => `Not topped up this run, ${shortBatchId(batchId)}: ${reason}`),
     ...run.lost.map(
@@ -140,9 +127,8 @@ const BY_HAND = 'Check it on the Stamps tab, and top it up by hand there if it n
  * the page (`FundingBusyError`) and a price of postage that rose since the tick read it leave the run with nothing
  * asked, and the next run quotes again.
  *
- * It raises the warning of a failed top-up (`topup_failed`) for what it sees: a stamp due again within a day of its
- * last automatic top-up, a due stamp no funded node holds, and a stamp operation refused when asked for or failed
- * after. It follows up the operations it asked for at its next run, and clears the warning of a stamp once its top-up
+ * It raises the warning of a failed top-up (`topup_failed`) for what it sees: a due stamp no funded node holds, and a
+ * stamp operation refused when asked for or failed after. It follows up the operations it asked for at its next run, and clears the warning of a stamp once its top-up
  * is confirmed.
  */
 export class AutoTopUpStampJob implements AutoTopUpJobRunner {
@@ -153,30 +139,15 @@ export class AutoTopUpStampJob implements AutoTopUpJobRunner {
   constructor(private readonly deps: AutoTopUpStampJobDeps) {}
 
   async run(context: AutoTopUpTickContext): Promise<AutoTopUpJobResult> {
-    const { settings, funding, now } = context;
+    const { settings, funding } = context;
     const followed = await this.followUp(context);
 
     const readings = context.stamps.map((stamp) => readStamp(stamp, settings, funding.postage));
     const due = readings.filter(
       (reading): reading is ReadyStamp => reading.state === 'ready' && reading.plan.phase === 'due',
     );
-    const since = now.getTime() - AUTO_TOPUP_ONCE_PER_SECONDS * 1000;
-    const topUps =
-      due.length > 0
-        ? await this.deps.store.lastSystemTopUps(due.map((stamp) => stamp.batch.batchId.toLowerCase()))
-        : [];
-    const recent = new Set(
-      topUps.filter((topUp) => topUp.at.getTime() > since).map((topUp) => topUp.batchId.toLowerCase()),
-    );
-    const run = planStampTopUps(readings, recent, funding.postage);
+    const run = planStampTopUps(readings, funding.postage);
     const byBatch = new Map(context.stamps.map((stamp) => [stamp.mark.batchId.toLowerCase(), stamp]));
-    for (const batchId of run.twice) {
-      await this.raise(
-        context,
-        byBatch.get(batchId),
-        'It was due again within a day of its last automatic top-up, so it was left: the price of postage or a reading is far off.',
-      );
-    }
     for (const { batchId } of run.unfunded.filter((unfunded) => unfunded.due)) {
       await this.raise(
         context,
@@ -187,7 +158,7 @@ export class AutoTopUpStampJob implements AutoTopUpJobRunner {
     }
 
     const notes = [...followed.notes, ...notesOf(run)];
-    const ok = followed.ok && run.twice.length === 0 && run.unfunded.every((unfunded) => !unfunded.due);
+    const ok = followed.ok && run.unfunded.every((unfunded) => !unfunded.due);
     if (run.items.length === 0) {
       const nothing = due.length === 0 ? 'No marked stamp is due, so nothing was topped up.' : 'Nothing was topped up.';
       return { ok, outcome: [nothing, ...notes].join(' ') };

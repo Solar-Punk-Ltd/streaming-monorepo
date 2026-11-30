@@ -1,5 +1,6 @@
 import { AUTO_TOPUP_JOBS, type AutoTopUpJob, type AutoTopUpSettings } from '@streaming-monorepo/web2-admin-common';
 
+import type { AutoTopUpJobRunner } from '../../../src/domain/funding/autoTopUpJobs.js';
 import type { SendLockOutcome } from '../../../src/domain/funding/FundingTransferRepository.js';
 import type {
   AutoTopUpAlert,
@@ -22,6 +23,11 @@ const BATCH_ID = /^0x[0-9a-f]{64}$/;
 
 function sameWarning(a: AutoTopUpWarningKey, b: AutoTopUpWarningKey): boolean {
   return a.kind === b.kind && a.batchId === b.batchId;
+}
+
+/** The three jobs as Run jobs now meets them in a test: each answers that it ran, in a sentence naming it. */
+export function jobsThatRun(): AutoTopUpJobRunner[] {
+  return AUTO_TOPUP_JOBS.map((job) => ({ job, run: async () => ({ ok: true, outcome: `The ${job} job ran.` }) }));
 }
 
 /**

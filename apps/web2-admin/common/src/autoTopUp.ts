@@ -21,6 +21,9 @@ export const FUNDING_AUTO_TOPUP_SETTINGS_PATH = `${FUNDING_AUTO_TOPUP_PATH}/sett
 /** `PUT`: mark or unmark stamps. */
 export const FUNDING_AUTO_TOPUP_MARKS_PATH = `${FUNDING_AUTO_TOPUP_PATH}/marks`;
 
+/** `POST`: Run jobs now, the jobs that are not paused run at once, as the next tick would run them. */
+export const FUNDING_AUTO_TOPUP_RUN_PATH = `${FUNDING_AUTO_TOPUP_PATH}/run`;
+
 /** The three jobs, in the order a tick runs them. */
 export const AUTO_TOPUP_JOBS = ['alert', 'wallet', 'stamp'] as const;
 export type AutoTopUpJob = (typeof AUTO_TOPUP_JOBS)[number];
@@ -37,9 +40,8 @@ export const AUTO_TOPUP_TICK_SECONDS = 600;
 export const AUTO_TOPUP_MONTH_DAYS = 30;
 
 /**
- * One day, the window of four rules: a stamp is topped up automatically at most once in it, a node takes at most one
- * gas transfer in it, the daily ceiling counts what the wallet job sent in it, and a standing warning goes out in
- * a notice again once it has passed.
+ * One day, the window of three rules: a node takes at most one gas transfer in it, the daily ceiling counts what the
+ * wallet job sent in it, and a standing warning goes out in a notice again once it has passed.
  */
 export const AUTO_TOPUP_ONCE_PER_SECONDS = SECONDS_PER_DAY;
 
@@ -65,6 +67,9 @@ export const AUTO_TOPUP_AMOUNT_PLACES = 2;
 
 /** 409: a stamp named for a mark is one the admin cannot top up, or one the manager does not list. */
 export const AUTO_TOPUP_NOT_MARKABLE_ERROR = 'not_markable';
+
+/** 409: Run jobs now found another backend of the admin running the jobs, so this one ran none. */
+export const AUTO_TOPUP_JOBS_RUNNING_ERROR = 'jobs_running';
 
 /**
  * The numbers of the Auto top-up tab. A marked stamp with less than `topUpUnderDays` left is due, and is topped up to
@@ -201,6 +206,8 @@ export interface AutoTopUpComing {
   due: boolean;
   /** When it falls due at today's price, or fell due. */
   dueAt: string;
+  /** The stamp's time left now, in seconds, as the manager reads it for the view: the reading the jobs work from. */
+  ttlSeconds: number;
   /** The whole days the top-up adds. */
   days: number;
   /** What the top-up costs at today's price, PLUR. */

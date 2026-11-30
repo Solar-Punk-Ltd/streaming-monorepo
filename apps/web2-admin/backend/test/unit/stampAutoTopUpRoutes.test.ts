@@ -8,10 +8,12 @@ import { after, before, describe, it } from 'node:test';
 
 import {
   AUTO_TOPUP_DEFAULTS,
+  AUTO_TOPUP_JOBS_RUNNING_ERROR,
   AUTO_TOPUP_NOT_MARKABLE_ERROR,
   type AutoTopUpView,
   FUNDING_AUTO_TOPUP_MARKS_PATH,
   FUNDING_AUTO_TOPUP_PATH,
+  FUNDING_AUTO_TOPUP_RUN_PATH,
   FUNDING_AUTO_TOPUP_SETTINGS_PATH,
   fundingAutoTopUpJobPath,
   SESSION_COOKIE_NAME,
@@ -22,9 +24,10 @@ import { errorHandler } from '../../src/api/middleware/errorHandler.js';
 import { createRequireAuth } from '../../src/api/middleware/requireAuth.js';
 import { createAutoTopUpRouter } from '../../src/api/routes/autoTopUp.js';
 import { AuthService } from '../../src/domain/auth/AuthService.js';
+import { AutoTopUpTick } from '../../src/domain/funding/AutoTopUpTick.js';
 import { StampAutoTopUpService } from '../../src/domain/funding/StampAutoTopUpService.js';
 
-import { InMemoryStampAutoTopUpStore } from './support/autoTopUpFakes.js';
+import { InMemoryStampAutoTopUpStore, jobsThatRun } from './support/autoTopUpFakes.js';
 import {
   InMemoryCredentialRepository,
   InMemorySessionRepository,
@@ -32,7 +35,14 @@ import {
   TEST_SETUP,
 } from './support/authFixtures.js';
 import { InMemoryAuditLog } from './support/fakes.js';
-import { BATCH_STAGE, FakeFundingManager, NODE_A, NODE_B, stampInventory } from './support/fundingFakes.js';
+import {
+  BATCH_STAGE,
+  FakeFundingManager,
+  InMemoryFundingPinStore,
+  NODE_A,
+  NODE_B,
+  stampInventory,
+} from './support/fundingFakes.js';
 import { InMemoryNotificationStore } from './support/notificationFakes.js';
 
 const PASSWORD = 'a-long-enough-password';
@@ -56,7 +66,14 @@ before(async () => {
   const manager = new FakeFundingManager();
   manager.inventoryAnswer = stampInventory();
   const notifications = new InMemoryNotificationStore();
-  const autoTopUp = new StampAutoTopUpService({ store, manager, audit, notifications });
+  const tick = new AutoTopUpTick({
+    store,
+    manager,
+    wallet: null,
+    pins: new InMemoryFundingPinStore(),
+    jobs: jobsThatRun(),
+  });
+  const autoTopUp = new StampAutoTopUpService({ store, manager, audit, notifications, tick });
 
   const app = express();
   app.use(express.json());
@@ -162,5 +179,40 @@ describe('the auto top-up routes', () => {
 
     assert.equal((await send('PUT', `${FUNDING_AUTO_TOPUP_PATH}/jobs/other`, { paused: true })).status, 400);
     assert.ok(audit.withAction('funding.auto_topup.job').every((entry) => entry.actor.kind === 'operator'));
+  });
+
+  it('run the jobs now for a session, and refuse while another backend runs them', async () => {
+    assert.equal((await send('PUT', fundingAutoTopUpJobPath('stamp'), { paused: false })).status, 200);
+    assert.equal((await send('POST', FUNDING_AUTO_TOPUP_RUN_PATH, undefined, false)).status, 401);
+
+    const ran = await send('POST', FUNDING_AUTO_TOPUP_RUN_PATH);
+    assert.equal(ran.status, 200);
+    assert.deepEqual(
+      ((await ran.json()) as AutoTopUpView).jobs.map((job) => job.lastOutcome),
+      ['The alert job ran.', 'The wallet job ran.', 'The stamp job ran.'],
+    );
+    assert.equal(audit.withAction('funding.auto_topup.run').at(-1)?.actor.kind, 'operator');
+
+    let release!: () => void;
+    store.lockGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Another backend's tick over the same database holds the lock while its run goes on.
+    const elsewhere = new AutoTopUpTick({
+      store,
+      manager: null,
+      wallet: null,
+      pins: new InMemoryFundingPinStore(),
+      jobs: [],
+    });
+    const theirs = elsewhere.tick();
+    const refused = await send('POST', FUNDING_AUTO_TOPUP_RUN_PATH);
+    release();
+    await theirs;
+    store.lockGate = null;
+    assert.equal(refused.status, 409);
+    const body = (await refused.json()) as { error: string; message: string };
+    assert.equal(body.error, AUTO_TOPUP_JOBS_RUNNING_ERROR);
+    assert.match(body.message, /Another backend of the admin is running the jobs/);
   });
 });

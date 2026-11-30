@@ -16,7 +16,7 @@ import { actorOf, signedInSession } from '../middleware/requireAuth.js';
 import { validateBody, validateParams } from '../middleware/validate.js';
 
 export interface AutoTopUpRoutesDeps {
-  autoTopUp: Pick<StampAutoTopUpService, 'view' | 'saveSettings' | 'setMarks' | 'setJobPaused'>;
+  autoTopUp: Pick<StampAutoTopUpService, 'view' | 'saveSettings' | 'setMarks' | 'setJobPaused' | 'runJobs'>;
   /** The password check saving the settings asks for, a send's own. */
   authService: Pick<AuthService, 'confirmPassword'>;
   requireAuth: RequestHandler;
@@ -78,6 +78,8 @@ const jobSchema = object({ paused: boolean().required() }).noUnknown(true);
  * - `PUT /marks` takes `AutoTopUpMarksRequest`. A stamp the admin could not top up now, or that the manager does not
  *   list, answers 409 `not_markable` with a sentence for each in `problems`, and nothing is marked.
  * - `PUT /jobs/:job` takes `AutoTopUpJobRequest`.
+ * - `POST /run`, Run jobs now, takes no body: the jobs that are not paused run at once, as the next tick would run
+ *   them, and the view answered shows their runs. 409 `jobs_running` while another backend runs them.
  */
 export function createAutoTopUpRouter(deps: AutoTopUpRoutesDeps): Router {
   const { autoTopUp, authService, requireAuth } = deps;
@@ -130,6 +132,14 @@ export function createAutoTopUpRouter(deps: AutoTopUpRoutesDeps): Router {
       const { paused } = req.body as { paused: boolean };
       const job = String(req.params.job) as AutoTopUpJob;
       const response: AutoTopUpView = await autoTopUp.setJobPaused(actorOf(req), job, paused);
+      res.json(response);
+    }),
+  );
+
+  router.post(
+    '/run',
+    asyncHandler(async (req: Request, res: Response) => {
+      const response: AutoTopUpView = await autoTopUp.runJobs(actorOf(req));
       res.json(response);
     }),
   );

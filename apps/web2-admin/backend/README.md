@@ -1881,7 +1881,7 @@ batch replaced and the price of postage it was worked out at),
 
 The settings of stamp auto top-up and where it stands, under `/api/funding/auto-top-up` (`autoTopUp.ts` in common
 names the paths and the shapes). Each route needs a session, and each write answers the whole view and is audited with
-the user's name: `funding.auto_topup.settings`, `.mark`, `.unmark` and `.job`. The store is
+the user's name: `funding.auto_topup.settings`, `.mark`, `.unmark`, `.job` and `.run`. The store is
 `StampAutoTopUpRepository`, migrations 034 and 035. `docs/architecture/funding.md`, "Auto top-up", is the design.
 
 | Method | Path                                 | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -1890,10 +1890,12 @@ the user's name: `funding.auto_topup.settings`, `.mark`, `.unmark` and `.job`. T
 | PUT    | `/api/funding/auto-top-up/settings`  | `{ password, settings }` in, behind the password as a send: `401 invalid_credentials` when it is wrong, `429 too_many_attempts` once locked out, `400 validation_error` with `autoTopUpSettingsProblems`                                                                                                                                                                                                                                                                |
 | PUT    | `/api/funding/auto-top-up/marks`     | `{ marked, items: [{ nodeId, batchId }] }` in. A mark is checked against the manager's inventory read now: a batch a stage's node or the catalogue node uploads with, or an archive stamp such a node holds, read whole, usable and not expired. Any other is `409 not_markable` with a sentence each in `problems`, and nothing is marked. An unmark takes each stamp's alert and warnings with it, and asks the manager nothing                                       |
 | PUT    | `/api/funding/auto-top-up/jobs/:job` | `{ paused }` in: pauses `alert`, `wallet` or `stamp`, or lets it run again; `400` for any other job                                                                                                                                                                                                                                                                                                                                                                     |
+| POST   | `/api/funding/auto-top-up/run`       | No body. Run jobs now: the jobs that are not paused run at once, in order, as the next tick would run them, or right after the tick under way; the view answered shows their runs. `409 jobs_running` while another backend holds the tick lock and runs them                                                                                                                                                                                                           |
 
 A marked stamp shows a coming top-up while its alert is recorded and the manager's inventory reads it with a price of
-postage: the figures are the alert's, and when it falls due is the plan's now. `sendAt` is the end of the alert's wait,
-while something is sent for it and the alert was given.
+postage: the figures are the alert's, and when it falls due is the plan's now, as is `ttlSeconds`, the stamp's time
+left in the inventory read for the view. `sendAt` is the end of the alert's wait, while something is sent for it and
+the alert was given.
 
 The view's `notifications` are the channels of the Notifications page, in the order of `NOTIFICATION_CHANNEL_KINDS`,
 read from `NotificationRepository` (migration 035): whether each was saved and is on, when it last took a notice, why

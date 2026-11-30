@@ -34,7 +34,7 @@ import {
 import * as api from '../../api';
 import { formatAgo, formatDateTime } from '../../dateUtil';
 import { errorMessage } from '../../errors';
-import { shortHex } from '../../format';
+import { formatTimeLeft, shortHex } from '../../format';
 import { ApiError } from '../../http';
 import { monoFont } from '../../theme/createAdminTheme';
 import {
@@ -51,7 +51,6 @@ import {
 import { autoTopUpUnread, useAutoTopUp } from './AutoTopUpMarks';
 import { FundingFrame, useFundingView } from './FundingFrame';
 import { PasswordDialog } from './PasswordDialog';
-import { dayCount } from './stamps';
 
 /** The Funding view is read for the brand wallet's balances alone, so a reading asks nothing more of the tab. */
 const NO_FOLLOW = () => undefined;
@@ -90,7 +89,10 @@ function sendText(coming: AutoTopUpComing): string {
   return `${xbzzText(coming.sendPlur)}${coming.gasSend ? ' and gas' : ''}`;
 }
 
-/** The top-ups coming up, the soonest first, or a line saying there are none. */
+/**
+ * The top-ups coming up, the soonest first, each with the stamp's time left as the manager reads it now, or a line
+ * saying there are none.
+ */
 function Coming({ stamps }: { stamps: readonly AutoTopUpStampState[] }) {
   const coming = stamps
     .flatMap((stamp) => (stamp.coming ? [{ stamp, next: stamp.coming }] : []))
@@ -109,7 +111,7 @@ function Coming({ stamps }: { stamps: readonly AutoTopUpStampState[] }) {
           <TableRow>
             <TableCell>Stamp</TableCell>
             <TableCell>Due</TableCell>
-            <TableCell align="right">Days</TableCell>
+            <TableCell align="right">Time Left (Current)</TableCell>
             <TableCell align="right">Cost</TableCell>
             <TableCell align="right">With margin</TableCell>
             <TableCell>The brand wallet sends</TableCell>
@@ -128,7 +130,7 @@ function Coming({ stamps }: { stamps: readonly AutoTopUpStampState[] }) {
                 </Stack>
               </TableCell>
               <TableCell>{next.due ? 'Due now' : formatDateTime(next.dueAt)}</TableCell>
-              <TableCell align="right">{dayCount(next.days)}</TableCell>
+              <TableCell align="right">{formatTimeLeft(next.ttlSeconds)}</TableCell>
               <TableCell align="right">{xbzzText(next.costPlur)}</TableCell>
               <TableCell align="right">{xbzzText(next.costWithMarginPlur)}</TableCell>
               <TableCell>{sendText(next)}</TableCell>
@@ -371,18 +373,22 @@ function JobLine({
   );
 }
 
-/** The three jobs, each with its pause switch. */
+/**
+ * The three jobs, each with its pause switch, and Run jobs now, which runs the ones not paused at once, as the next tick
+ * would run them. The view it answers shows their runs.
+ */
 function Jobs({ view, now, onView }: { view: AutoTopUpView; now: number; onView: (next: AutoTopUpView) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const allPaused = view.jobs.every((job) => job.paused);
 
-  const pause = async (job: AutoTopUpJob, paused: boolean) => {
+  const write = async (call: () => Promise<AutoTopUpView>, fallback: string) => {
     setBusy(true);
     setError(null);
     try {
-      onView(await api.setAutoTopUpJob(job, paused));
+      onView(await call());
     } catch (e: unknown) {
-      setError(errorMessage(e, 'The job could not be paused or resumed.'));
+      setError(errorMessage(e, fallback));
     } finally {
       setBusy(false);
     }
@@ -395,8 +401,25 @@ function Jobs({ view, now, onView }: { view: AutoTopUpView; now: number; onView:
       </Typography>
       {error ? <Alert severity="error">{error}</Alert> : null}
       {view.jobs.map((job) => (
-        <JobLine key={job.job} job={job} now={now} busy={busy} onPause={(paused) => void pause(job.job, paused)} />
+        <JobLine
+          key={job.job}
+          job={job}
+          now={now}
+          busy={busy}
+          onPause={(paused) =>
+            void write(() => api.setAutoTopUpJob(job.job, paused), 'The job could not be paused or resumed.')
+          }
+        />
       ))}
+      <Stack direction="row" spacing={1}>
+        <Button
+          variant="contained"
+          disabled={busy || allPaused}
+          onClick={() => void write(() => api.runAutoTopUpJobs(), 'The jobs could not be run.')}
+        >
+          Run jobs now
+        </Button>
+      </Stack>
     </Section>
   );
 }

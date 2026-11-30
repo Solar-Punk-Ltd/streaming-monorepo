@@ -551,14 +551,19 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
   set up, or on or off with when it last took a notice, and in red why its last notice failed and
   how many notices wait for it, with a link to the [Notifications](#notifications-notifications)
   page, and a line saying the alerts and warnings show on this tab alone while no channel is on;
-  the top-ups coming up, the soonest first, with each one's cost, the cost with the margin, what the
-  brand wallet sends its node, and when the alert went out and the send may go; and the warnings
+  the top-ups coming up, the soonest first, with when each falls due, the stamp's time left now
+  (Time Left (Current): the manager's reading of the batch, which the jobs work from, in the Stamps
+  tab's format), each one's cost, the cost with the margin, what the brand wallet sends its node,
+  and when the alert went out and the send may go; and the warnings
   that stand, with since when and when a notice last told of each. A warning about a marked stamp,
   a top-up that failed or a stamp that expired, has Disable auto top-up for this stamp under its
   words, which takes the stamp's mark off (`PUT /api/funding/auto-top-up/marks`, `marked: false`)
   and the warning with it: how a stamp the Stamps tab no longer lists is switched off.
 - **Jobs:** the alert, wallet and stamp jobs, each with a pause switch that is on while it runs, who
-  paused it and when, and its last run with its outcome, in red when it failed.
+  paused it and when, and its last run with its outcome, in red when it failed. Run jobs now, under
+  them where Save numbers is under the numbers, runs the jobs that are not paused at once
+  (`POST /api/funding/auto-top-up/run`) and shows their runs. It is off while every job is paused,
+  and says why when another backend is running them.
 - **Numbers:** Top up when under, Top up to, Look ahead, Margin, the xDAI warning and the daily
   ceiling, which is empty while it follows half the monthly estimate. Every reason they cannot be
   saved, the common `autoTopUpSettingsProblems`, shows under them as they are typed, and Save

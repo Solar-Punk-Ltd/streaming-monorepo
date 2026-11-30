@@ -126,8 +126,8 @@ export interface AutoTopUpJournalledSends {
  * A warning is written by the job that sees its cause, at once, so it stands in the database whichever backend runs
  * the next tick:
  *
- * - `topup_failed` is raised by the stamp job for an operation refused or failed, a stamp due again within 24 hours,
- *   and a node the admin funds no more; by the wallet job for a stamp due for an hour that no send can go for, because
+ * - `topup_failed` is raised by the stamp job for an operation refused or failed, and a node the admin funds no
+ *   more; by the wallet job for a stamp due for an hour that no send can go for, because
  *   of the daily ceiling, a brand wallet that is short, an unconfirmed or changed address, or the hold of an `unknown`
  *   send; and by the alert job for a node unread or behind for an hour, and for a node short for an hour while the
  *   wallet job is paused.
@@ -179,8 +179,8 @@ export interface StampAutoTopUpStore {
   recordNotices(update: Partial<AutoTopUpNoticesRow>): Promise<void>;
 
   /**
-   * Each of these stamps' latest top-up that the system asked for and that did not fail, from the stamp journal. The
-   * stamp job leaves a stamp topped up within `AUTO_TOPUP_ONCE_PER_SECONDS`, and the row shows the last one.
+   * Each of these stamps' latest top-up that the system asked for and that did not fail, from the stamp journal, which
+   * the Auto top-up tab's row of the stamp shows.
    */
   lastSystemTopUps(batchIds: readonly string[]): Promise<AutoTopUpJournalledTopUp[]>;
   /** What the system sent from the brand wallet since `since`, from the send journal: the daily ceiling counts it. */

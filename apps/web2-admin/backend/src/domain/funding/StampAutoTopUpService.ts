@@ -18,11 +18,17 @@ import {
 import { getErrorMessage } from '../../utils/errorUtils.js';
 import { describeActor, type OperatorActor } from '../actor.js';
 import { recordAudit, type AuditLog } from '../AuditLog.js';
-import { FundingManagerUnavailableError, FundingRefusedError, RequestShapeError } from '../errors/index.js';
+import {
+  AutoTopUpJobsRunningError,
+  FundingManagerUnavailableError,
+  FundingRefusedError,
+  RequestShapeError,
+} from '../errors/index.js';
 import { AutoTopUpNotMarkableError } from '../errors/AutoTopUpNotMarkableError.js';
 import { Logger } from '../Logger.js';
 import { notificationChannelStatuses, type NotificationStatusSource } from '../notifications/channelStatus.js';
 
+import type { AutoTopUpTick, AutoTopUpTickOutcome } from './AutoTopUpTick.js';
 import { ADMIN_FUNDING_CHAIN_ID, managerProblem } from './FundingService.js';
 import type { ManagerFundingClient } from './ManagerFundingClient.js';
 import type {
@@ -37,6 +43,9 @@ const logger = Logger.getInstance();
 /** What the view reads of the manager: its inventory, the nodes, their batches and the price of postage. */
 export type AutoTopUpManager = Pick<ManagerFundingClient, 'inventory'>;
 
+/** What Run jobs now asks of the tick: a run at once, or right after the one under way, and how it went. */
+export type AutoTopUpRunner = Pick<AutoTopUpTick, 'tick'>;
+
 export interface StampAutoTopUpServiceDeps {
   store: StampAutoTopUpStore;
   /** The manager's funding API, or null without MANAGER_API_URL and MANAGER_API_TOKEN. */
@@ -44,7 +53,21 @@ export interface StampAutoTopUpServiceDeps {
   audit: AuditLog;
   /** The admin's notification channels, whose status the view shows. */
   notifications: NotificationStatusSource;
+  /** The tick of the three jobs, which Run jobs now runs at once. */
+  tick: AutoTopUpRunner;
   now?: () => number;
+}
+
+/** What the audit keeps of Run jobs now: how the run went, and each job that ran with whether it went well. */
+function runDetails(outcome: AutoTopUpTickOutcome): Record<string, unknown> {
+  switch (outcome.state) {
+    case 'ran':
+      return { outcome: 'ran', jobs: outcome.jobs.map(({ job, result }) => ({ job, ok: result.ok })) };
+    case 'unread':
+      return { outcome: 'unread', problem: outcome.problem, jobs: outcome.jobs };
+    default:
+      return { outcome: outcome.state };
+  }
 }
 
 /** The settings as the view answers them, from the saved row. */
@@ -97,14 +120,15 @@ export function markableOf(item: AutoTopUpMarkItem, inventory: FundingInventory)
 }
 
 /**
- * Stamp auto top-up's settings view and its three writes: the numbers, the marks and each job's pause.
- * The jobs themselves run in the tick. Every write is audited with the operator's name and answers the whole view.
+ * Stamp auto top-up's settings view and its three writes: the numbers, the marks and each job's pause; and Run jobs
+ * now. The jobs themselves run in the tick. Every write is audited with the operator's name and answers the whole view.
  */
 export class StampAutoTopUpService {
   private readonly store: StampAutoTopUpStore;
   private readonly manager: AutoTopUpManager | null;
   private readonly audit: AuditLog;
   private readonly notifications: NotificationStatusSource;
+  private readonly tick: AutoTopUpRunner;
   private readonly now: () => number;
 
   constructor(deps: StampAutoTopUpServiceDeps) {
@@ -112,6 +136,7 @@ export class StampAutoTopUpService {
     this.manager = deps.manager;
     this.audit = deps.audit;
     this.notifications = deps.notifications;
+    this.tick = deps.tick;
     this.now = deps.now ?? Date.now;
   }
 
@@ -156,7 +181,9 @@ export class StampAutoTopUpService {
           ? { at: lastTopUp.at.toISOString(), days: lastTopUp.days, costPlur: lastTopUp.costPlur }
           : null,
         coming:
-          readable && postage ? comingOf(mark, autoTopUpStampPlan(readable, settings, postage), settings, now) : null,
+          readable && postage
+            ? comingOf(mark, readable.ttlSeconds, autoTopUpStampPlan(readable, settings, postage), settings, now)
+            : null,
         problem: problem?.message ?? null,
       };
     });
@@ -253,6 +280,19 @@ export class StampAutoTopUpService {
     return this.view();
   }
 
+  /**
+   * `POST .../run`, Run jobs now: the jobs that are not paused run at once, in order, as the next tick would run them,
+   * or right after the tick under way. Each records its run as in a tick, so the view this answers shows them. Another
+   * backend running them under the tick lock refuses it with `AutoTopUpJobsRunningError`. Audited with how it went.
+   */
+  async runJobs(actor: OperatorActor): Promise<AutoTopUpView> {
+    logger.info(`[AutoTopUp] ${describeActor(actor)} ran the jobs now`);
+    const outcome = await this.tick.tick();
+    await recordAudit(this.audit, { actor, action: 'funding.auto_topup.run', details: runDetails(outcome) });
+    if (outcome.state === 'locked') throw new AutoTopUpJobsRunningError();
+    return this.view();
+  }
+
   /** The inventory for the view, or null when funding is not set up, the manager could not be read, or is elsewhere. */
   private async readInventoryForView(): Promise<FundingInventory | null> {
     if (!this.manager) return null;
@@ -291,11 +331,13 @@ export class StampAutoTopUpService {
 
 /**
  * The top-up coming for a marked stamp, from its recorded alert and its plan at today's price, or null while no alert
- * is recorded. The figures are the alert's, which the wallet job sends by; `due` and `dueAt` are the plan's now.
- * `sendAt` is the end of the alert's wait, while something is sent for it and the alert was given.
+ * is recorded. The figures are the alert's, which the wallet job sends by; `due`, `dueAt` and `ttlSeconds`, the
+ * stamp's time left as the manager reads it now, are the plan's now. `sendAt` is the end of the alert's wait, while
+ * something is sent for it and the alert was given.
  */
 function comingOf(
   mark: AutoTopUpMarkRow,
+  ttlSeconds: number,
   plan: ReturnType<typeof autoTopUpStampPlan>,
   settings: AutoTopUpSettings,
   now: number,
@@ -306,6 +348,7 @@ function comingOf(
   return {
     due: plan.phase === 'due',
     dueAt: new Date(now + plan.dueInSeconds * 1000).toISOString(),
+    ttlSeconds,
     days: alert.days,
     costPlur: alert.costPlur,
     costWithMarginPlur: alert.costWithMarginPlur,

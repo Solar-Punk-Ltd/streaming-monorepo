@@ -221,26 +221,23 @@ describe('the stamp job', () => {
     );
   });
 
-  it('leaves a stamp the system topped up within the last day, and raises its failure', async () => {
-    await journalledTopUp(NODE_A, BATCH_STAGE, 23);
+  it('tops up a due stamp however recently the system topped it up, and raises no failure', async () => {
+    await journalledTopUp(NODE_A, BATCH_STAGE, 1);
     await journalledTopUp(NODE_RUNG, BATCH_RUNG, 25);
 
     const result = await job.run(context([mark(NODE_A, BATCH_STAGE), mark(NODE_RUNG, BATCH_RUNG)]));
     await stamps.idle();
 
+    const topUps = (batchId: string) =>
+      [...journal.rows.values()].filter((row) => row.batchId === batchId && row.state === 'confirmed').length;
     assert.deepEqual(
-      [...journal.rows.values()].filter((row) => row.state === 'confirmed' && row.days === 7).map((row) => row.batchId),
-      [BATCH_RUNG],
-      'a top-up more than a day ago allows another',
+      [topUps(BATCH_STAGE), topUps(BATCH_RUNG)],
+      [2, 2],
+      'the earlier top-up and a new one each: a top-up an hour ago holds back no other',
     );
-    assert.equal(result.ok, false);
-    assert.match(result.outcome, /Due again within a day of their last automatic top-up, so left: 0xb1b1b1b1…\./);
-    const [[batchId, message]] = failures() as [[string, string]];
-    assert.equal(batchId, BATCH_STAGE);
-    assert.equal(
-      message,
-      'The batch of stage "Main stage" (batch 0xb1b1b1b1…, on Main stage uploader) could not be topped up. It has 6 days left. It was due again within a day of its last automatic top-up, so it was left: the price of postage or a reading is far off. Check it on the Stamps tab, and top it up by hand there if it needs it.',
-    );
+    assert.equal(result.ok, true);
+    assert.doesNotMatch(result.outcome, /within a day/);
+    assert.deepEqual(failures(), []);
   });
 
   it('goes by a current view of the chain only, and leaves since when to the alert job', async () => {

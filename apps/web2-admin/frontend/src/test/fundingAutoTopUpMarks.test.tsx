@@ -116,6 +116,7 @@ describe('the Auto top-up switch on the Stamps tab', () => {
       coming: {
         due: false,
         dueAt,
+        ttlSeconds: 8 * DAY,
         days: 7,
         costPlur: xbzz('0.304'),
         costWithMarginPlur: xbzz('0.335'),

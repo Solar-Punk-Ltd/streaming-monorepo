@@ -75,6 +75,7 @@ const autoTopUp: AutoTopUpRoutesDeps['autoTopUp'] = {
   saveSettings: notReached,
   setMarks: notReached,
   setJobPaused: notReached,
+  runJobs: notReached,
 };
 
 const notifications: NotificationRoutesDeps['notifications'] = {

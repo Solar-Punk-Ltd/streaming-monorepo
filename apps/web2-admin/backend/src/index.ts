@@ -383,14 +383,8 @@ async function main(): Promise<void> {
   batchPurchases.boot();
   // The admin's notification channels, set on the Notifications page, and the notices that wait for one.
   const notificationStore = new NotificationRepository(database.pool);
-  // Stamp auto top-up's settings, marks and pauses; its view shows each notification channel's status.
+  // Stamp auto top-up's settings, marks and pauses, and what its three jobs keep between their runs.
   const autoTopUpStore = new StampAutoTopUpRepository(database.pool);
-  const autoTopUp = new StampAutoTopUpService({
-    store: autoTopUpStore,
-    manager: managerFunding,
-    audit: auditLog,
-    notifications: notificationStore,
-  });
   // A channel's secret is sealed under a key derived from BRAND_WALLET_SECRET: without that secret no channel can be
   // saved or tested, and the Notifications page says so.
   const channelSecretKey = config.brandWalletSecret === null ? null : channelSecretKeyFrom(config.brandWalletSecret);
@@ -443,6 +437,15 @@ async function main(): Promise<void> {
         store: autoTopUpStore,
       }),
     ],
+  });
+  // The Auto top-up tab's view and writes, and Run jobs now, which runs this tick at once. Its view shows each
+  // notification channel's status.
+  const autoTopUp = new StampAutoTopUpService({
+    store: autoTopUpStore,
+    manager: managerFunding,
+    audit: auditLog,
+    notifications: notificationStore,
+    tick: autoTopUpTick,
   });
   autoTopUpTick.start();
 

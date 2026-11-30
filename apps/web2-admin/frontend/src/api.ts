@@ -104,6 +104,7 @@ import {
 import {
   FUNDING_AUTO_TOPUP_MARKS_PATH,
   FUNDING_AUTO_TOPUP_PATH,
+  FUNDING_AUTO_TOPUP_RUN_PATH,
   FUNDING_AUTO_TOPUP_SETTINGS_PATH,
   fundingAutoTopUpJobPath,
   type AutoTopUpJob,
@@ -592,6 +593,16 @@ export function setAutoTopUpJob(job: AutoTopUpJob, paused: boolean): Promise<Aut
   const body: AutoTopUpJobRequest = { paused };
   return sendJson<AutoTopUpView>('PUT', fundingAutoTopUpJobPath(job), body, {
     fallback: 'The job could not be paused or resumed.',
+  });
+}
+
+/**
+ * Run jobs now: the jobs that are not paused run at once, as the next tick would run them, and the view answered shows
+ * their runs. A 409 `jobs_running` carries the API's sentence: another backend is running them.
+ */
+export function runAutoTopUpJobs(): Promise<AutoTopUpView> {
+  return sendJson<AutoTopUpView>('POST', FUNDING_AUTO_TOPUP_RUN_PATH, undefined, {
+    fallback: 'The jobs could not be run.',
   });
 }
 
