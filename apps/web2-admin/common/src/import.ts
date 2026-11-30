@@ -252,7 +252,7 @@ export function importHoldsPlace(state: ImportState): boolean {
  * - `file`: the file is no video the admin can take, in `pauseMessage`: unreadable, no picture, no length.
  * - `disk`: the server ran short of free disk.
  * - `batch`: the archive stamp ran out, is full, lacks the room, or can be written no longer.
- * - `node`: the catalogue node does not answer, or is designated anew.
+ * - `node`: the catalogue node does not answer. A node designated anew is a `batch` pause: the stamp is not on it.
  * - `funds`: the catalogue node's chequebook is under the archive's floor.
  * - `problem`: anything else, in `pauseMessage`: ffmpeg stopped, a tag that stopped moving.
  */

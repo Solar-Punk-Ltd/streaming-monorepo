@@ -205,7 +205,7 @@ user decides. The panel comes to front once per pause for the user who started i
 | `file`    | the file is no video the admin can take                                 | Replace file, Cancel               |
 | `disk`    | the server ran short of free disk                                       | Try again, Cancel                  |
 | `batch`   | the stamp ran out, is full, lacks the room, or can be written no longer | another stamp, Try again, Cancel   |
-| `node`    | the catalogue node does not answer or is designated anew                | Try again, Cancel                  |
+| `node`    | the catalogue node does not answer                                      | Try again, Cancel                  |
 | `funds`   | the catalogue node's chequebook is under the archive's floor            | Try again after funding it, Cancel |
 | `problem` | anything else, such as ffmpeg stopping or a tag that stopped moving     | Try again, Cancel                  |
 
@@ -230,6 +230,10 @@ user decides. The panel comes to front once per pause for the user who started i
   receiving carries on at the offset held, a quality being prepared is prepared again from its
   start, and a quality being posted carries on after its last segment in the ledger. A segment
   posted twice takes no more room: the same bytes under the same stamp are the same chunks.
+- **A catalogue node designated anew.** The import reads the node at every step and carries on
+  through the one designated then. That node knows none of the tags, so a quality whose tag it does
+  not know starts over, as above. An archive stamp sits on one node, so the import's stamp is not on
+  the new one: the import pauses as `batch` before it posts there, and another stamp is the answer.
 - **Another stamp.** After a `batch` pause a user picks another archive stamp. The import writes the
   whole recording there, every quality from its first segment, so the recording sits on one stamp.
   The file is still in the buffer, so the browser sends nothing again.
