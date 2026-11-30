@@ -48,8 +48,9 @@ ALTER TABLE streams ADD CONSTRAINT streams_upload_no_stage CHECK (
 --   last_part_at     when the last part arrived.
 --   batch_id         the archive stamp it writes onto, 64 hex digits in lower
 --                    case with no 0x, as stream_archives names one.
---   feed_owner       the owner its feeds are signed as: the stream's, which
---                    is the brand key's address.
+--   feed_owner       the owner its feeds are signed as: the brand key's
+--                    address as it is at the start, which the stream takes
+--                    as its owner in the statement that starts the import.
 --   anchor           the instant the first segment of every quality is dated
 --                    at: the stream's scheduled start, or the start of the
 --                    import when it has none.
@@ -129,11 +130,15 @@ CREATE TABLE stream_imports (
 --                    its segments in the buffer and their bytes, once
 --                    prepared.
 --   tag_uid          the Bee tag every post of this quality carries.
---   posts            the posts the import made under the tag, as it counted
---                    them.
+--   posts            the posts the import made under the tag, a segment or
+--                    a playlist each, as it counted them: where the posting
+--                    carries on.
 --   chunks_posted, chunks_synced
---                    the tag's split, and its synced and seen together, as
---                    last read.
+--                    the tag's split, which counts chunks, many to a post,
+--                    and its synced and seen together, as last read. The
+--                    quality is on Swarm when every post is answered and the
+--                    two are equal. A later split under the one saved after
+--                    the last post means the node lost count.
 --   bandwidth, avg_bandwidth
 --                    the peak and the mean bitrate of its segments in bits a
 --                    second, once prepared: what the master playlist and the

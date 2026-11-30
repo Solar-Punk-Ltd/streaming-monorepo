@@ -4,7 +4,8 @@
  * stamp on it. `docs/architecture/vod-upload.md`, "What is written", is the design.
  *
  * Every post goes with `swarm-tag` and without `swarm-deferred-upload`, as the archive's do: with a tag, Bee defers
- * the push and the tag counts it. A refusal is an {@link ArchiveNodeError} with the archive's own problems, so a full
+ * the push and the tag counts it. One post here is a whole segment or a playlist, which the node splits, so the
+ * tag's `split` counts chunks, many to a post. A refusal is an {@link ArchiveNodeError} with the archive's own problems, so a full
  * or unusable batch reads the same in both jobs.
  */
 
@@ -13,8 +14,12 @@ import type { TagReading } from '../archive/ArchiveNode.js';
 /** The redundancy level every segment is posted with, the level the stage's uploader posts a segment with. */
 export const IMPORT_SEGMENT_REDUNDANCY_LEVEL = 1;
 
-/** A feed slot a playlist is written into: the feed's topic as the UUID the admin holds, and the slot's index. */
+/**
+ * A feed slot a playlist is written into: the feed's owner, 40 hex digits in lower case with no 0x, as the stream's
+ * row and the import's `feed_owner` hold it, the feed's topic as the UUID the admin holds, and the slot's index.
+ */
 export interface ImportFeedSlot {
+  owner: string;
   topic: string;
   index: number;
 }
@@ -36,8 +41,9 @@ export interface ImportNode {
    * Writes `text` into `slot` of a feed the brand key owns, under the batch and the tag, as bee-js's
    * `updateFeedWithPayload` writes one: a text above 4096 bytes is uploaded first and the single-owner chunk wraps
    * its root, which is how `BeeRecordingSource` and the players read a recording's playlist. The brand key signs it,
-   * the key the catalogue is signed with, and the implementation holds it; no caller passes a key. Answers the
-   * slot's chunk address.
+   * the key the catalogue is signed with, and the implementation holds it; no caller passes a key. When that key
+   * signs as another address than `slot.owner`, the call throws an `ArchiveNodeError` `wrong_address` before it posts
+   * anything: a slot under another owner is one no reader of the stream finds. Answers the slot's chunk address.
    */
   postPlaylist(
     url: string,

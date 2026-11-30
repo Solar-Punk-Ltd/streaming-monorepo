@@ -206,7 +206,7 @@ export interface ImportQuality {
   segmentsWritten: number;
   /** The bytes of its segments on the server, set once prepared. */
   bytes: number | null;
-  /** Posts the node counted under its tag, and how many of them reached Swarm. */
+  /** The chunks the node counted under its tag, many to a segment, and how many of them reached Swarm. */
   chunksPosted: number;
   chunksSynced: number;
 }
