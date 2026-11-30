@@ -108,6 +108,52 @@ export interface BatchBuyDialogProps {
   onWizard?: (request: FundingWizardRequest) => void;
 }
 
+/** The confirm step's title. */
+export const BUY_CONFIRM_TITLE = 'Buy this batch?';
+
+/** The confirm step's button: the batch's exact cost. */
+export function buyConfirmLabel(quote: Pick<BatchBuyQuote, 'costPlur'>): string {
+  return `Buy for ${xbzz(quote.costPlur)}`;
+}
+
+/**
+ * The confirm step's content, as Buy new's dialog and the funding wizard draw it: the batch, its exact cost, what
+ * follows the purchase, who pays, and the caller's refusal.
+ */
+export function BuyConfirmContent({
+  offer,
+  choice,
+  quote,
+  refusal,
+}: {
+  offer: BuyOffer;
+  choice: BatchBuyChoice;
+  quote: BatchBuyQuote;
+  refusal: string | null;
+}) {
+  const { node, purpose, replacesBatchId } = offer;
+  const replaces = replacesBatchId ? `, in place of batch ${shortHex(replacesBatchId)}` : '';
+  return (
+    <Stack spacing={2}>
+      <Typography variant="body2">
+        {`A ${kindName(choice.immutable)} batch of depth ${choice.depth}, holding ${formatCapacity(quote.effectiveBytes)}, for ${dayCount(choice.days)} at today's price, on ${node.label}${replaces}.`}
+      </Typography>
+      <Typography variant="body1">
+        It costs{' '}
+        <Box component="strong" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+          {`${formatUnits(quote.costPlur, XBZZ_DECIMALS)} xBZZ`}
+        </Box>
+        , plus the gas.
+      </Typography>
+      <Typography variant="body2">{FOLLOW_UP_TEXT[purpose]}</Typography>
+      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+        {paysNote(node.label)}
+      </Typography>
+      {refusal ? <Alert severity="error">{refusal}</Alert> : null}
+    </Stack>
+  );
+}
+
 /** The dialog's content, mounted afresh each time it opens, so a second purchase starts from the recommendation. */
 function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, onWizard }: BatchBuyDialogProps) {
   const { node, purpose, replacesBatchId } = offer;
@@ -143,28 +189,11 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, on
   const title = purpose === 'catalogue' ? 'Buy a new catalogue batch' : `Buy a new batch for ${node.label}`;
 
   if (confirming && choice && quote && days !== null) {
-    const replaces = replacesBatchId ? `, in place of batch ${shortHex(replacesBatchId)}` : '';
     return (
       <Dialog open onClose={close} maxWidth="sm" fullWidth>
-        <DialogTitle>Buy this batch?</DialogTitle>
+        <DialogTitle>{BUY_CONFIRM_TITLE}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2}>
-            <Typography variant="body2">
-              {`A ${kindName(immutable)} batch of depth ${depth}, holding ${formatCapacity(quote.effectiveBytes)}, for ${dayCount(days)} at today's price, on ${node.label}${replaces}.`}
-            </Typography>
-            <Typography variant="body1">
-              It costs{' '}
-              <Box component="strong" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {`${formatUnits(quote.costPlur, XBZZ_DECIMALS)} xBZZ`}
-              </Box>
-              , plus the gas.
-            </Typography>
-            <Typography variant="body2">{FOLLOW_UP_TEXT[purpose]}</Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {paysNote(node.label)}
-            </Typography>
-            {refusal ? <Alert severity="error">{refusal}</Alert> : null}
-          </Stack>
+          <BuyConfirmContent offer={offer} choice={choice} quote={quote} refusal={refusal} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setConfirming(false)} disabled={busy}>
@@ -176,7 +205,7 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, on
             startIcon={busy ? <CircularProgress size={16} /> : null}
             onClick={() => onConfirm(choice)}
           >
-            {`Buy for ${xbzz(quote.costPlur)}`}
+            {buyConfirmLabel(quote)}
           </Button>
         </DialogActions>
       </Dialog>

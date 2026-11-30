@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Alert,
   Button,
@@ -63,24 +63,32 @@ function exact(plur: string): string {
   return `${formatUnits(plur, XBZZ_DECIMALS)} xBZZ`;
 }
 
+/** Apply's confirm step, as the tab's dialog and the funding wizard draw it. */
+export interface ChequebookConfirm {
+  title: string;
+  /** The moves, chequebook by chequebook, the notes under them, and a refusal. */
+  content: ReactNode;
+  /** The button that asks for them. */
+  action: ReactNode;
+  /** Whether they are being asked for: nothing closes it meanwhile. */
+  busy: boolean;
+}
+
 /**
  * What Apply asks for, chequebook by chequebook: the node, the move, deposit or withdraw and every digit of its amount,
- * and the chequebook's available balance before and after, before anything is asked of a node. The tab reads the view
- * again as it opens it, and the dialog lists and asks for the moves from that reading alone: while the reading is on
- * its way, or when it failed, the dialog lists and asks for nothing. Each item names the available balance the reading
- * shows, from which, and the balance it reads when the request comes in, the API works the move out again, never more
- * than the dialog listed; the dialog says so, and the progress then shows what the API answered. A chequebook operation
- * pays from the nodes' own wallets and moves nothing out of the brand wallet, so there is no password, only this
- * dialog. A refusal is said in it, and `onFailed` lets the tab read the view again, which finds a bulk that went out
- * even though its answer did not come back.
+ * and the chequebook's available balance before and after, and the button that asks for it. It lists and asks for the
+ * moves from the view read again alone: while the reading is on its way, or when it failed, it lists and asks for
+ * nothing. Each item names the available balance the reading shows, from which, and the balance it reads when the
+ * request comes in, the API works the move out again, never more than listed; it says so, and the progress then shows
+ * what the API answered. A refusal is said in it, and `onFailed` lets the caller read the view again, which finds a
+ * bulk that went out even though its answer did not come back.
  */
-export function ChequebookDialog({
+export function useChequebookConfirm({
   check,
   reading,
   readError,
   onSent,
   onFailed,
-  onCancel,
 }: {
   check: ChequebookCheck;
   /** Whether the view is being read again: `check` is worked out from the view as it was before. */
@@ -89,8 +97,7 @@ export function ChequebookDialog({
   readError: string | null;
   onSent: (answer: FundingChequebookOperationsAnswer) => void;
   onFailed: () => void;
-  onCancel: () => void;
-}) {
+}): ChequebookConfirm {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Whether `check` comes from the view read again, so the dialog lists it and may ask for it. */
@@ -122,75 +129,97 @@ export function ChequebookDialog({
     }
   };
 
-  return (
-    <Dialog open onClose={busy ? undefined : onCancel} maxWidth="md" fullWidth>
-      <DialogTitle>{title}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2}>
-          {reading ? (
-            <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
-              <CircularProgress size={16} aria-label="Reading the chequebooks again" />
-              <Typography variant="body2">{READING_CHEQUEBOOKS_AGAIN}</Typography>
-            </Stack>
-          ) : null}
-          {!reading && readError !== null ? (
-            <Alert severity="error">{readChequebooksAgainFailed(readError)}</Alert>
-          ) : null}
-          {fresh ? (
-            <Table size="small" aria-label="Chequebook operations to ask for">
-              <TableHead>
-                <TableRow>
-                  <TableCell>Node</TableCell>
-                  <TableCell align="right">Move</TableCell>
-                  <TableCell align="right">Available now</TableCell>
-                  <TableCell align="right">Available after</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {moving.map((line) => (
-                  <TableRow key={line.node.nodeId}>
-                    <TableCell>{line.node.label}</TableCell>
-                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {moveText(line.move)}
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {exact(line.availablePlur)}
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {exact(availableAfter(line))}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : null}
-          {fresh && atTarget > 0 ? <Typography variant="body2">{atTargetText(atTarget)}</Typography> : null}
-          <Stack spacing={0.5}>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {PAYS_NOTE}
-            </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {WORKED_OUT_AGAIN_NOTE}
-            </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {BUSY_NODE_NOTE}
-            </Typography>
+  return {
+    title,
+    busy,
+    content: (
+      <Stack spacing={2}>
+        {reading ? (
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+            <CircularProgress size={16} aria-label="Reading the chequebooks again" />
+            <Typography variant="body2">{READING_CHEQUEBOOKS_AGAIN}</Typography>
           </Stack>
-          {error ? <Alert severity="error">{error}</Alert> : null}
+        ) : null}
+        {!reading && readError !== null ? (
+          <Alert severity="error">{readChequebooksAgainFailed(readError)}</Alert>
+        ) : null}
+        {fresh ? (
+          <Table size="small" aria-label="Chequebook operations to ask for">
+            <TableHead>
+              <TableRow>
+                <TableCell>Node</TableCell>
+                <TableCell align="right">Move</TableCell>
+                <TableCell align="right">Available now</TableCell>
+                <TableCell align="right">Available after</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {moving.map((line) => (
+                <TableRow key={line.node.nodeId}>
+                  <TableCell>{line.node.label}</TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                    {moveText(line.move)}
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                    {exact(line.availablePlur)}
+                  </TableCell>
+                  <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                    {exact(availableAfter(line))}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : null}
+        {fresh && atTarget > 0 ? <Typography variant="body2">{atTargetText(atTarget)}</Typography> : null}
+        <Stack spacing={0.5}>
+          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+            {PAYS_NOTE}
+          </Typography>
+          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+            {WORKED_OUT_AGAIN_NOTE}
+          </Typography>
+          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+            {BUSY_NODE_NOTE}
+          </Typography>
         </Stack>
-      </DialogContent>
+        {error ? <Alert severity="error">{error}</Alert> : null}
+      </Stack>
+    ),
+    action: (
+      <Button
+        variant="contained"
+        disabled={busy || !fresh}
+        startIcon={busy ? <CircularProgress size={16} /> : null}
+        onClick={() => void confirm()}
+      >
+        Apply
+      </Button>
+    ),
+  };
+}
+
+/**
+ * The tab's dialog of Apply's confirm step (`useChequebookConfirm`), before anything is asked of a node. The tab reads
+ * the view again as it opens it. A chequebook operation pays from the nodes' own wallets and moves nothing out of the
+ * brand wallet, so there is no password, only this dialog.
+ */
+export function ChequebookDialog({
+  onCancel,
+  ...props
+}: Parameters<typeof useChequebookConfirm>[0] & {
+  onCancel: () => void;
+}) {
+  const confirm = useChequebookConfirm(props);
+  return (
+    <Dialog open onClose={confirm.busy ? undefined : onCancel} maxWidth="md" fullWidth>
+      <DialogTitle>{confirm.title}</DialogTitle>
+      <DialogContent>{confirm.content}</DialogContent>
       <DialogActions>
-        <Button onClick={onCancel} disabled={busy}>
+        <Button onClick={onCancel} disabled={confirm.busy}>
           Cancel
         </Button>
-        <Button
-          variant="contained"
-          disabled={busy || !fresh}
-          startIcon={busy ? <CircularProgress size={16} /> : null}
-          onClick={() => void confirm()}
-        >
-          Apply
-        </Button>
+        {confirm.action}
       </DialogActions>
     </Dialog>
   );
