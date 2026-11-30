@@ -4,6 +4,7 @@ import {
   ARCHIVE_PATH,
   EXPORT_PATH,
   FUNDING_AUTO_TOPUP_PATH,
+  FUNDING_HISTORY_PATH,
   FUNDING_PATH,
   NOTIFICATIONS_PATH,
   VERSION_PATH,
@@ -19,6 +20,7 @@ import { Database } from '../domain/Database.js';
 import type { ArchiveService } from '../domain/archive/ArchiveService.js';
 import type { ExportService } from '../domain/export/ExportService.js';
 import type { FeedIdentity } from '../domain/feedIdentity.js';
+import type { FundingHistoryService } from '../domain/funding/FundingHistoryService.js';
 import type { FundingService } from '../domain/funding/FundingService.js';
 import type { StampAutoTopUpService } from '../domain/funding/StampAutoTopUpService.js';
 import { IngestService } from '../domain/IngestService.js';
@@ -46,6 +48,7 @@ import { createExportRouter } from './routes/exports.js';
 import { createFeedRouter } from './routes/feed.js';
 import { createAutoTopUpRouter } from './routes/autoTopUp.js';
 import { createFundingRouter } from './routes/funding.js';
+import { createFundingHistoryRouter } from './routes/fundingHistory.js';
 import { createHealthRouter } from './routes/health.js';
 import { createInternalRouter } from './routes/internal.js';
 import { createNotificationsRouter } from './routes/notifications.js';
@@ -94,6 +97,11 @@ export interface ApiDeps {
    * it, and then `/api/funding/auto-top-up` answers 404.
    */
   autoTopUp?: StampAutoTopUpService;
+  /**
+   * The Funding page's History tab: one timeline of the funding actions taken through the admin. Absent in the tests
+   * that are not about it, and then `/api/funding/history` answers 404.
+   */
+  fundingHistory?: FundingHistoryService;
   /**
    * The Notifications page: the channels a notice goes out on, and their save, switch, removal and test notice. Absent
    * in the tests that are not about it, and then `/api/notifications` answers 404.
@@ -214,6 +222,10 @@ export function startApiServer(deps: ApiDeps, port: number, host: string): ApiSe
       FUNDING_AUTO_TOPUP_PATH,
       createAutoTopUpRouter({ autoTopUp: deps.autoTopUp, authService: deps.authService, requireAuth }),
     );
+  }
+
+  if (deps.fundingHistory) {
+    app.use(FUNDING_HISTORY_PATH, createFundingHistoryRouter({ history: deps.fundingHistory, requireAuth }));
   }
 
   app.use(

@@ -1904,6 +1904,17 @@ read from `NotificationRepository` (migration 035): whether each was saved and i
 its last notice could not be sent and when, and how many notices wait for it. A channel never saved is off. With none
 on, the alerts and warnings show on the Auto top-up tab alone. `docs/architecture/notifications.md` is the design.
 
+### Funding history
+
+The Funding page's History tab reads one timeline of the funding actions taken through the admin (`fundingHistory.ts`
+in common names the path, the query and the line). `FundingHistoryRepository` reads the send, stamp and chequebook
+journals, `batch_purchases`, `archive_stamp_purchases` and the audit log; the notices come from the record of sent
+notices, migration 037. Nothing is written or audited. `docs/architecture/funding-history.md` is the design.
+
+| Method | Path                   | Answer                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------ | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/funding/history` | `FundingHistoryView`: one page of lines, the newest first unless `order=oldest`, and `nextCursor` for the page after it, null once a page ends the history. The query takes `group` and `result`, each joined by commas, `from` and `to` in ISO 8601, `order`, `limit` (50, at most 200) and `cursor`. A value outside these, or a parameter given twice, is `400 validation_error` with a sentence each |
+
 ## Exporting a recording
 
 A user exports a finished recording, published or not, from its stream's page:

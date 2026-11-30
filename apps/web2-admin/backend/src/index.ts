@@ -37,6 +37,8 @@ import { BrandWallet } from './domain/funding/BrandWallet.js';
 import { BrandWalletRepository } from './domain/funding/BrandWalletRepository.js';
 import { FundingChequebookRepository } from './domain/funding/FundingChequebookRepository.js';
 import { FundingChequebookService } from './domain/funding/FundingChequebookService.js';
+import { FundingHistoryRepository } from './domain/funding/FundingHistoryRepository.js';
+import { FundingHistoryService } from './domain/funding/FundingHistoryService.js';
 import { AutoTopUpAlertJob } from './domain/funding/AutoTopUpAlertJob.js';
 import { AutoTopUpStampJob } from './domain/funding/AutoTopUpStampJob.js';
 import { AutoTopUpTick } from './domain/funding/AutoTopUpTick.js';
@@ -458,6 +460,13 @@ async function main(): Promise<void> {
   });
   autoTopUpTick.start();
 
+  // The Funding page's History tab: one timeline of the funding actions taken through the admin, read from the
+  // journals, the purchases and the audit log.
+  const fundingHistory = new FundingHistoryService({
+    journals: new FundingHistoryRepository(database.pool),
+    notices: null,
+  });
+
   // Archiving a recording: copied through the catalogue node onto an archive stamp, sharing the export's place. A job
   // left running by the last process goes on where it stopped. While a stream's "List only archived qualities"
   // switch is on, its catalogue entry lists the archived qualities alone.
@@ -516,6 +525,7 @@ async function main(): Promise<void> {
       recordings,
       fundingService,
       autoTopUp,
+      fundingHistory,
       notifications,
       consoleSettings,
       internalApiToken: config.internalApiToken,
