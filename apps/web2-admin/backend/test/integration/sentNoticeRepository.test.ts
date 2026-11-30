@@ -9,6 +9,8 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
+import { NOTIFICATION_WAIT_SECONDS } from '@streaming-monorepo/web2-admin-common';
+
 import { Database } from '../../src/domain/Database.js';
 import { SentNoticeRepository, sentNoticeLockName } from '../../src/domain/notifications/SentNoticeRepository.js';
 import type { SentNoticeQuery, SentNoticeRow, SentNoticeTry } from '../../src/domain/notifications/SentNoticeStore.js';
@@ -96,7 +98,7 @@ describe('the record of sent notices, in Postgres: the merge rule', () => {
     ]);
   });
 
-  it("counts a failed try on the channel's latest row when it failed with the same subjects, in any order, and turns it sent once taken", async () => {
+  it("counts a failed try on the channel's latest row of the same subjects, in any order, while it failed, and turns it sent once taken", async () => {
     await store.recordTry(tried({ error: DOWN }));
     await store.recordTry(
       tried({
@@ -150,6 +152,58 @@ describe('the record of sent notices, in Postgres: the merge rule', () => {
         ['telegram', 'failed', 1, 1],
         ['telegram', 'sent', 1, 2],
         ['telegram', 'sent', 1, 2],
+      ],
+    );
+  });
+
+  it('keeps one row for each of two notices tried in turn on one channel, in either order, and turns each sent when taken', async () => {
+    const coming = ['auto-top-up/coming/0x01'];
+    await store.recordTry(tried({ subjects: coming, error: DOWN, at: T0 }));
+    await store.recordTry(tried({ subjects: SUBJECTS, error: DOWN, at: minutesOn(1) }));
+    await store.recordTry(tried({ subjects: coming, error: DOWN, at: minutesOn(10) }));
+    await store.recordTry(tried({ subjects: SUBJECTS, error: DOWN, at: minutesOn(11) }));
+    await store.recordTry(tried({ subjects: SUBJECTS, at: minutesOn(20) }));
+    await store.recordTry(tried({ subjects: coming, at: minutesOn(21) }));
+
+    assert.deepEqual(
+      (await rows()).map((row) => [row.subjects, row.state, row.attempts, row.firstAt, row.at]),
+      [
+        [coming, 'sent', 3, T0, minutesOn(21)],
+        [SUBJECTS, 'sent', 3, minutesOn(1), minutesOn(20)],
+      ],
+    );
+  });
+
+  it("makes a new row for a try a day or more after its row's last try, and counts one just under a day", async () => {
+    const underADay = new Date(T0.getTime() + NOTIFICATION_WAIT_SECONDS * 1000 - 1000);
+    const aDayOn = new Date(underADay.getTime() + NOTIFICATION_WAIT_SECONDS * 1000);
+    await store.recordTry(tried({ error: DOWN, at: T0 }));
+    await store.recordTry(tried({ error: DOWN, at: underADay }));
+    await store.recordTry(tried({ error: DOWN, at: aDayOn }));
+
+    assert.deepEqual(
+      (await rows()).map((row) => [row.attempts, row.firstAt, row.at]),
+      [
+        [1, aDayOn, aDayOn],
+        [2, T0, underADay],
+      ],
+    );
+  });
+
+  it('takes a notice of fewer or more subjects for another notice, and the same ones repeated for the same', async () => {
+    await store.recordTry(tried({ error: DOWN, at: T0 }));
+    await store.recordTry(tried({ subjects: [SUBJECTS[0]!], error: DOWN, at: minutesOn(1) }));
+    await store.recordTry(tried({ subjects: [...SUBJECTS, 'auto-top-up/coming/0x01'], error: DOWN, at: minutesOn(2) }));
+    await store.recordTry(
+      tried({ subjects: [SUBJECTS[1]!, SUBJECTS[0]!, SUBJECTS[0]!], error: DOWN, at: minutesOn(3) }),
+    );
+
+    assert.deepEqual(
+      (await rows()).map((row) => [row.subjects.length, row.attempts, row.at]),
+      [
+        [2, 2, minutesOn(3)],
+        [3, 1, minutesOn(2)],
+        [1, 1, minutesOn(1)],
       ],
     );
   });

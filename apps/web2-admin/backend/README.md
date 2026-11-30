@@ -2326,10 +2326,12 @@ Every notice the admin tries on a channel is recorded in `notification_sends` (m
 on a channel: its title and text as the channel was last handed them, what it tells of, when it was raised, `sent` once
 the channel took it or `failed` with the reason of its last try, how many times the channel was tried, and the first and
 the last try. The notification dispatcher records a try where it tries a channel: in `notify` for each channel that is
-on, and for a waiting notice tried again, whose text starts with the line that says when it was raised. A failed try
-counts on the channel's latest row when that row failed and tells of the same subjects, in any order, and a taken one
-turns that row `sent`. Any other try makes a row, so a notice sent again after its channel took it, as a daily repeat
-is, makes a new one. A try that cannot be recorded is logged and stops no send. A test notice is in the audit log alone.
+on, and for a waiting notice tried again, whose text starts with the line that says when it was raised. A try is found
+again by what the notice tells of: the channel's latest row of the same subjects, in any order, last tried less than a
+day before it. A failed try counts on that row while it failed, and a taken one turns it `sent`. Any other try makes a
+row, so a notice sent again after its channel took it, as a daily repeat is, makes a new one, and so does a try a day or
+more after its row's last try. A try that cannot be recorded is logged and stops no send. A test notice is in the audit
+log alone.
 
 ## Migrations
 

@@ -1,4 +1,8 @@
-import { NOTIFICATION_CHANNEL_KINDS, type NotificationChannelKind } from '@streaming-monorepo/web2-admin-common';
+import {
+  NOTIFICATION_CHANNEL_KINDS,
+  NOTIFICATION_WAIT_SECONDS,
+  type NotificationChannelKind,
+} from '@streaming-monorepo/web2-admin-common';
 
 import type {
   NewWaitingDelivery,
@@ -204,8 +208,14 @@ export class InMemorySentNoticeStore implements SentNoticeStore {
     if (tried.text === '') throw new Error('notification_sends CHECK: body');
     if (tried.error === '') throw new Error('notification_sends_error_of_state');
     const state: SentNoticeRow['state'] = tried.error === null ? 'sent' : 'failed';
-    const latest = this.rows.filter((row) => row.channel === tried.channel).sort(newestFirst)[0];
-    if (latest !== undefined && latest.state === 'failed' && sameSubjects(latest.subjects, tried.subjects)) {
+    const since = tried.at.getTime() - NOTIFICATION_WAIT_SECONDS * 1000;
+    const latest = this.rows
+      .filter(
+        (row) =>
+          row.channel === tried.channel && row.at.getTime() > since && sameSubjects(row.subjects, tried.subjects),
+      )
+      .sort(newestFirst)[0];
+    if (latest !== undefined && latest.state === 'failed') {
       const counted: SentNoticeRow = {
         ...latest,
         title: tried.title,

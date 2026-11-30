@@ -1,4 +1,4 @@
-import type { NotificationChannelKind } from '@streaming-monorepo/web2-admin-common';
+import { NOTIFICATION_WAIT_SECONDS, type NotificationChannelKind } from '@streaming-monorepo/web2-admin-common';
 import { Pool } from 'pg';
 
 import type { SentNoticeQuery, SentNoticeRow, SentNoticeStore, SentNoticeTry } from './SentNoticeStore.js';
@@ -40,7 +40,10 @@ function rowOf(row: SendDbRow): SentNoticeRow {
   };
 }
 
-/** Whether two lists name the same subjects, whatever their order. */
+/**
+ * Whether two lists name the same subjects, whatever their order: the rule `recordTry` finds a try's row by, which
+ * its SQL keeps with `@>` and `<@`, and which the record in memory of the unit tests keeps with this.
+ */
 export function sameSubjects(a: readonly string[], b: readonly string[]): boolean {
   const left = [...new Set(a)].sort();
   const right = [...new Set(b)].sort();
@@ -50,8 +53,9 @@ export function sameSubjects(a: readonly string[], b: readonly string[]): boolea
 /**
  * The record of sent notices in Postgres: `notification_sends`, migration 037 (docs/architecture/funding-history.md,
  * "Notices"). A try is recorded in one transaction, under a lock of its channel taken for that transaction, so two
- * tries on one channel at once count as the merge rule says rather than each making a row. A try counted on a row
- * never moves its `at` to before its `first_at`, which the table's check holds it to.
+ * tries on one channel at once count as the merge rule says rather than each making a row. A try's row is looked up
+ * among the channel's rows tried in the last day, newest first, by `notification_sends_channel_at_idx`. A try counted
+ * on a row never moves its `at` to before its `first_at`, which the table's check holds it to.
  */
 export class SentNoticeRepository implements SentNoticeStore {
   constructor(private readonly pool: Pool) {}
@@ -62,16 +66,20 @@ export class SentNoticeRepository implements SentNoticeStore {
     try {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [sentNoticeLockName(tried.channel)]);
-      const latest = await client.query<Pick<SendDbRow, 'id' | 'state' | 'subjects'>>(
-        `SELECT id::text AS id, state, subjects
+      // The channel's latest row with the same subjects, in any order, last tried less than a day before this try.
+      const latest = await client.query<Pick<SendDbRow, 'id' | 'state'>>(
+        `SELECT id::text AS id, state
            FROM notification_sends
           WHERE channel = $1
+            AND at > $2
+            AND subjects @> $3::text[]
+            AND subjects <@ $3::text[]
           ORDER BY at DESC, id DESC
           LIMIT 1`,
-        [tried.channel],
+        [tried.channel, new Date(tried.at.getTime() - NOTIFICATION_WAIT_SECONDS * 1000), [...tried.subjects]],
       );
       const row = latest.rows[0];
-      if (row !== undefined && row.state === 'failed' && sameSubjects(row.subjects, tried.subjects)) {
+      if (row !== undefined && row.state === 'failed') {
         await client.query(
           `UPDATE notification_sends
               SET title = $2,

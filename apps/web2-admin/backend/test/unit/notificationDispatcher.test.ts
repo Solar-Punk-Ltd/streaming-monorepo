@@ -562,6 +562,107 @@ describe('the record of sent notices', () => {
     assert.match(lost[0] ?? '', /the database did not answer/);
   });
 
+  it('keeps one row for each of two notices waiting for a channel, retried in either order, and turns each sent when the channel takes it', async () => {
+    const coming = { title: 'Stamp auto top-up: 1 top-up coming up', subjects: ['auto-top-up/coming/0x01'] };
+    const warnings = { title: 'Stamp auto top-up: 2 new warnings', subjects: SUBJECTS };
+    // A channel's waiting notices are tried the earliest raised first: here in the order they were sent, then the
+    // other way round. A try that fails ends the channel's retry for the tick, so the second waits a tick more.
+    for (const firstRaisedFirst of [true, false]) {
+      const { store, channels, sent, dispatcher } = recording();
+      await save(store, 'email', 'telegram');
+      channels.behaviour.telegram = 'fail';
+      const earlier = new Date(NOW.getTime() - 2 * HOUR_MS);
+      const later = new Date(NOW.getTime() - HOUR_MS);
+      await dispatcher.notify(notice({ ...coming, raisedAt: firstRaisedFirst ? earlier : later }));
+      await dispatcher.notify(notice({ ...warnings, raisedAt: firstRaisedFirst ? later : earlier }));
+      await dispatcher.retryWaiting(minutesOn(10), () => true);
+      channels.behaviour.telegram = 'take';
+      await dispatcher.retryWaiting(minutesOn(20), () => true);
+
+      const telegram = sent.rows.filter((row) => row.channel === 'telegram');
+      assert.deepEqual(
+        telegram.map((row) => [row.title, row.state, row.attempts]),
+        [
+          [coming.title, 'sent', firstRaisedFirst ? 3 : 2],
+          [warnings.title, 'sent', firstRaisedFirst ? 2 : 3],
+        ],
+      );
+    }
+  });
+
+  it('keeps one row for each of two notices no channel took, sent again together', async () => {
+    const { store, channels, sent, dispatcher, at } = recording();
+    await save(store, 'email', 'telegram');
+    channels.behaviour.email = 'fail';
+    channels.behaviour.telegram = 'fail';
+    const coming = { title: 'Stamp auto top-up: 1 top-up coming up', subjects: ['auto-top-up/coming/0x01'] };
+    const warnings = { title: 'Stamp auto top-up: 2 new warnings', subjects: SUBJECTS };
+    await dispatcher.notify(notice(coming));
+    await dispatcher.notify(notice(warnings));
+    at(minutesOn(10));
+    await dispatcher.notify(notice({ ...coming, raisedAt: minutesOn(10) }));
+    await dispatcher.notify(notice({ ...warnings, raisedAt: minutesOn(10) }));
+
+    assert.deepEqual(
+      sent.rows.map((row) => [row.channel, row.title, row.state, row.attempts]),
+      [
+        ['email', coming.title, 'failed', 2],
+        ['telegram', coming.title, 'failed', 2],
+        ['email', warnings.title, 'failed', 2],
+        ['telegram', warnings.title, 'failed', 2],
+      ],
+    );
+  });
+
+  it("makes a new row for a try a day or more after its row's last try, and counts one just under a day", async () => {
+    const { store, channels, sent, dispatcher, at } = recording();
+    await save(store, 'telegram');
+    channels.behaviour.telegram = 'fail';
+    await dispatcher.notify(notice({ subjects: SUBJECTS }));
+    const underADay = new Date(NOW.getTime() + NOTIFICATION_WAIT_SECONDS * 1000 - 1000);
+    at(underADay);
+    await dispatcher.notify(notice({ subjects: SUBJECTS }));
+    const aDayOn = new Date(underADay.getTime() + NOTIFICATION_WAIT_SECONDS * 1000);
+    at(aDayOn);
+    await dispatcher.notify(notice({ subjects: SUBJECTS }));
+
+    assert.deepEqual(
+      sent.rows.map((row) => [row.attempts, row.firstAt, row.at]),
+      [
+        [2, NOW, underADay],
+        [1, aDayOn, aDayOn],
+      ],
+    );
+  });
+
+  it("gives the daily repeat of warnings whose first notice still waits for a channel that notice's row, and the first notice a second row once its retry goes out", async () => {
+    const { store, channels, sent, dispatcher, at } = recording();
+    await save(store, 'email', 'telegram');
+    channels.behaviour.telegram = 'fail';
+    await dispatcher.notify(notice({ title: 'Stamp auto top-up: 2 new warnings', text: 'Fresh.', subjects: SUBJECTS }));
+    const repeatAt = minutesOn(20 * 60);
+    at(repeatAt);
+    channels.behaviour.telegram = 'take';
+    const repeat = { title: 'Stamp auto top-up: 2 warnings still standing', text: 'Still standing.' };
+    await dispatcher.notify(notice({ ...repeat, raisedAt: repeatAt, subjects: [...SUBJECTS].reverse() }));
+
+    const shared = sent.rows.filter((row) => row.channel === 'telegram');
+    assert.deepEqual(
+      shared.map((row) => [row.title, row.text, row.state, row.attempts, row.firstAt, row.at]),
+      [[repeat.title, repeat.text, 'sent', 2, NOW, repeatAt]],
+      "the repeat shares the waiting notice's row, and turns it sent with its own text",
+    );
+
+    await dispatcher.retryWaiting(minutesOn(20 * 60 + 10), () => true);
+    assert.deepEqual(
+      sent.rows.filter((row) => row.channel === 'telegram').map((row) => [row.text, row.state, row.attempts]),
+      [
+        [repeat.text, 'sent', 2],
+        [lateNoticeText('Fresh.', NOW), 'sent', 1],
+      ],
+    );
+  });
+
   it('records no test notice', async () => {
     const { store, channels, sent, dispatcher } = recording();
     await save(store, 'telegram');
