@@ -494,7 +494,9 @@ describe('the numbers', () => {
       { password: 'wrong', settings: sent },
       { password: 'right', settings: sent },
     ]);
-    expect(field('Top up to (days)')).toHaveValue('21');
+    // The dialog leaves the DOM before its modal hands the page back: MUI lifts aria-hidden from the page in an effect
+    // that runs after the unmount, so the form is found once it is accessible again.
+    expect(await screen.findByRole('textbox', { name: 'Top up to (days)' })).toHaveValue('21');
     expect(field('Daily ceiling (xBZZ)')).toHaveValue('2.5');
     expect(screen.getByRole('button', { name: 'Save numbers' })).toBeDisabled();
     expect(screen.getByText('Saved by operator, less than a minute ago.')).toBeInTheDocument();
