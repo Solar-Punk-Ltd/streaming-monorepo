@@ -23,8 +23,8 @@ An uploaded video is a stream of its own, an upload stream.
   recording, with its image, title and tags.
 - **One video.** An upload stream takes an import while it holds no recording. Another video is
   another stream.
-- **What it refuses**, each with 409 `upload_stream`: a stage, Rotate key and Finish, a publish
-  before it holds its recording, and being a test stream as well.
+- **What it refuses**, each with 409 `upload_stream`: a stage, Rotate key and Finish, and a publish
+  before it holds its recording.
 
 Its page shows the upload panel where a broadcast stream shows its encoder details.
 
@@ -98,6 +98,11 @@ bitrate inside its top rung's. The panel says why a file is re-encoded.
 
 The type the browser names and the file's ending decide nothing. A `file` pause offers "Replace
 file" and Cancel.
+
+**An uploaded file names nothing but itself.** ffprobe and ffmpeg run with `-protocol_whitelist file`
+and open a video container alone: MP4 and MOV, Matroska and WebM, AVI, MPEG-TS, FLV, MPEG, ASF and
+Ogg. A playlist or a list of files that poses as a video is refused as a `file` pause, so an
+uploaded file makes neither tool fetch an address or read another file on the server.
 
 ## Qualities
 

@@ -135,6 +135,12 @@ export class MediaDiskFullError extends Error {
   }
 }
 
+/**
+ * `probe` and `segment` run their tool with `-protocol_whitelist file` and open a video container alone (MP4 and MOV,
+ * Matroska and WebM, AVI, MPEG-TS, FLV, MPEG, ASF, Ogg), so an uploaded playlist or list of files that poses as a
+ * video makes neither tool fetch an address or read another file on the server. Such a file is one `probe` cannot
+ * read.
+ */
 export interface ImportMedia {
   /** Why the server can probe or cut no file, as the sentence a refusal shows, or null: ffmpeg, ffprobe and libx264 are there. */
   check(): Promise<string | null>;
