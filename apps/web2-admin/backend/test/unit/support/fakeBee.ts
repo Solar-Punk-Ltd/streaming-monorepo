@@ -12,6 +12,12 @@
  * - `POST /bzz?name=`, `GET` and `HEAD /bzz/{ref}/`: a file, whose reference is a hash of its name, type and bytes,
  *   so the same file gives the same reference as Bee's manifest does.
  * - `GET /peers`: `peerCount` peers the node is connected to.
+ * - `POST /tags`, `GET /tags/{uid}`: a tag, and the uploads made under it, each counted as split and synced at once. A
+ *   post under a tag the node does not know is answered 404, as Bee answers it; `tags.delete(uid)` forgets one.
+ *   `answerSocAs` answers the next single-owner chunk with another address than its own.
+ *
+ * Content-addressed data is split into the plain chunk tree whatever `swarm-redundancy-level` asks, which
+ * `dataUploads` records: a reference the reader reads back, not the one Bee would answer with parity.
  *
  * `beforeAnswer` runs before a single-owner chunk or a file upload is answered, never a `POST /bytes`, so a test can
  * write the catalogue while a move is on its way or hold a call for ever, as a process that died would. `failNext`
@@ -27,6 +33,10 @@ export interface FakeUpload {
   address: string;
   bytes: Uint8Array;
   batch: string | null;
+  /** The upload's `swarm-tag`, `swarm-redundancy-level` and `swarm-deferred-upload`, where it sent them. */
+  tag?: number | null;
+  redundancy?: string | null;
+  deferred?: string | null;
 }
 
 /** A Bee client for its pure helpers alone (chunk hashing, SOC checks); it is never asked anything over HTTP. */
@@ -59,6 +69,13 @@ export class FakeBee {
   failNext: { kind: FakeUpload['kind']; status: number; batch?: string } | null = null;
   /** How many peers `GET /peers` answers the node is connected to. */
   peerCount = 8;
+  /** Every `POST /bytes`, in order: the root it answered and the headers it came with. */
+  readonly dataUploads: Array<Required<Omit<FakeUpload, 'kind' | 'bytes'>>> = [];
+  /** The tags `POST /tags` made, by uid, with the uploads made under each. */
+  readonly tags = new Map<number, number>();
+  private nextTag = 1;
+  /** Set, the next single-owner chunk is stored as usual and answered as this address, as a node that misfiled it. */
+  answerSocAs: string | null = null;
   private server: http.Server | null = null;
 
   async start(): Promise<this> {
@@ -164,6 +181,32 @@ export class FakeBee {
       res.end(JSON.stringify(answer));
     };
     const parts = url.pathname.split('/').filter(Boolean);
+    const sent = (name: string) => (req.headers[name] as string | undefined) ?? null;
+    const tagHeader = sent('swarm-tag');
+    const tag = tagHeader === null ? null : Number(tagHeader);
+    if (tag !== null && req.method === 'POST') {
+      if (!this.tags.has(tag)) return json(404, { message: 'tag not found', code: 404 });
+      this.tags.set(tag, this.tags.get(tag)! + 1);
+    }
+
+    if (req.method === 'POST' && url.pathname === '/tags') {
+      const uid = this.nextTag++;
+      this.tags.set(uid, 0);
+      return json(201, { uid });
+    }
+
+    if (req.method === 'GET' && parts[0] === 'tags' && parts.length === 2) {
+      const uploads = this.tags.get(Number(parts[1]));
+      if (uploads === undefined) return json(404, { message: 'tag not found', code: 404 });
+      return json(200, {
+        uid: Number(parts[1]),
+        split: uploads,
+        seen: 0,
+        stored: uploads,
+        sent: uploads,
+        synced: uploads,
+      });
+    }
 
     if (req.method === 'POST' && parts[0] === 'soc' && parts.length === 3) {
       const data = await body(req);
@@ -181,13 +224,15 @@ export class FakeBee {
       } catch (error) {
         return json(400, { message: `invalid chunk: ${String(error)}`, code: 400 });
       }
-      const upload: FakeUpload = { kind: 'soc', address, bytes, batch };
+      const upload: FakeUpload = { kind: 'soc', address, bytes, batch, tag, deferred: sent('swarm-deferred-upload') };
       await this.beforeAnswer?.(upload);
       const failed = this.failing('soc', batch);
       if (failed) return json(failed, { message: 'refused', code: failed });
       this.uploads.push(upload);
       this.chunks.set(address, bytes);
-      return json(201, { reference: address });
+      const answered = this.answerSocAs ?? address;
+      this.answerSocAs = null;
+      return json(201, { reference: answered });
     }
 
     if (req.method === 'GET' && url.pathname === '/peers') {
@@ -202,7 +247,15 @@ export class FakeBee {
       const data = await body(req);
       const failed = this.failing('chunk', batch);
       if (failed) return json(failed, { message: 'refused', code: failed });
-      return json(201, { reference: this.split(data, batch) });
+      const reference = this.split(data, batch);
+      this.dataUploads.push({
+        address: reference,
+        batch,
+        tag,
+        redundancy: sent('swarm-redundancy-level'),
+        deferred: sent('swarm-deferred-upload'),
+      });
+      return json(201, { reference });
     }
 
     if (req.method === 'GET' && parts[0] === 'chunks' && parts.length === 2) {
