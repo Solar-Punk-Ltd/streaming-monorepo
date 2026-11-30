@@ -62,6 +62,8 @@ To work on the console with no database at all, run the mock API instead of the 
   admin about every stage it runs.
 - [docs/architecture/funding.md](../../docs/architecture/funding.md): how the admin funds the
   nodes through the manager.
+- [docs/architecture/funding-history.md](../../docs/architecture/funding-history.md): the Funding
+  page's History tab, and where each of its lines is read from.
 - [docs/architecture/notifications.md](../../docs/architecture/notifications.md): how the admin
   sends its notices by email, Slack and Telegram.
 

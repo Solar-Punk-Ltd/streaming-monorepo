@@ -27,7 +27,7 @@ One admin holds one brand wallet.
 
 ## The Funding page
 
-The page has four tabs. The first three keep what you tick, type and choose while you stay on the Funding
+The page has five tabs. The first three keep what you tick, type and choose while you stay on the Funding
 page, so switching tabs loses nothing. A reload starts afresh.
 
 ### Balance tab
@@ -117,6 +117,14 @@ The settings of [auto top-up](#auto-top-up), and what its three jobs are doing.
   failed or a stamp that expired, takes the stamp's mark off, and the warning goes with it. It is
   how a stamp the Stamps tab no longer lists, such as a batch its node holds no more, is switched
   off.
+
+### History tab
+
+Every funding action taken through the admin, by a user or by auto top-up, as one timeline: the
+sends, the top-ups and dilutions, the purchases, the chequebook moves, the changes of auto top-up's
+settings and the notices sent. Each line has its result, and a link to its transaction on Gnosis
+Chain where it has one. Filters pick the kind of action, the result and a range of dates.
+[funding-history.md](funding-history.md) explains it.
 
 ### Funding the nodes
 

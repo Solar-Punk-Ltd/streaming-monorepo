@@ -5,6 +5,7 @@ export * from './autoTopUp.js';
 export * from './batchPurchase.js';
 export * from './chequebookPlan.js';
 export * from './funding.js';
+export * from './fundingHistory.js';
 export * from './export.js';
 export * from './ingest.js';
 export * from './lostRecordings.js';

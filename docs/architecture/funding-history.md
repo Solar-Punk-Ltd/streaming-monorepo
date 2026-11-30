@@ -1,0 +1,154 @@
+# The Funding page's History tab
+
+This is a concepts page. It explains what the History tab of the admin's Funding page shows, where
+each line is read from, how a result, an amount and a transaction link read, and how the notices
+the admin sends are recorded for it. [funding.md](funding.md) explains the actions themselves.
+
+The history is every funding action taken through the admin, by a signed-in user or by stamp auto
+top-up, as one timeline. It is read from the records the admin already keeps of its own actions, so
+it holds what the admin did and nothing else.
+
+## A line
+
+A line is one action, and the tab opens with the newest first.
+
+| It shows       | Which is                                                                             |
+| -------------- | ------------------------------------------------------------------------------------ |
+| When           | The moment the action was asked for. For a notice, the moment its channel last tried |
+| What           | The action: a send, a top-up, a dilution, a purchase, a chequebook move, and so on   |
+| Node and stamp | The node it was for, by the label it had then, and the stamp, by its batch id        |
+| Amount         | What it moved or cost, in xBZZ or xDAI                                               |
+| Who            | The user who did it, by the username they had then, or "Auto top-up"                 |
+| Result         | Pending, Done, Failed or Unknown, with the reason beside a failed one                |
+| Transaction    | A link to its transaction on Gnosis Chain, for an action that has one                |
+
+Opening a line shows its details: the numbers a settings save changed, before and after; a notice's
+title and text and how many times its channel was tried; a purchase's steps, each with its moment;
+the depth a dilution took a batch from and to; the send or the operation an item was part of.
+
+One send from the brand wallet is a line for each of its transfers, and one stamp operation or
+chequebook operation is a line for each of its items, since each has a transaction and a result of
+its own.
+
+## The filters, the order and the pages
+
+- **Action** picks the groups to show, any number of them:
+
+  | Group                | Its lines                                                                       |
+  | -------------------- | ------------------------------------------------------------------------------- |
+  | Wallet               | Each transfer of a send from the brand wallet                                   |
+  | Buy stamps           | Each batch bought: a stage's, the catalogue's, an archive stamp                 |
+  | Top-up               | Each stamp's top-up, by a person or by auto top-up                              |
+  | Dilute               | Each stamp's dilution                                                           |
+  | Chequebook           | Each node's chequebook deposit or withdrawal                                    |
+  | Auto top-up settings | The numbers saved, stamps marked and unmarked, a job paused or resumed, Run now |
+  | Notifications        | Each notice on each channel, and each test notice                               |
+
+- **Result** picks among Pending, Done, Failed and Unknown.
+- **From** and **To** bound the lines by their moment.
+- **Order** is by a line's moment: the newest first, or the oldest first.
+- A page holds 50 lines, and the tab reads the page after it on demand. A line that arrives while
+  you page shows on the first page of the next read.
+
+## Where each line is read from
+
+| Line                           | Read from                                               | Its amount             |
+| ------------------------------ | ------------------------------------------------------- | ---------------------- |
+| Send                           | the send journal, `funding_transfers`                   | the transfer's, either |
+| Top-up                         | the stamp journal, `funding_stamp_operations`           | its cost, xBZZ         |
+| Dilute                         | the stamp journal                                       | none                   |
+| Chequebook deposit, withdrawal | the chequebook journal, `funding_chequebook_operations` | the move's, xBZZ       |
+| Buy stamp                      | `batch_purchases` and `archive_stamp_purchases`         | the batch's cost, xBZZ |
+| Auto top-up settings saved     | the audit log, `funding.auto_topup.settings`            | none                   |
+| Marked, mark taken off         | the audit log, `funding.auto_topup.mark` and `.unmark`  | none                   |
+| Job paused or resumed          | the audit log, `funding.auto_topup.job`                 | none                   |
+| Run jobs now                   | the audit log, `funding.auto_topup.run`                 | none                   |
+| Notice                         | the record of notices, `notification_sends`             | none                   |
+| Test notice                    | the audit log, `notification.channel.test`              | none                   |
+
+- A settings save keeps all six numbers in its audit row. Its line shows them against the save
+  before it, or against the defaults for the first save, and names the ones that differ.
+- A purchase's steps are the audit rows that name the purchase: asked, bought, each stage
+  restarted, the old batch released, done or failed.
+- A mark put on several stamps at once is one line, and its details list them.
+- The backend reads each source for the page asked for and merges them by moment, so the journals
+  stay the one record their own tabs go by.
+
+## Results
+
+| Result  | A send, a stamp operation or a chequebook move | A purchase                                       | Anything else                                                   |
+| ------- | ---------------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------- |
+| Pending | `queued`, `submitted`                          | buying, waiting to be usable, restarting, moving |                                                                 |
+| Done    | `confirmed`                                    | done, or an archive stamp that is usable         | a saved change, a notice or test a channel took                 |
+| Failed  | `failed`                                       | failed                                           | a notice or test no channel took, a run that did not go through |
+| Unknown | `unknown`                                      |                                                  |                                                                 |
+
+A failed line carries the reason the source kept: the manager's or the node's sentence for a
+transaction, the channel's for a notice. An unknown transaction is settled on its own tab
+([funding.md](funding.md#settling-a-send)), and its line follows.
+
+Run jobs now is Done when the jobs ran and each run went through. It is Failed when the manager
+could not be read, when a job's run did not go through, and when another backend was running the
+jobs.
+
+## Amounts and who
+
+- An amount is kept in base units, PLUR for xBZZ and wei for xDAI, and written as the rest of the
+  Funding page writes it: xBZZ with 16 decimals, xDAI with 18.
+- A send's amount is what the transfer moved. A top-up's and a purchase's is the cost the node paid
+  for it in xBZZ. The gas a transaction paid shows on the block explorer, behind its link.
+- Who is the username the action was recorded under, which stays when the user is renamed or
+  removed. An action of the wallet job or the stamp job reads "Auto top-up".
+
+## The link to Gnosis Chain
+
+A line with a transaction links to it on the block explorer the Balance tab links to:
+`https://gnosis.blockscout.com/tx/` followed by the transaction's hash, `0x` and 64 hex digits.
+A send has its hash from the moment it is signed. A top-up, a dilution, a chequebook move and a
+purchase have theirs once the node made the transaction. A settings change and a notice have none.
+
+## Notices
+
+The admin records every notice it sends on a notification channel
+([notifications.md](notifications.md)), in `notification_sends`: the channel, the notice's title
+and text, when it was raised, whether the channel took it, the reason while it has not, how many
+times the channel was tried, and the first and the last try.
+
+- A notice has **one row on a channel**, however many times that channel is tried. A notice no
+  channel took is sent again at every tick, and a notice that waits for a channel is tried again at
+  every tick: both count on the row the first try made, which ends as sent or stays failed with
+  its last reason. A notice sent again after the channel took it, as a daily repeat is, is a new
+  row.
+- A try is found again by what the notice tells of: the warnings and coming top-ups it names.
+- The notification dispatcher records a try where it tries a channel: when a notice goes out on
+  every channel that is on, and when a waiting notice is tried again on its channel.
+- A test notice is in the audit log, with the channel and whether it went out.
+- The record begins with the upgrade that brings it. A channel keeps how its last notice went from
+  before, and the history shows the notices from then on.
+- A row stays when its channel is switched off or removed.
+
+## The API
+
+`GET /api/funding/history`, behind the session, answers one page: the lines, and `nextCursor` for
+the page after it, or null at the end.
+
+| Query    | It is                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------- |
+| `group`  | Groups joined by commas: `wallet`, `buy`, `topup`, `dilute`, `chequebook`, `auto_topup`, `notification` |
+| `result` | Results joined by commas: `pending`, `done`, `failed`, `unknown`                                        |
+| `from`   | The earliest moment to show, ISO 8601                                                                   |
+| `to`     | The moment to stop before, ISO 8601                                                                     |
+| `order`  | `newest`, the default, or `oldest`                                                                      |
+| `limit`  | The lines of a page, 50 by default and 200 at most                                                      |
+| `cursor` | The `nextCursor` of the page before, with the same filters and order                                    |
+
+Every signed-in user reads it, as the rest of the Funding page. A value outside the table answers
+400 with a sentence for each.
+
+## What other places hold
+
+- An action taken outside the admin, such as xBZZ sent to a node from another wallet or a top-up
+  made on a node itself, is on the chain and in the manager's own views.
+- The gas each transaction paid is on the block explorer.
+- A notification channel saved, switched or removed is in the audit log.
+- The alerts and warnings that stand now are on the Auto top-up tab.
