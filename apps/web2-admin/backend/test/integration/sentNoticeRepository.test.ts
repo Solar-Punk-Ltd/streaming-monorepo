@@ -20,7 +20,8 @@ import { releaseStack, requireStack, stack } from './helpers.js';
 let database: Database;
 let store: SentNoticeRepository;
 
-const T0 = new Date('2026-11-30T10:00:00.000Z');
+/** A moment with milliseconds of its own, so every comparison below holds to the millisecond. */
+const T0 = new Date('2026-11-30T10:00:00.123Z');
 const SUBJECTS = ['auto-top-up/warning/wallet_xbzz/', 'auto-top-up/warning/topup_failed/0x01'];
 const DOWN = 'The telegram service answered 500: down for the test.';
 
@@ -313,6 +314,53 @@ describe('the record of sent notices, in Postgres: a page', () => {
       (await store.page(query({ order: 'newest', limit: 2 }))).map((row) => row.id),
       [ids[5], ids[4]],
     );
+  });
+
+  it('keeps every moment to the millisecond it was given, and pages on across rows a millisecond apart', async () => {
+    const raised = new Date('2026-11-30T09:59:59.999Z');
+    const first = new Date('2026-11-30T10:00:00.001Z');
+    const next = new Date('2026-11-30T10:00:00.002Z');
+    await store.recordTry(tried({ raisedAt: raised, at: first, error: DOWN }));
+    const [made] = await store.page(query());
+    assert.equal(made?.at.getTime(), first.getTime());
+    assert.equal(made?.firstAt.getTime(), first.getTime());
+    assert.equal(made?.raisedAt.getTime(), raised.getTime());
+
+    await store.recordTry(tried({ raisedAt: first, at: next, error: DOWN }));
+    const [counted] = await store.page(query());
+    assert.equal(counted?.attempts, 2);
+    assert.equal(counted?.at.getTime(), next.getTime());
+    assert.equal(counted?.firstAt.getTime(), first.getTime());
+    assert.equal(counted?.raisedAt.getTime(), first.getTime());
+
+    // What Postgres holds is the millisecond itself, with no microseconds a cursor read back from a Date would miss.
+    const held = await database.pool.query<{ micro: string }>(
+      `SELECT (extract(microseconds FROM at)::bigint % 1000)::text AS micro FROM notification_sends
+       UNION ALL
+       SELECT (extract(microseconds FROM first_at)::bigint % 1000)::text FROM notification_sends`,
+    );
+    assert.deepEqual(
+      held.rows.map((row) => row.micro),
+      ['0', '0'],
+    );
+
+    // Three rows a millisecond apart, paged one at a time in both orders: each once, none skipped.
+    await database.pool.query('DELETE FROM notification_sends');
+    for (const [index, ms] of [1, 2, 3].entries()) {
+      await store.recordTry(tried({ subjects: [`subject-${index}`], at: new Date(first.getTime() + ms - 1) }));
+    }
+    for (const order of ['newest', 'oldest'] as const) {
+      const read: number[] = [];
+      let after: SentNoticeQuery['after'] = null;
+      for (let page = 0; page < 5; page += 1) {
+        const [row] = await store.page(query({ order, limit: 1, after }));
+        if (row === undefined) break;
+        read.push(row.at.getTime());
+        after = { at: row.at, id: row.id };
+      }
+      const moments = [0, 1, 2].map((ms) => first.getTime() + ms);
+      assert.deepEqual(read, order === 'oldest' ? moments : [...moments].reverse(), `the ${order} first`);
+    }
   });
 
   it('pages on from a cursor in both orders, ties on one moment included, never skipping or repeating a row', async () => {

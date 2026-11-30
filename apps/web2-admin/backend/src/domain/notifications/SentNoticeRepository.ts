@@ -56,6 +56,9 @@ export function sameSubjects(a: readonly string[], b: readonly string[]): boolea
  * tries on one channel at once count as the merge rule says rather than each making a row. A try's row is looked up
  * among the channel's rows tried in the last day, newest first, by `notification_sends_channel_at_idx`. A try counted
  * on a row never moves its `at` to before its `first_at`, which the table's check holds it to.
+ *
+ * Every moment is written from the try's own `Date`, as a parameter, never from the database's clock: a row's `at`
+ * and `first_at` then read back to the millisecond, so a page that ends on a row's moment goes on from exactly there.
  */
 export class SentNoticeRepository implements SentNoticeStore {
   constructor(private readonly pool: Pool) {}
