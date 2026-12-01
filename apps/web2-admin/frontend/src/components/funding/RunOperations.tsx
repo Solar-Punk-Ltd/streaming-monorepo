@@ -25,12 +25,12 @@ import { allNodes, fundingOnly, fundNeeds, type FundNeed } from './balance';
 import { BUY_CONFIRM_TITLE, BuyConfirmContent, buyConfirmLabel } from './BatchBuyDialog';
 import { BatchPurchaseLines } from './BatchPurchaseLines';
 import { buyOfferOf } from './batchPurchases';
-import { useChequebookConfirmWith } from './ChequebookDialog';
+import { readChequebooksAgainFailed, useChequebookConfirmWith } from './ChequebookDialog';
 import { ChequebookProgress } from './ChequebookProgress';
 import { checkChequebooks, type ChequebookCheck } from './chequebooks';
 import { useFundingView } from './FundingFrame';
 import { useFundingRuns, type FundingRunOperationProps } from './fundingRunSeams';
-import { useStampConfirmWith } from './StampDialog';
+import { readAgainFailed, useStampConfirmWith } from './StampDialog';
 import { StampProgress } from './StampProgress';
 import { allBatchRows, checkStamps, DEFAULT_DAYS, stampFundNeeds, type StampCheck } from './stamps';
 import {
@@ -41,6 +41,7 @@ import {
   NO_STAMP_PRICE,
   payerNeeds,
   Problems,
+  ReadFailed,
   Reading,
   ROW_NO_LONGER_OFFERS,
   type FreshPurchase,
@@ -158,7 +159,13 @@ function StampsConfirm({ run, choice, onShort, ask }: ConfirmProps<StampsChoice>
   const shortAgain = fresh && check.problems.length > 0 && fundingOnly(check.problems, check.ledgerOf);
   useTellShort(shortAgain ? stampFundNeeds(check.ledgerOf) : null, onShort);
 
-  if (!check) return <Reading />;
+  if (!check) {
+    return !reading && read.error !== null ? (
+      <ReadFailed line={readAgainFailed(read.error)} onCheckAgain={load} />
+    ) : (
+      <Reading />
+    );
+  }
   // Short again: the run takes its needs anew and goes back to What's needed, so nothing here asks for it.
   if (shortAgain) return null;
   return (
@@ -238,7 +245,13 @@ function ChequebooksConfirm({ run, choice, onShort, ask }: ConfirmProps<Chequebo
   const shortAgain = fresh && check.problems.length > 0 && fundingOnly(check.problems, check.ledgerOf);
   useTellShort(shortAgain ? fundNeeds(check.ledgerOf) : null, onShort);
 
-  if (!check) return <Reading />;
+  if (!check) {
+    return !read.loading && read.error !== null ? (
+      <ReadFailed line={readChequebooksAgainFailed(read.error)} onCheckAgain={load} />
+    ) : (
+      <Reading />
+    );
+  }
   if (shortAgain) return null;
   return (
     <ChequebooksConfirmStep

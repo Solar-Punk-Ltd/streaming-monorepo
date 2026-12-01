@@ -21,6 +21,18 @@ export function Reading() {
   );
 }
 
+/** Said in place of the confirm step when the view could not be read for it: why, and Check again, which reads again. */
+export function ReadFailed({ line, onCheckAgain }: { line: string; onCheckAgain: () => void }) {
+  return (
+    <Stack spacing={2}>
+      <Alert severity="error">{line}</Alert>
+      <Stack direction="row">
+        <Button onClick={onCheckAgain}>Check again</Button>
+      </Stack>
+    </Stack>
+  );
+}
+
 /** A confirm step drawn in the wizard: its title, what it asks for, and the button that asks for it. */
 export function ConfirmStep({ title, content, action }: { title: string; content: ReactNode; action: ReactNode }) {
   return (
@@ -130,7 +142,9 @@ export function BuyRun<C>({
     }
   };
 
-  if (reading || !view) return <Reading />;
+  if (reading) return <Reading />;
+  // Never read: there is nothing to price, and why is said in place of the confirm step.
+  if (!view) return readError === null ? <Reading /> : <ReadFailed line={readError} onCheckAgain={reload} />;
   // Short again: the run takes its needs anew, so nothing here buys the stamp.
   if (shortAgain) return null;
   if (!fresh) {

@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   ArchiveBuyTerms,
   ArchiveJobSummary,
+  ArchiveStampsResponse,
   FundingRun,
   FundingRunNeed,
 } from '@streaming-monorepo/web2-admin-common';
@@ -40,6 +41,8 @@ import {
   type FundingRunsContextValue,
 } from '../components/funding/fundingRunSeams';
 import { CHOICE_NOT_LISTED, JOB_GONE, WAITS_FOR_STAMPS } from '../components/funding/RunOperations';
+import { readChequebooksAgainFailed } from '../components/funding/ChequebookDialog';
+import { readAgainFailed } from '../components/funding/StampDialog';
 import { ApiError } from '../http';
 import {
   BATCH,
@@ -52,7 +55,7 @@ import {
   WALLET,
   xbzz,
 } from './fundingFixtures';
-import { jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
+import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
 
 const RUN_ID = '5e4d3c2b-1a09-4f8e-9d7c-6b5a4e3d2c1b';
 const BULK = '3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a9f';
@@ -139,14 +142,23 @@ function asked(record: NonNullable<FundingRun['operation']>['record']): FundingR
 /** The funding view, the archive stamps and the archive, as the run's steps read them. */
 function serve({
   view = () => makeStampView(),
+  stamps = () => makeArchiveStamps(),
   archive = () => null,
 }: {
-  view?: () => View;
+  /** The funding view, or the failure the read meets. */
+  view?: () => View | Response;
+  stamps?: () => ArchiveStampsResponse;
   archive?: () => ArchiveJobSummary | null;
 } = {}) {
   return mockFetch([
-    { path: '/api/funding', respond: () => jsonOk(view()) },
-    { path: '/api/archive/stamps', respond: () => jsonOk(makeArchiveStamps()) },
+    {
+      path: '/api/funding',
+      respond: () => {
+        const answer = view();
+        return 'configured' in answer ? jsonOk(answer) : answer;
+      },
+    },
+    { path: '/api/archive/stamps', respond: () => jsonOk(stamps()) },
     { path: '/api/archive', respond: () => jsonOk({ archive: archive() }) },
     { path: `/api/funding/transfers/${BULK}`, respond: () => jsonOk({ items: sendOf(true).items }) },
     { path: `/api/funding/stamp-operations/${STAMP_BULK}`, respond: () => jsonOk({ items: [makeStampItem()] }) },
@@ -714,5 +726,92 @@ describe("The funding run wizard: the archive panel's new stamp", () => {
     );
     expect(wizard.getByText(JOB_GONE)).toBeInTheDocument();
     expect(wizard.getByText('The run failed.')).toBeInTheDocument();
+  });
+});
+
+/** The 720p rung, whose expired batch Buy new replaces, holding `xbzzPlur`, with the manager's depth 20 for it. */
+function buyView(xbzzPlur = xbzz('100'), batch?: View['stages'][number]['nodes'][number]['batch']): View {
+  const base = makeStampView();
+  return {
+    ...base,
+    stages: base.stages.map((stage) => ({
+      ...stage,
+      nodes: stage.nodes.map((node) =>
+        node.nodeId === 'stage-1:720p'
+          ? {
+              ...node,
+              xbzzPlur,
+              replacement: { depth: 20, immutable: false },
+              ...(batch === undefined ? {} : { batch }),
+            }
+          : node,
+      ),
+    })),
+  };
+}
+
+/** Buy new for the 720p rung, at its confirm step with nothing to fund. */
+const buyNewRun = (over: Partial<FundingRun> = {}) =>
+  atConfirm({
+    kind: 'batch_purchase',
+    title: 'Buy a new batch for rung-720p',
+    choice: { kind: 'batch_purchase', purpose: 'rung', nodeId: 'stage-1:720p', depth: 20, immutable: false, days: 30 },
+    holds: [{ kind: 'row', key: 'stage-1:720p' }],
+    ...over,
+  });
+
+/** A chequebook run that brings the main stage's uploader to 2 xBZZ, at its confirm step with nothing to fund. */
+const chequebookRun = (over: Partial<FundingRun> = {}) =>
+  atConfirm({
+    kind: 'chequebooks',
+    title: 'Apply to 1 chequebook',
+    choice: { kind: 'chequebooks', targetPlur: xbzz('2'), nodeIds: ['stage-1:bee'] },
+    holds: [{ kind: 'chequebook', key: 'stage-1:bee' }],
+    ...over,
+  });
+
+/** The manager not answering the funding view. */
+const MANAGER_DOWN = 'The manager did not answer.';
+const unreadable = () => jsonError(502, { error: 'manager_unreachable', message: MANAGER_DOWN });
+
+describe('The funding run wizard: a view that cannot be read at Run', () => {
+  it('says why at a stamp run, asks for nothing, and reads again on Check again', async () => {
+    let answer: () => View | Response = unreadable;
+    serve({ view: () => answer() });
+    const { wizard, context } = drawWizard(atConfirm());
+
+    expect(await wizard.findByText(readAgainFailed(MANAGER_DOWN))).toBeInTheDocument();
+    expect(wizard.queryByRole('button', { name: 'Top up' })).not.toBeInTheDocument();
+
+    answer = () => makeStampView();
+    fireEvent.click(wizard.getByRole('button', { name: 'Check again' }));
+    expect(await wizard.findByRole('heading', { name: 'Top up 1 batch?' })).toBeInTheDocument();
+    expect(context.ask).not.toHaveBeenCalled();
+  });
+
+  it('says why at a chequebook run, asks for nothing, and reads again on Check again', async () => {
+    let answer: () => View | Response = unreadable;
+    serve({ view: () => answer() });
+    const { wizard } = drawWizard(chequebookRun());
+
+    expect(await wizard.findByText(readChequebooksAgainFailed(MANAGER_DOWN))).toBeInTheDocument();
+    expect(wizard.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+
+    answer = () => makeChequebookView();
+    fireEvent.click(wizard.getByRole('button', { name: 'Check again' }));
+    expect(await wizard.findByRole('button', { name: 'Apply' })).toBeEnabled();
+  });
+
+  it('says why at Buy new, buys nothing, and reads again on Check again', async () => {
+    let answer: () => View | Response = unreadable;
+    serve({ view: () => answer() });
+    const { wizard } = drawWizard(buyNewRun());
+
+    expect(await wizard.findByText(MANAGER_DOWN)).toBeInTheDocument();
+    expect(wizard.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
+
+    answer = () => buyView();
+    fireEvent.click(wizard.getByRole('button', { name: 'Check again' }));
+    expect(await wizard.findByRole('heading', { name: 'Buy this batch?' })).toBeInTheDocument();
   });
 });
