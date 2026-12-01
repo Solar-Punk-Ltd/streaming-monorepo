@@ -1,7 +1,12 @@
 import '@testing-library/jest-dom/vitest';
 
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+
+// A findBy or waitFor looks for up to 5 s, not Testing Library's default 1 s. CI's runners are several times slower
+// than a laptop, and a wizard's confirm button shows only after the page is read twice: the same tree passed on one
+// run and missed the button within a second on the next. A wait that finds what it looks for returns at once.
+configure({ asyncUtilTimeout: 5_000 });
 
 // Testing Library only auto-cleans when vitest globals are on; they are not.
 afterEach(cleanup);
