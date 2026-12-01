@@ -13,7 +13,7 @@ import {
 import { ImportOffsetError } from '../api';
 import { JobIndicators, JobProviders } from '../components/Jobs';
 import { useImport } from '../components/upload/ImportProvider';
-import { RateMeter, sendFile } from '../components/upload/sender';
+import { PART_MIN_BYTES, RateMeter, sendFile } from '../components/upload/sender';
 import { UploadPanel } from '../components/upload/UploadPanel';
 import {
   chunksEstimate,
@@ -92,8 +92,7 @@ function makeOptions(overrides: Partial<ImportOptionsResponse> = {}): ImportOpti
     maxBytes: 20_000_000_000,
     partMaxBytes: IMPORT_PART_MAX_BYTES,
     qualities: [
-      { name: 'source', label: 'The file’s own quality', required: true },
-      { name: '1080p', label: '1080p', required: false },
+      { name: 'source', label: 'Source', required: true },
       { name: '720p', label: '720p', required: false },
       { name: '480p', label: '480p', required: false },
       { name: '360p', label: '360p', required: false },
@@ -150,6 +149,8 @@ interface FakeApi {
   tried: number[];
   aborted: number;
   actions: ImportActionRequest[];
+  /** An answer for the next part in place of the server's own, as the real routes give. */
+  partAnswer: (() => Response) | null;
 }
 
 function installApi(overrides: Partial<FakeApi> = {}): FakeApi {
@@ -164,6 +165,7 @@ function installApi(overrides: Partial<FakeApi> = {}): FakeApi {
     tried: [],
     aborted: 0,
     actions: [],
+    partAnswer: null,
     ...overrides,
   };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -191,6 +193,7 @@ function installApi(overrides: Partial<FakeApi> = {}): FakeApi {
       const offset = Number(url.searchParams.get('offset'));
       const part = init?.body as Blob;
       api.tried.push(offset);
+      if (api.partAnswer) return api.partAnswer();
       if (api.holdParts) {
         return new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener('abort', () => {
@@ -346,7 +349,7 @@ describe('sending the file in parts', () => {
 
   it('stops at once on a part the server refuses, and quietly when aborted', async () => {
     const refused = vi.fn(async (): Promise<number> => {
-      throw new ApiError('The upload is not taking its file now.', 'import_refused', 409);
+      throw new ApiError("The part runs past the file's 20 bytes.", 'validation_error', 400);
     });
     const base = {
       importId: IMPORT_ID,
@@ -357,7 +360,7 @@ describe('sending the file in parts', () => {
     };
     expect(await sendFile({ ...base, signal: new AbortController().signal, sendPart: refused })).toEqual({
       kind: 'refused',
-      message: 'The upload is not taking its file now.',
+      message: "The part runs past the file's 20 bytes.",
     });
     expect(refused).toHaveBeenCalledTimes(1);
 
@@ -366,6 +369,63 @@ describe('sending the file in parts', () => {
     const stop = await sendFile({ ...base, signal: controller.signal, sendPart, onProgress: () => controller.abort() });
     expect(stop).toEqual({ kind: 'aborted' });
     expect(sendPart).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the part answers of the API', () => {
+  const base = {
+    importId: IMPORT_ID,
+    file: new Blob([new Uint8Array(20)]),
+    from: 0,
+    partBytes: 10,
+    onProgress: () => undefined,
+  };
+
+  it('stops without an error when the import takes no part now, or is gone', async () => {
+    const notNow = vi.fn(async (): Promise<number> => {
+      throw new ApiError('The upload is not receiving its file now, so it takes no part.', 'import_refused', 409);
+    });
+    expect(await sendFile({ ...base, signal: new AbortController().signal, sendPart: notNow })).toEqual({
+      kind: 'stopped',
+    });
+    const gone = vi.fn(async (): Promise<number> => {
+      throw new ApiError('Import not found', 'import_not_found', 404);
+    });
+    expect(await sendFile({ ...base, signal: new AbortController().signal, sendPart: gone })).toEqual({ kind: 'gone' });
+    expect(notNow).toHaveBeenCalledTimes(1);
+    expect(gone).toHaveBeenCalledTimes(1);
+  });
+
+  it('halves a part the server answers as too large, down to the least part, and then gives up', async () => {
+    const sizes: number[] = [];
+    // A server that takes parts of 5 bytes at most.
+    const sendPart = vi.fn(async (_id: string, offset: number, part: Blob) => {
+      sizes.push(part.size);
+      if (part.size > 5) throw new ApiError('payload_too_large', 'payload_too_large', 413);
+      return offset + part.size;
+    });
+    const file = new Blob([new Uint8Array(PART_MIN_BYTES * 4)]);
+    const options = { ...base, file, partBytes: PART_MIN_BYTES * 4, signal: new AbortController().signal, sendPart };
+    const stop = await sendFile(options);
+    // 4 parts' worth, then 2, then the least part, which this server still refuses.
+    expect(sizes).toEqual([PART_MIN_BYTES * 4, PART_MIN_BYTES * 2, PART_MIN_BYTES]);
+    expect(stop).toEqual({ kind: 'refused', message: 'payload_too_large' });
+
+    sizes.length = 0;
+    const fits = vi.fn(async (_id: string, offset: number, part: Blob) => {
+      sizes.push(part.size);
+      if (part.size > PART_MIN_BYTES) throw new ApiError('payload_too_large', 'payload_too_large', 413);
+      return offset + part.size;
+    });
+    expect(await sendFile({ ...options, sendPart: fits })).toBeNull();
+    expect(sizes).toEqual([
+      PART_MIN_BYTES * 4,
+      PART_MIN_BYTES * 2,
+      PART_MIN_BYTES,
+      PART_MIN_BYTES,
+      PART_MIN_BYTES,
+      PART_MIN_BYTES,
+    ]);
   });
 });
 
@@ -421,10 +481,11 @@ describe('the upload panel', () => {
     });
     fireEvent.change(within(panel).getByLabelText(/Video date/), { target: { value: '2026-11-20' } });
     fireEvent.change(within(panel).getByLabelText('video file'), { target: { files: [videoFile()] } });
-    // The 480p and the 1080p are not wanted; the file's own quality cannot be unticked.
+    // The 480p is not wanted; the file's own quality cannot be unticked. No 1080p is offered: it is the tallest rung,
+    // which only the file's own quality can be.
+    expect(within(panel).queryByRole('checkbox', { name: '1080p' })).not.toBeInTheDocument();
     fireEvent.click(within(panel).getByRole('checkbox', { name: '480p' }));
-    fireEvent.click(within(panel).getByRole('checkbox', { name: '1080p' }));
-    expect(within(panel).getByRole('checkbox', { name: 'The file’s own quality' })).toBeDisabled();
+    expect(within(panel).getByRole('checkbox', { name: 'Source' })).toBeDisabled();
     await waitFor(() =>
       expect(within(panel).getByRole('combobox', { name: 'Archive stamp' })).toHaveValue(STAMP.batchId),
     );
@@ -483,6 +544,75 @@ describe('the upload panel', () => {
       description: 'A talk.',
       scheduledStartTime: `${todayValue()}T12:00:00.000Z`,
     });
+  });
+
+  it('sends the file in the parts the server’s options say it takes', async () => {
+    // Smaller than the contract's IMPORT_PART_MAX_BYTES, so a console that ignored the options would show it.
+    const api = installApi({ options: makeOptions({ partMaxBytes: 2 * MIB }) });
+    renderConsole();
+    const start = await startIntoStream();
+    fireEvent.click(within(start).getByRole('button', { name: 'Start upload' }));
+    await waitFor(() =>
+      expect(api.parts).toEqual([
+        { offset: 0, size: 2 * MIB },
+        { offset: 2 * MIB, size: 2 * MIB },
+        { offset: 4 * MIB, size: 2 * MIB },
+        { offset: 6 * MIB, size: 2 * MIB },
+        { offset: 8 * MIB, size: MIB },
+      ]),
+    );
+  });
+
+  it('says why the options read at the start refuse it, and starts nothing', async () => {
+    const busy = 'The upload of "Opening keynote" is cutting its video, started by other-operator.';
+    const api = installApi();
+    renderConsole();
+    const start = await startIntoStream();
+    api.options = makeOptions({ refusal: { problem: 'busy', message: busy } });
+    fireEvent.click(within(start).getByRole('button', { name: 'Start upload' }));
+    expect(await screen.findByText(busy)).toBeInTheDocument();
+    expect(api.started).toEqual([]);
+  });
+
+  it('stops sending without an error when the upload is cancelled elsewhere', async () => {
+    const api = installApi({ current: makeImport({ bytesReceived: 8 * MIB }) });
+    renderConsole();
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    // Another user cancelled it while this part was on its way.
+    api.partAnswer = () => {
+      api.current = null;
+      return jsonError(404, { error: 'import_not_found', id: IMPORT_ID });
+    };
+    fireEvent.change(within(panel).getByLabelText('the same video file'), { target: { files: [videoFile()] } });
+    expect(await within(panel).findByText('No upload is on the server.')).toBeInTheDocument();
+    expect(within(panel).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('stops sending without an error when the upload is paused elsewhere, and shows the pause', async () => {
+    const api = installApi({ current: makeImport({ bytesReceived: 8 * MIB }) });
+    renderConsole();
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    api.partAnswer = () => {
+      api.current = makeImport({
+        bytesReceived: 8 * MIB,
+        state: 'paused',
+        pauseReason: 'user',
+        pauseMessage: 'Paused by other-operator.',
+        pausedIn: 'receiving',
+        actions: ['resume', 'cancel'],
+      });
+      return jsonError(409, {
+        error: 'import_refused',
+        problem: 'not_now',
+        message: 'The upload is not receiving its file now, so it takes no part.',
+      });
+    };
+    fireEvent.change(within(panel).getByLabelText('the same video file'), { target: { files: [videoFile()] } });
+    expect(await within(panel).findByText('Paused by other-operator.')).toBeInTheDocument();
+    // The pause is the one alert: the part the server took no longer is no error of this tab's.
+    expect(within(panel).getAllByRole('alert')).toHaveLength(1);
+    expect(within(panel).queryByText(/takes no part/)).not.toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Resume' })).toBeInTheDocument();
   });
 
   it('says which job holds the place, and starts nothing while an export does', async () => {

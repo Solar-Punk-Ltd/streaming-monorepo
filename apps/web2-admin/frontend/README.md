@@ -250,7 +250,11 @@ until it is done, as the API keeps one job at a time: set `MOCK_EXPORT=off` to s
 #### The mock upload
 
 The mock takes an upload as the API does, one import at a time, in the place a job has, which it
-shares with the export and the archive. "Upload a video" makes an upload stream. Each part of the
+shares with the export and the archive, and answers each route as the API's does: the same order of
+checks, the same 400 `validation_error`, 404 `import_not_found`, 409 `import_refused` and
+`import_offset`, and 413 `payload_too_large` above the contract's `IMPORT_PART_MAX_BYTES`, which it
+reads from `common/src/import.ts`. Its options offer the file's own quality as Source and the rungs
+under 1080p. "Upload a video" makes an upload stream. Each part of the
 file waits `MOCK_IMPORT_PART_MS` and is thrown away; then the check takes 3 seconds, each quality 5
 to prepare and 7 to write, and the sync 5. A file named like `broken.mp4` pauses at the check as no
 video the admin can take, one named like `big.mp4` pauses as a stamp without the room, and a `.mov`
@@ -931,11 +935,15 @@ export and the archive, and every signed-in user sees it (`docs/architecture/vod
   export or an archive holds the place, the panel names it, and Start upload stays disabled. When
   an exported file is kept on the server, the panel says a start deletes it, and the start asks
   first.
-- **Sending the file.** The browser sends it in parts of 4 MiB, each at the offset the server
-  holds; a part the server refuses for its offset goes on from the one it names, and one the
-  network lost is tried again a few times. The panel shows the bytes received, the share, the rate
-  and the time left. Pause stops sending and the server records it, so every user sees it; Resume
-  goes on from what the server holds. Leaving the page while a file is on its way asks first.
+- **Sending the file.** The browser sends it in parts of the size the stream's options give,
+  `IMPORT_PART_MAX_BYTES` until they are read, each at the offset the server holds. A part the
+  server refuses for its offset goes on from the one it names, one it answers as too large is
+  halved, down to 64 KiB, and one the network lost is tried again a few times. A part the server
+  takes no longer, because the upload was paused, cancelled or replaced elsewhere, stops the sending
+  without an error, and the panel shows the upload as the server has it. The panel shows the bytes
+  received, the share, the rate and the time left. Pause stops sending and the server records it,
+  so every user sees it; Resume goes on from what the server holds. Leaving the page while a file
+  is on its way asks first.
 - **After a reload.** The file lives in the tab that picked it. Once the tab is closed or reloaded,
   the panel comes to front for the user who started the upload and asks for the file again. A file
   with another name, size or last change is refused; the same one goes on from what the server

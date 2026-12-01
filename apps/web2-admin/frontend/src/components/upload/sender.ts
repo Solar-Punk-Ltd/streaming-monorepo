@@ -34,8 +34,25 @@ export class RateMeter {
   }
 }
 
-/** Why sending stopped before the end of the file. */
-export type SendStop = { kind: 'aborted' } | { kind: 'refused'; message: string } | { kind: 'failed'; message: string };
+/** The smallest part the sender goes down to when the server answers a part as too large. */
+export const PART_MIN_BYTES = 64 * 1024;
+
+/**
+ * Why sending stopped before the end of the file:
+ * - `aborted`: paused or cancelled in this tab.
+ * - `stopped`: the server takes no part now, `import_refused` `not_now`: paused elsewhere, or past receiving.
+ * - `gone`: the import is no longer on the server, `import_not_found`: cancelled or replaced elsewhere.
+ * - `refused`: a part the server would not take, with its sentence.
+ * - `failed`: the network or the server, after the tries.
+ *
+ * The first three are no error: the import on the server, read again, says where it stands.
+ */
+export type SendStop =
+  | { kind: 'aborted' }
+  | { kind: 'stopped' }
+  | { kind: 'gone' }
+  | { kind: 'refused'; message: string }
+  | { kind: 'failed'; message: string };
 
 export interface SendOptions {
   importId: string;
@@ -73,7 +90,8 @@ function retryable(error: unknown): boolean {
 }
 
 /**
- * Sends the file from `from` to its end, one part after another, each at the offset where the server's copy ends.
+ * Sends the file from `from` to its end, one part after another, each at the offset where the server's copy ends,
+ * in parts of `partBytes`: the options' `partMaxBytes`, or `IMPORT_PART_MAX_BYTES` when no options were read.
  * A part refused for its offset is not an error: the server says where its copy ends, and the next part starts there.
  * A part the network lost is tried again after a wait, a few times. Answers null once the server holds the whole
  * file, or why it stopped: aborted (paused or cancelled here), refused by the server (paused or cancelled elsewhere,
@@ -92,10 +110,12 @@ export async function sendFile(options: SendOptions): Promise<SendStop | null> {
   } = options;
   let offset = options.from;
   let tries = 0;
+  // A server whose limit is under the part size answers 413, and the part halves until it fits.
+  let size = partBytes;
 
   while (offset < file.size) {
     if (signal.aborted) return { kind: 'aborted' };
-    const part = file.slice(offset, Math.min(offset + partBytes, file.size));
+    const part = file.slice(offset, Math.min(offset + size, file.size));
     try {
       offset = await sendPart(importId, offset, part, signal);
       tries = 0;
@@ -107,6 +127,14 @@ export async function sendFile(options: SendOptions): Promise<SendStop | null> {
         if (error.bytesReceived === offset) return { kind: 'refused', message: error.message };
         offset = error.bytesReceived;
         onProgress(offset);
+        continue;
+      }
+      if (error instanceof ApiError && error.code === 'import_refused' && error.status === 409) {
+        return { kind: 'stopped' };
+      }
+      if (error instanceof ApiError && error.code === 'import_not_found') return { kind: 'gone' };
+      if (error instanceof ApiError && error.status === 413 && size > PART_MIN_BYTES && part.size > PART_MIN_BYTES) {
+        size = Math.max(PART_MIN_BYTES, Math.floor(Math.min(size, part.size) / 2));
         continue;
       }
       if (retryable(error) && tries < retryWaits.length) {
