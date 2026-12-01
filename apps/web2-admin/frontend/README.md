@@ -496,9 +496,12 @@ wallet, so there is no password, only a confirm dialog.
   wallet could not be read. With no stamp, the group says "No archive stamps yet." With no
   catalogue node designated, the group comes first.
 - **Buy archive stamp**, under the group, opens the buy dialog
-  (`components/archive/BuyStampDialog.tsx`, which the archive panel shares): a row per depth from
-  17 to 41, each with what it holds and costs for the days typed, 30 by default and 2 at least, an
-  optional label, the catalogue node's wallet, and a confirm step with the exact cost. The choice
+  (`components/archive/BuyStampDialog.tsx`, which the archive panel shares): the days on the tab's
+  own picker, a slider, presets and a field, 30 by default and 2 at least, a row per depth from 17
+  to 41, each with what it holds and costs for those days, an optional label, the catalogue node's
+  wallet, and a confirm step with the exact cost. Its first step and Buy new's are one form,
+  `components/funding/StampBuyForm.tsx`: the days, the depth rows, the paying node's wallet, why the
+  stamp cannot be bought, the refusal and Next, with what differs between the two as settings. The choice
   goes to `POST /api/archive/stamp-purchases` with its depth, days, label and that cost. There is no
   password: the node pays. A purchase still running is listed under the group as being bought, then
   waiting to be usable, read again every 10 seconds, and the batches are read again once it is

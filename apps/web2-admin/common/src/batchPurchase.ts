@@ -13,6 +13,7 @@ import {
 } from '@streaming-monorepo/contracts';
 
 import { FUNDING_PATH } from './funding.js';
+import { stampWalletProblem, walletShortfallPlur, type StampBuyWords } from './stampBuy.js';
 import { SECONDS_PER_DAY } from './stampQuote.js';
 
 /**
@@ -133,7 +134,6 @@ export function batchBuyQuote(input: {
   const costPlur = batchBuyCostPlur(input.depth, amountPerChunkPlur);
   const blocks = BigInt(amountPerChunkPlur) / BigInt(input.postage.pricePerChunkPerBlockPlur);
   const chunks = 2 ** input.depth;
-  const missing = input.walletXbzzPlur === null ? null : BigInt(costPlur) - BigInt(input.walletXbzzPlur);
   return {
     amountPerChunkPlur,
     costPlur,
@@ -142,7 +142,7 @@ export function batchBuyQuote(input: {
     bytes: chunks * CHUNK_BYTES,
     effectiveBytes: archiveEffectiveBytes(input.depth),
     effectiveChunks: archiveEffectiveChunks(input.depth),
-    shortfallPlur: missing !== null && missing > 0n ? missing.toString() : null,
+    shortfallPlur: walletShortfallPlur(costPlur, input.walletXbzzPlur),
   };
 }
 
@@ -169,6 +169,9 @@ export interface BatchBuyTerms {
   walletXdaiWei: string | null;
 }
 
+/** Who pays for Buy new's batch and what it is, as `stampWalletProblem` names them. */
+export const BATCH_BUY_WORDS: StampBuyWords = { payer: 'The node', thing: 'batch' };
+
 /**
  * Why a choice cannot be bought, one sentence, or null. The depth is one the purpose takes; a catalogue batch is
  * immutable; the days are {@link BATCH_BUY_MIN_DAYS} or more; the cost is the one the price gives now; and the wallet
@@ -190,14 +193,7 @@ export function batchBuyProblem(purpose: BuyablePurpose, choice: BatchBuyChoice,
   if (cost !== choice.costPlur) {
     return `The price of postage moved, and this batch now costs ${cost} PLUR. Confirm it again at that cost.`;
   }
-  if (terms.walletXbzzPlur !== null && BigInt(terms.walletXbzzPlur) < BigInt(cost)) {
-    const missing = (BigInt(cost) - BigInt(terms.walletXbzzPlur)).toString();
-    return `The node's wallet is ${missing} PLUR short of the batch's cost. Send it xBZZ on the Balance tab.`;
-  }
-  if (terms.walletXdaiWei !== null && BigInt(terms.walletXdaiWei) === 0n) {
-    return "The node's wallet holds no xDAI for the gas. Send it xDAI on the Balance tab.";
-  }
-  return null;
+  return stampWalletProblem(BATCH_BUY_WORDS, cost, terms);
 }
 
 /**

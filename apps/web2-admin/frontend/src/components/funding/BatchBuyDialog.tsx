@@ -20,7 +20,6 @@ import {
   batchBuyProblem,
   batchBuyQuote,
   XBZZ_DECIMALS,
-  XDAI_DECIMALS,
   type BatchBuyChoice,
   type BatchBuyQuote,
   type FundingPostage,
@@ -29,19 +28,23 @@ import {
 import { formatTimeLeft, shortHex } from '../../format';
 import { chunkCount, formatCapacity } from '../archive/archiveText';
 import { formatShort, formatUnits, roundUpUnits } from './amounts';
-import { fundWithMargin, type FundNeed } from './balance';
+import type { FundNeed } from './balance';
 import type { BuyOffer } from './batchPurchases';
-import { DaysPicker, readDaysFrom } from './DaysPicker';
-import { DepthRows, type DepthRow } from './DepthRows';
+import { readDaysFrom } from './DaysPicker';
+import type { DepthRow } from './DepthRows';
 import { dayCount } from './stamps';
+import { buyDaysCaption, buyDaysProblem, StampBuyForm } from './StampBuyForm';
 import type { FundingWizardRequest } from './wizard';
 import { BuyRun } from './WizardRuns';
 
 /** Why the days typed cannot be priced. */
-export const BUY_DAYS_PROBLEM = `The days are a whole number, ${BATCH_BUY_MIN_DAYS} or more.`;
+export const BUY_DAYS_PROBLEM = buyDaysProblem(BATCH_BUY_MIN_DAYS);
+
+/** The caption's last sentence, under the days: what the days buy. */
+export const BUY_DAYS_END = "The life is bought at today's price; a price that rises shortens it.";
 
 /** Said under the days: the least a new batch lasts, and that the days are bought at today's price. */
-export const BUY_DAYS_CAPTION = `At least ${dayCount(BATCH_BUY_MIN_DAYS)}. The life is bought at today's price; a price that rises shortens it.`;
+export const BUY_DAYS_CAPTION = buyDaysCaption(BATCH_BUY_MIN_DAYS, BUY_DAYS_END);
 
 /** What the kinds of a rung's batch do. */
 export const KIND_CAPTION =
@@ -74,14 +77,6 @@ function kindName(immutable: boolean): string {
 export function recommendationLine(depth: number, immutable: boolean, replaces: boolean): string {
   const like = replaces ? ', as the batch it replaces' : '';
   return `Recommended: depth ${depth}, ${kindName(immutable)}, ${dayCount(BATCH_BUY_DEFAULT_DAYS)}${like}.`;
-}
-
-/** What the paying node's wallet holds, in a sentence, or that it could not be read. */
-function walletLine(label: string, xbzzPlur: string | null, xdaiWei: string | null): string {
-  if (xbzzPlur === null || xdaiWei === null) {
-    return `The wallet of ${label} could not be read. The manager checks it again before buying.`;
-  }
-  return `The wallet of ${label} holds ${xbzz(xbzzPlur)} and ${formatShort(xdaiWei, XDAI_DECIMALS)} xDAI.`;
 }
 
 /**
@@ -180,11 +175,6 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, on
   const quote = quoteAt(depth);
   const choice: BatchBuyChoice | null =
     quote && days !== null ? { depth, immutable, days, costPlur: quote.costPlur } : null;
-  const terms = { postage, walletXbzzPlur: node.xbzzPlur, walletXdaiWei: node.xdaiWei };
-  const problem =
-    days === null
-      ? BUY_DAYS_PROBLEM
-      : batchBuyProblem(purpose, choice ?? { depth, immutable, days, costPlur: '0' }, terms);
   const changed = days !== BATCH_BUY_DEFAULT_DAYS || depth !== startDepth || immutable !== startImmutable;
   const close = busy ? undefined : onClose;
   const title = purpose === 'catalogue' ? 'Buy a new catalogue batch' : `Buy a new batch for ${node.label}`;
@@ -214,23 +204,10 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, on
   }
 
   const shortfall = quote?.shortfallPlur ?? null;
-  const noGas = node.xdaiWei !== null && BigInt(node.xdaiWei) === 0n;
-  // What the node needs: the batch's cost plus the price margin, less what it holds, and 0.01 xDAI when it holds none.
-  const needs: ReadonlyMap<string, FundNeed> | null =
-    shortfall !== null || noGas
-      ? new Map([[node.nodeId, { fundPlur: quote ? fundWithMargin(quote.costPlur, shortfall) : null, noGas }]])
-      : null;
-  const fund = onFund && needs ? () => onFund(needs) : null;
-  // Every check but the wallet's passes, so the batch can be bought once its node holds what it needs.
-  const fundingOnly =
-    problem !== null &&
-    needs !== null &&
-    choice !== null &&
-    batchBuyProblem(purpose, choice, { postage, walletXbzzPlur: null, walletXdaiWei: null }) === null;
   // The wizard takes the batch as chosen here, and buys it in its own modal once the node holds what it needs.
   const wizard =
-    onWizard && needs && fundingOnly && choice
-      ? () => {
+    onWizard && choice
+      ? (needs: ReadonlyMap<string, FundNeed>) => {
           const pick = { depth: choice.depth, immutable: choice.immutable, days: choice.days };
           onWizard({
             action: 'Buy',
@@ -240,120 +217,94 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, on
           });
           onClose();
         }
-      : null;
+      : undefined;
 
   return (
-    <Dialog open onClose={close} maxWidth="sm" fullWidth>
-      <DialogTitle>{title}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          <Typography variant="body2">
-            {replacesBatchId
-              ? `It takes the place of batch ${shortHex(replacesBatchId)}, which no longer pays for uploads.`
-              : `${node.label} has no batch set. This is its first.`}
-          </Typography>
-          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
-            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-              {recommendationLine(startDepth, startImmutable, replacesBatchId !== null)}
-            </Typography>
-            {changed ? (
-              <Button
-                size="small"
-                disabled={busy}
-                onClick={() => {
-                  setDaysText(String(BATCH_BUY_DEFAULT_DAYS));
-                  setDepth(startDepth);
-                  setImmutable(startImmutable);
-                }}
-              >
-                Use it
-              </Button>
-            ) : null}
-          </Stack>
-
-          {purpose === 'rung' ? (
-            <Stack spacing={0.5}>
-              <ToggleButtonGroup
-                exclusive
-                size="small"
-                value={immutable}
-                disabled={busy}
-                aria-label="Kind"
-                onChange={(_event, next: boolean | null) => {
-                  if (next !== null) setImmutable(next);
-                }}
-              >
-                <ToggleButton value={false}>Mutable</ToggleButton>
-                <ToggleButton value>Immutable</ToggleButton>
-              </ToggleButtonGroup>
-              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-                {KIND_CAPTION}
-              </Typography>
-            </Stack>
-          ) : (
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {CATALOGUE_KIND_CAPTION}
-            </Typography>
-          )}
-
+    <StampBuyForm
+      title={title}
+      payer={{
+        nodeId: node.nodeId,
+        walletOf: `The wallet of ${node.label}`,
+        xbzzPlur: node.xbzzPlur,
+        xdaiWei: node.xdaiWei,
+      }}
+      days={{
+        text: daysText,
+        onText: setDaysText,
+        least: BATCH_BUY_MIN_DAYS,
+        sliderLabel: 'Days the batch lasts',
+        captionEnd: BUY_DAYS_END,
+      }}
+      rows={rows}
+      depth={depth}
+      onDepth={setDepth}
+      scrollToPicked
+      costPlur={quote?.costPlur ?? null}
+      chosen={choice !== null}
+      problemFor={(wallet) =>
+        batchBuyProblem(purpose, choice ?? { depth, immutable, days: days ?? 0, costPlur: '0' }, { postage, ...wallet })
+      }
+      intro={
+        <Typography variant="body2">
+          {replacesBatchId
+            ? `It takes the place of batch ${shortHex(replacesBatchId)}, which no longer pays for uploads.`
+            : `${node.label} has no batch set. This is its first.`}
+        </Typography>
+      }
+      recommendation={{
+        text: recommendationLine(startDepth, startImmutable, replacesBatchId !== null),
+        changed,
+        onUse: () => {
+          setDaysText(String(BATCH_BUY_DEFAULT_DAYS));
+          setDepth(startDepth);
+          setImmutable(startImmutable);
+        },
+      }}
+      options={
+        purpose === 'rung' ? (
           <Stack spacing={0.5}>
-            <DaysPicker
-              days={daysText}
-              onDays={setDaysText}
-              least={BATCH_BUY_MIN_DAYS}
-              sliderLabel="Days the batch lasts"
-              problem={days === null ? BUY_DAYS_PROBLEM : null}
+            <ToggleButtonGroup
+              exclusive
+              size="small"
+              value={immutable}
               disabled={busy}
-            />
+              aria-label="Kind"
+              onChange={(_event, next: boolean | null) => {
+                if (next !== null) setImmutable(next);
+              }}
+            >
+              <ToggleButton value={false}>Mutable</ToggleButton>
+              <ToggleButton value>Immutable</ToggleButton>
+            </ToggleButtonGroup>
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {BUY_DAYS_CAPTION}
+              {KIND_CAPTION}
             </Typography>
           </Stack>
-
-          {rows.length > 0 ? (
-            <DepthRows rows={rows} depth={depth} onPick={setDepth} disabled={busy} scrollToPicked />
-          ) : null}
-          {quote ? <Typography variant="body2">{quoteLine(quote)}</Typography> : null}
-          <Typography variant="body2">{walletLine(node.label, node.xbzzPlur, node.xdaiWei)}</Typography>
-          {shortfall !== null ? (
-            <Typography
-              variant="body2"
-              sx={{ color: 'error.main' }}
-              title={`${formatUnits(shortfall, XBZZ_DECIMALS)} xBZZ`}
-            >
-              {`Short ${xbzz(roundUpUnits(BigInt(shortfall), XBZZ_DECIMALS).toString())} for this batch.`}
-            </Typography>
-          ) : null}
-          {problem ? (
-            <Alert
-              severity="warning"
-              action={
-                fund ? (
-                  <Button color="inherit" size="small" onClick={fund}>
-                    Fund it
-                  </Button>
-                ) : undefined
-              }
-            >
-              {problem}
-            </Alert>
-          ) : null}
-          {refusal ? <Alert severity="error">{refusal}</Alert> : null}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={busy}>
-          Cancel
-        </Button>
-        <Button
-          variant="contained"
-          disabled={busy || (problem !== null && wizard === null) || choice === null}
-          onClick={wizard ?? (() => setConfirming(true))}
-        >
-          {quote ? `Next: ${xbzz(quote.costPlur)}` : 'Next'}
-        </Button>
-      </DialogActions>
-    </Dialog>
+        ) : (
+          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+            {CATALOGUE_KIND_CAPTION}
+          </Typography>
+        )
+      }
+      afterRows={quote ? <Typography variant="body2">{quoteLine(quote)}</Typography> : null}
+      afterWallet={
+        shortfall !== null ? (
+          <Typography
+            variant="body2"
+            sx={{ color: 'error.main' }}
+            title={`${formatUnits(shortfall, XBZZ_DECIMALS)} xBZZ`}
+          >
+            {`Short ${xbzz(roundUpUnits(BigInt(shortfall), XBZZ_DECIMALS).toString())} for this batch.`}
+          </Typography>
+        ) : null
+      }
+      busy={busy}
+      refusal={refusal}
+      onNext={() => setConfirming(true)}
+      onClose={onClose}
+      {...(onFund ? { onFund } : {})}
+      {...(wizard ? { onWizard: wizard } : {})}
+    />
   );
 }
 

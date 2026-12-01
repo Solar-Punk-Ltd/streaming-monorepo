@@ -10,6 +10,7 @@ import {
 } from '@streaming-monorepo/contracts';
 
 import type { FundingPostage } from './funding.js';
+import { stampWalletProblem, walletShortfallPlur, type StampBuyWords } from './stampBuy.js';
 import { SECONDS_PER_DAY } from './stampQuote.js';
 
 /**
@@ -415,6 +416,9 @@ export interface ArchiveBuyChoice {
   costPlur: string;
 }
 
+/** Who pays for an archive stamp and what it is, as `stampWalletProblem` names them. */
+export const ARCHIVE_BUY_WORDS: StampBuyWords = { payer: 'The catalogue node', thing: 'stamp' };
+
 /**
  * Why a choice cannot be bought, one sentence, or null. The depth is one the table names and, with `chunksNeeded`,
  * holds the recording; the days are {@link ARCHIVE_BUY_MIN_DAYS} or more; the cost is the one the price gives now; and
@@ -439,14 +443,7 @@ export function archiveBuyProblem(
   if (cost !== choice.costPlur) {
     return `The price of postage moved, and this stamp now costs ${cost} PLUR. Confirm it again at that cost.`;
   }
-  if (terms.walletXbzzPlur !== null && BigInt(terms.walletXbzzPlur) < BigInt(cost)) {
-    const missing = (BigInt(cost) - BigInt(terms.walletXbzzPlur)).toString();
-    return `The catalogue node's wallet is ${missing} PLUR short of the stamp's cost. Send it xBZZ on the Balance tab.`;
-  }
-  if (terms.walletXdaiWei !== null && BigInt(terms.walletXdaiWei) === 0n) {
-    return "The catalogue node's wallet holds no xDAI for the gas. Send it xDAI on the Balance tab.";
-  }
-  return null;
+  return stampWalletProblem(ARCHIVE_BUY_WORDS, cost, terms);
 }
 
 /**
@@ -454,9 +451,7 @@ export function archiveBuyProblem(
  * beside a stamp an archive waits to buy.
  */
 export function archiveWalletShortfallPlur(costPlur: string, walletXbzzPlur: string | null): string | null {
-  if (walletXbzzPlur === null) return null;
-  const missing = BigInt(costPlur) - BigInt(walletXbzzPlur);
-  return missing > 0n ? missing.toString() : null;
+  return walletShortfallPlur(costPlur, walletXbzzPlur);
 }
 
 /** What the dialog says when the manager offers no purchases, as one older than archive stamps answers a 404. */

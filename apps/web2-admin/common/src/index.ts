@@ -10,6 +10,7 @@ export * from './ingest.js';
 export * from './lostRecordings.js';
 export * from './notifications.js';
 export * from './stages.js';
+export * from './stampBuy.js';
 export * from './stampQuote.js';
 export * from './testStream.js';
 export * from './theme.js';

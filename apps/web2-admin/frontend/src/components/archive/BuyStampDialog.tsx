@@ -8,15 +8,12 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  InputAdornment,
   Stack,
-  TextField,
   Typography,
 } from '@mui/material';
 import {
   ARCHIVE_ROOM_MARGIN,
   XBZZ_DECIMALS,
-  XDAI_DECIMALS,
   archiveBuyProblem,
   archiveBuyQuote,
   type ArchiveBuyChoice,
@@ -24,23 +21,25 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import { formatShort, formatUnits } from '../funding/amounts';
-import { DepthRows } from '../funding/DepthRows';
+import { readDaysFrom } from '../funding/DaysPicker';
 import { dayCount } from '../funding/stamps';
+import { buyDaysCaption, buyDaysProblem, StampBuyForm } from '../funding/StampBuyForm';
 import type { BuyStampDialogProps } from './archiveSeams';
 import { chunkCount, formatCapacity } from './archiveText';
 
 /** The most characters a stamp's label takes once trimmed, as `ArchiveBuyChoice.label` says. */
 export const LABEL_MAX_LENGTH = 64;
 
+/** The caption's last sentence, under the days: what the days buy. */
+export const DAYS_END = "The life is bought at today's price; the node reports the life it got.";
+
 /** Said under the days: the least a new stamp lasts, and that the days are bought at today's price. */
 export function daysCaption(minimumDays: number): string {
-  return `At least ${dayCount(minimumDays)}. The life is bought at today's price; the node reports the life it got.`;
+  return buyDaysCaption(minimumDays, DAYS_END);
 }
 
 /** Why the days typed cannot be priced. */
-export function daysProblem(minimumDays: number): string {
-  return `The days are a whole number, ${minimumDays} or more.`;
-}
+export const daysProblem = buyDaysProblem;
 
 /** Said when the price of postage was not read, so no depth can be priced. */
 export const NO_PRICE_TEXT = 'The price of postage could not be read, so no stamp can be priced now.';
@@ -57,22 +56,8 @@ export function sizedFor(chunksNeeded: number): string {
   return `This recording needs ${chunkCount(chunksNeeded)} with the ${Math.round(ARCHIVE_ROOM_MARGIN * 100)}% margin. The smallest stamp that holds it is chosen; a deeper one leaves room for more.`;
 }
 
-/** The days typed, as a whole number of `minimumDays` or more, or null. */
-function readBuyDays(typed: string, minimumDays: number): number | null {
-  if (!/^\d{1,5}$/.test(typed.trim())) return null;
-  const days = Number(typed.trim());
-  return days >= minimumDays ? days : null;
-}
-
-/** What the catalogue node's wallet holds, in a sentence, or that it could not be read. */
-function walletLine(terms: ArchiveBuyTerms): string {
-  if (terms.walletXbzzPlur === null || terms.walletXdaiWei === null) {
-    return "The catalogue node's wallet could not be read. The manager checks it again before buying.";
-  }
-  const xbzz = formatShort(terms.walletXbzzPlur, XBZZ_DECIMALS);
-  const xdai = formatShort(terms.walletXdaiWei, XDAI_DECIMALS);
-  return `The catalogue node's wallet holds ${xbzz} xBZZ and ${xdai} xDAI.`;
-}
+/** The catalogue node's wallet, as the dialog's sentences start with it. */
+export const WALLET_OF = "The catalogue node's wallet";
 
 function xbzz(plur: string): string {
   return `${formatShort(plur, XBZZ_DECIMALS)} xBZZ`;
@@ -93,7 +78,7 @@ function BuyDialogBody({
   const [label, setLabel] = useState('');
   const [confirming, setConfirming] = useState(false);
 
-  const days = readBuyDays(daysText, terms.minimumDays);
+  const days = readDaysFrom(daysText, terms.minimumDays);
   const quote =
     days !== null && terms.postage !== null ? archiveBuyQuote({ chunks, days, postage: terms.postage }) : null;
   // A depth picked stays picked while the days change; one the rows no longer offer falls back to the default.
@@ -104,11 +89,13 @@ function BuyDialogBody({
       ? { depth: row.depth, days, label: label.trim() === '' ? null : label.trim(), costPlur: row.costPlur }
       : null;
 
-  let problem: string | null = null;
-  if (days === null) problem = daysProblem(terms.minimumDays);
-  else if (terms.postage === null) problem = NO_PRICE_TEXT;
-  else if (quote && quote.rows.length === 0) problem = NOTHING_HOLDS_IT;
-  else if (choice) problem = archiveBuyProblem(choice, terms, quote?.chunksNeeded ?? null);
+  /** Why the stamp cannot be bought with the days read, against `wallet`, or null. */
+  const problemFor = (wallet: Pick<ArchiveBuyTerms, 'walletXbzzPlur' | 'walletXdaiWei'>): string | null => {
+    if (terms.postage === null) return NO_PRICE_TEXT;
+    if (quote && quote.rows.length === 0) return NOTHING_HOLDS_IT;
+    if (choice) return archiveBuyProblem(choice, { postage: terms.postage, ...wallet }, quote?.chunksNeeded ?? null);
+    return null;
+  };
 
   const close = busy ? undefined : onClose;
 
@@ -152,68 +139,42 @@ function BuyDialogBody({
   }
 
   return (
-    <Dialog open onClose={close} maxWidth="sm" fullWidth>
-      <DialogTitle>Buy an archive stamp</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          <TextField
-            size="small"
-            label="Days"
-            value={daysText}
-            disabled={busy}
-            onChange={(e) => {
-              if (/^\d{0,5}$/.test(e.target.value)) setDaysText(e.target.value);
-            }}
-            error={days === null}
-            helperText={daysCaption(terms.minimumDays)}
-            slotProps={{
-              htmlInput: { inputMode: 'numeric' },
-              input: { endAdornment: <InputAdornment position="end">days</InputAdornment> },
-            }}
-            sx={{ maxWidth: 360 }}
-          />
-          {quote && quote.chunksNeeded !== null ? (
-            <Typography variant="body2">{sizedFor(quote.chunksNeeded)}</Typography>
-          ) : null}
-          {quote && quote.rows.length > 0 ? (
-            <DepthRows
-              rows={quote.rows.map((r) => ({
-                depth: r.depth,
-                bytes: r.effectiveBytes,
-                chunks: r.effectiveChunks,
-                costPlur: r.costPlur,
-              }))}
-              depth={depth}
-              onPick={setPicked}
-              disabled={busy}
-            />
-          ) : null}
-          <TextField
-            size="small"
-            label="Label (optional)"
-            value={label}
-            disabled={busy}
-            onChange={(e) => setLabel(e.target.value.slice(0, LABEL_MAX_LENGTH))}
-            helperText="Shown beside the stamp on the Stamps tab and the Archive page."
-          />
-          <Typography variant="body2">{walletLine(terms)}</Typography>
-          {problem ? <Alert severity="warning">{problem}</Alert> : null}
-          {refusal ? <Alert severity="error">{refusal}</Alert> : null}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={busy}>
-          Cancel
-        </Button>
-        <Button
-          variant="contained"
-          disabled={busy || problem !== null || choice === null}
-          onClick={() => setConfirming(true)}
-        >
-          {row ? `Next: ${xbzz(row.costPlur)}` : 'Next'}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <StampBuyForm
+      title="Buy an archive stamp"
+      payer={{ nodeId: null, walletOf: WALLET_OF, xbzzPlur: terms.walletXbzzPlur, xdaiWei: terms.walletXdaiWei }}
+      days={{
+        text: daysText,
+        onText: setDaysText,
+        least: terms.minimumDays,
+        sliderLabel: 'Days the stamp lasts',
+        captionEnd: DAYS_END,
+      }}
+      rows={(quote?.rows ?? []).map((r) => ({
+        depth: r.depth,
+        bytes: r.effectiveBytes,
+        chunks: r.effectiveChunks,
+        costPlur: r.costPlur,
+      }))}
+      depth={depth}
+      onDepth={setPicked}
+      costPlur={row?.costPlur ?? null}
+      chosen={choice !== null}
+      problemFor={problemFor}
+      beforeRows={
+        quote && quote.chunksNeeded !== null ? (
+          <Typography variant="body2">{sizedFor(quote.chunksNeeded)}</Typography>
+        ) : null
+      }
+      label={{
+        value: label,
+        onValue: (value) => setLabel(value.slice(0, LABEL_MAX_LENGTH)),
+        helperText: 'Shown beside the stamp on the Stamps tab and the Archive page.',
+      }}
+      busy={busy}
+      refusal={refusal}
+      onNext={() => setConfirming(true)}
+      onClose={onClose}
+    />
   );
 }
 
