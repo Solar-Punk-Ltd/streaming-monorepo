@@ -64,6 +64,8 @@ To work on the console with no database at all, run the mock API instead of the 
   nodes through the manager.
 - [docs/architecture/funding-history.md](../../docs/architecture/funding-history.md): the Funding
   page's History tab, and where each of its lines is read from.
+- [docs/architecture/funding-runs.md](../../docs/architecture/funding-runs.md): the funding wizard
+  as a run on the admin server, which every user finds in the header.
 - [docs/architecture/notifications.md](../../docs/architecture/notifications.md): how the admin
   sends its notices by email, Slack and Telegram.
 

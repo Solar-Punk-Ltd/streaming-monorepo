@@ -28,7 +28,8 @@ One admin holds one brand wallet.
 ## The Funding page
 
 The page has five tabs. The first three keep what you tick, type and choose while you stay on the Funding
-page, so switching tabs loses nothing. A reload starts afresh.
+page, so switching tabs loses nothing. A reload starts the tabs afresh, and a funding wizard's run
+stays where it was, in the header of every page.
 
 ### Balance tab
 
@@ -154,44 +155,56 @@ are funding ones, a node short of xBZZ or holding no xDAI. Any other problem tur
 is a dialog that funds the short nodes from the brand wallet and then runs the operation, all in the
 one modal, in five steps. Its title is "Fund the nodes for" the operation.
 
-Each use of the wizard is a run on the admin server, which every signed-in user finds in the header
-of every page and can open and continue: [funding-runs.md](funding-runs.md).
+Each use of the wizard is a **run** on the admin server ([funding-runs.md](funding-runs.md)). The
+run holds what was chosen, what each node needs, its sends and its operation, and the admin reads
+where it stands each time it is asked. A reload, another page and another user's console show the
+run at the same step.
 
-With nothing to fund, the wizard opens at Run once it has read the view. What's needed, Send and
-Arrival read "Not needed", and the title names the operation alone, such as "Buy an archive stamp".
-A send from the brand wallet still on its way is followed first, as below.
+- **Start Wizard** starts a run and opens its wizard. On a batch, a chequebook, a Buy new row or an
+  archive that an open run holds, it opens that run's wizard.
+- **Five runs** are open at most, for the whole admin. A sixth start is refused with "All five
+  funding runs are in use. Wait for one to finish, then start the wizard again."
+- **The header** of every page shows a Funding indicator with the number of runs, for every
+  signed-in user. It opens the list of the runs, each with where it stands, and a run in the list
+  opens its wizard.
+- **Any signed-in user** opens and continues any run. Send asks for the password of the user who
+  presses it.
+- **Several runs fund one node**, each for its own operation: a top-up, chequebook moves and a
+  purchase on one node run side by side.
+
+With nothing to fund, the run starts at Run. What's needed, Send and Arrival read "Not needed", and
+the title names the operation alone, such as "Buy an archive stamp".
 
 The steps:
 
 1. **What's needed:** each node and what it needs, sized as [Funding the nodes](#funding-the-nodes)
-   says. The wizard counts each node's target from the balances it reads as it opens: what the node
-   held, plus what it needs.
-   While the brand wallet is short, it names the shortfall of each token and the wallet's address,
-   and goes no further until Check again finds the wallet funded. A node whose address is not
-   confirmed stops it too: confirm it on the Balance tab.
+   says. The admin fixes each node's target as the run starts: what the node held at its own
+   reading, plus what it needs.
+   While the brand wallet is short, the wizard names the shortfall of each token and the wallet's
+   address, and goes no further until Check again finds the wallet funded. A node whose address is
+   not confirmed stops it too: confirm it on the Balance tab. While another send from the brand
+   wallet is on its way, the run waits its turn and says so.
 2. **Send:** the transfers from the brand wallet, behind the password, as the Balance tab sends them,
-   each followed until it is mined. A send already on its way when the wizard opens is followed,
-   never raced.
-3. **Arrival:** the wizard reads the nodes every 10 seconds until each holds its target. After 2
-   minutes it says the funds are slow to arrive, and Send what is still missing sends only the
-   difference.
+   each followed until it is mined.
+3. **Arrival:** the admin reads the nodes until each holds its target. After 2 minutes the wizard
+   says the funds are slow to arrive, and Send what is still missing sends only the difference.
 4. **Run:** the operation's confirm step: the batches, chequebook moves or stamp to buy, read
-   again with today's price, what each comes to, and the button that asks for it. To change the
-   choice, close the wizard and open the operation again. Then the operation's progress, as its tab
-   shows it. A node that is short again at today's price takes the wizard back to What's needed with
-   just the difference, in the same modal.
+   again with today's price, what each comes to, and the button that asks for it. The choice is the
+   run's own. Cancel gives the run up while nothing has moved, and End run ends it once a send was
+   made, leaving what was sent on the nodes. Then the operation's progress, as its tab shows it. A
+   node that is short again at today's price takes the run back to What's needed with just the
+   difference. While another stamp operation, other chequebook moves or another archive stamp's
+   purchase is on its way, the run waits its turn and says so.
 5. **Done:** once the operation has come to its end, the wizard says so under its results: each
    transaction's link on Gnosis Chain's block explorer for a stamp operation or a chequebook move,
    the purchase's lines for Buy new, and the purchase's line for an archive stamp once it is usable
-   or failed.
+   or failed. The run has finished, done or failed, and stays in the header's list until someone
+   dismisses it.
 
-While the wizard works on its own, sending, waiting for the nodes or running the operation, the step
-under way shows a spinner, a line says what is happening, and the wizard holds itself open: its X is
-off and Esc does nothing. Once a step waits on you or ends, the X at its top right and Esc close it.
-A step that takes longer than usual lets it close too: the wait for the nodes after 2 minutes, a
-send or the operation after 10. A click beside the wizard never closes it. Closing it never stops a
-send or an operation: the tab reads its view again and shows each, and opening the wizard again
-picks up a send still on its way.
+While a send is on its way, the nodes are waited for or the operation runs, the step under way
+shows a spinner and a line says what is happening. The X at the wizard's top right and Esc close it
+at any moment, and a click beside it leaves it open. Closing it stops nothing: the run stays in the
+header's list, and anyone opens it again there.
 
 ### Select all
 

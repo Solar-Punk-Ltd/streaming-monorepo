@@ -230,9 +230,10 @@ places:
 - **The Stamps tab**, where the "Archive stamps" group has a "Buy archive stamp" button. The
   purchase goes to the admin's own purchase route, which asks the manager.
 - **The archive panel**, which offers the archive stamps that have room, or "Buy a new archive
-  stamp" sized to the selection. The panel opens the funding wizard over itself, and the wizard's
-  confirm goes to the job, which owns that purchase and asks the manager. The wizard funds the
-  catalogue node, as the funding view names it, when the node's wallet is short.
+  stamp" sized to the selection. The panel starts a funding run for that archive and opens its
+  wizard over itself, and the wizard's confirm goes to the job, which owns that purchase and asks
+  the manager. The wizard funds the catalogue node, as the funding view names it, when the node's
+  wallet is short.
 
 The dialog works like this:
 
@@ -245,9 +246,10 @@ The dialog works like this:
 3. **Cost.** Each chunk gets the price of every block of those days, and the batch costs that
    amount for each of its `2^depth` stamps, in xBZZ, plus gas in xDAI. The dialog shows the cost,
    the catalogue node's wallet balances, and what is missing when they fall short.
-4. **Confirm.** Start Wizard opens the funding wizard ([funding.md](funding.md#the-funding-wizard)),
-   which funds a short catalogue node first and then shows the confirm step without the password,
-   as for a top-up, since the node pays. The choice is the depth, the days and the cost the wizard
+4. **Confirm.** Start Wizard starts a funding run and opens its wizard
+   ([funding.md](funding.md#the-funding-wizard)), which every signed-in user finds in the header
+   until it is dismissed. It funds a short catalogue node first and then shows the confirm step
+   without the password, as for a top-up, since the node pays. The choice is the depth, the days and the cost the wizard
    priced from the terms it read again: the Stamps tab's or the job's proposal. The API prices it
    again, and refuses a cost that is another by then, so the cost the user confirmed is exactly what
    is spent. The node's wallet is the most a purchase can spend, and only a password-confirmed
