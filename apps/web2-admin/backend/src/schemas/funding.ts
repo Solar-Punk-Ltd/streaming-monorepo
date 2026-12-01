@@ -11,7 +11,7 @@ import {
   STAMP_MAX_DEPTH,
   type StampOperationItemRequest,
 } from '@streaming-monorepo/web2-admin-common';
-import { array, type InferType, mixed, number, object, string } from 'yup';
+import { array, boolean, type InferType, mixed, number, object, string } from 'yup';
 
 /**
  * The most nodes one pin names, and the most items one send, stamp request or chequebook request carries: far over
@@ -252,3 +252,40 @@ export function chequebookOperationsOf(body: FundingChequebookOperationsBody): F
     items: body.items.map((item) => ({ nodeId: item.nodeId, availablePlur: item.availablePlur })),
   };
 }
+
+/**
+ * `POST /api/funding/batch-purchases`: a `BatchPurchaseRequest`. The shape is held here; what the purpose takes, the
+ * cost at today's price and the wallet are the purchase service's to check.
+ */
+export const batchPurchaseSchema = object({
+  purpose: string()
+    .strict()
+    .required('purpose is required')
+    .oneOf(['rung', 'catalogue'] as const, 'purpose must be rung or catalogue'),
+  nodeId: string()
+    .strict()
+    .required('nodeId is required')
+    .matches(/^[A-Za-z0-9:._-]{1,200}$/, 'nodeId must be 1 to 200 letters, digits or :._-'),
+  depth: number()
+    .strict()
+    .required('depth is required')
+    .integer('depth must be a whole number')
+    .min(0, 'depth must be 0 or more')
+    .max(255, 'depth must be at most 255'),
+  immutable: boolean().strict().required('immutable is required'),
+  days: number()
+    .strict()
+    .required('days is required')
+    .integer('days must be a whole number')
+    .min(1, 'days must be 1 or more')
+    .max(2 ** 31 - 1, `days must be at most ${2 ** 31 - 1}`),
+  costPlur: string()
+    .strict()
+    .required('costPlur is required')
+    .matches(/^[1-9][0-9]{0,77}$/, 'costPlur must be a whole number of PLUR above 0'),
+  replacesBatchId: string()
+    .strict()
+    .nullable()
+    .defined('replacesBatchId is required, null for a node with no batch')
+    .matches(/^0x[0-9a-fA-F]{64}$/, 'replacesBatchId must be 0x and 64 hex digits'),
+});
