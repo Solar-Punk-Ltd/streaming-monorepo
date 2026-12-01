@@ -26,8 +26,8 @@ describe('the import paths', () => {
     assert.equal(streamImportPath('a b'), '/api/streams/a%20b/import');
     assert.equal(importFilePath('7'), `${IMPORT_PATH}/7/file`);
     assert.equal(importActionPath('7'), `${IMPORT_PATH}/7/actions`);
-    assert.equal(importPartSearch(8388608), '?offset=8388608');
-    assert.equal(IMPORT_PART_MAX_BYTES, 8388608);
+    assert.equal(importPartSearch(4194304), '?offset=4194304');
+    assert.equal(IMPORT_PART_MAX_BYTES, 4194304);
   });
 });
 

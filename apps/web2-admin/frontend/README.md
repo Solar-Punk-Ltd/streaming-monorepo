@@ -931,7 +931,7 @@ export and the archive, and every signed-in user sees it (`docs/architecture/vod
   export or an archive holds the place, the panel names it, and Start upload stays disabled. When
   an exported file is kept on the server, the panel says a start deletes it, and the start asks
   first.
-- **Sending the file.** The browser sends it in parts of 8 MiB, each at the offset the server
+- **Sending the file.** The browser sends it in parts of 4 MiB, each at the offset the server
   holds; a part the server refuses for its offset goes on from the one it names, and one the
   network lost is tried again a few times. The panel shows the bytes received, the share, the rate
   and the time left. Pause stops sending and the server records it, so every user sees it; Resume

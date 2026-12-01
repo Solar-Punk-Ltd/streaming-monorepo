@@ -919,7 +919,7 @@ describe('ImportService: what the upload panel offers before a start', () => {
     assert.equal(options.refusal, null);
     assert.equal(options.title, 'Trailer');
     assert.equal(options.maxBytes, 50e9);
-    assert.equal(options.partMaxBytes, 8 * 1024 * 1024);
+    assert.equal(options.partMaxBytes, 4 * 1024 * 1024);
     assert.deepEqual(
       options.qualities.map((quality) => [quality.name, quality.required]),
       [

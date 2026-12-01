@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UPLOAD_STREAM_REFUSALS, type Stream } from '@streaming-monorepo/web2-admin-common';
+import { IMPORT_PART_MAX_BYTES, UPLOAD_STREAM_REFUSALS, type Stream } from '@streaming-monorepo/web2-admin-common';
 
 import { JobProviders } from '../components/Jobs';
 import { UPLOAD_STREAM_EMPTY } from '../components/upload/UploadStreamCard';
@@ -59,7 +59,7 @@ function installApi(stream: Stream, answers: { put?: Response; publish?: Respons
           refusal: null,
           current: null,
           maxBytes: null,
-          partMaxBytes: 8 * 1024 * 1024,
+          partMaxBytes: IMPORT_PART_MAX_BYTES,
           qualities: [{ name: 'source', label: 'The file’s own quality', required: true }],
           replacesExport: false,
         });
