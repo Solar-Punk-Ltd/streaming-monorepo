@@ -48,6 +48,7 @@ From this package, `pnpm mock-api` does the same. Sign in as `admin` with the pa
 | `MOCK_ARCHIVE_STAMPS`  | `some`                   | the archive stamps, as [below](#the-mock-funding): `some`, `none`, `buying`, `left` or `unoffered`                                                   |
 | `MOCK_BATCH_PURCHASES` | `fresh`                  | Buy new on the Stamps tab, as [below](#the-mock-funding): `fresh`, `stages`, `failed`, `failed_ran_out`, `catalogue`, `catalogue_off` or `unoffered` |
 | `MOCK_RECORDING_CHECK` | `none`                   | the latest check of the recordings, as [below](#the-mock-recording-check): `none`, `running`, `done` or `stopped`                                    |
+| `MOCK_FUNDING_RUNS`    | `none`                   | the funding runs seeded at start, as [below](#the-mock-funding-runs): `none`, a step such as `needs` or `slow`, `done`, `failed`, `ended` or `full`  |
 | `MOCK_DEFAULT_THEME`   | `swarm`                  | the host's default look `GET /api/config` answers. The mock checks no name. Set `web3privacy` to see a host's default at work                        |
 | `VIEWER_BASE_URL`      | `http://localhost:10074` | the "open player catalogue" link. It must be a viewer built for this catalogue                                                                       |
 
@@ -137,6 +138,37 @@ With `MOCK_FUNDING=refuse`, every transfer fails at the relay with no block and 
 anyway six seconds later, and every stamp and chequebook operation is refused. With
 `MOCK_FUNDING=lost`, every operation is first not known, as when the manager loses the chain's
 answer, then sent three seconds later and confirmed.
+
+#### The mock funding runs
+
+Unless `MOCK_FUNDING` is `off`, the mock keeps the funding runs as the API does
+([funding-runs.md](../../../docs/architecture/funding-runs.md)), under `/api/funding/runs`. At most
+five are open, a sixth start is refused with `limit`, and a start on a batch, a chequebook, a Buy new
+row or an archive that an open run holds answers `in_run` with that run's id. Each read works out
+where each run stands from its send, the nodes' balances against their targets and its operation's
+record. A run's send goes out as the Balance tab's does, behind the user's password, and lands on
+the nodes once confirmed, six seconds later, which takes the run to Run. Its operation is asked as
+its own tab asks it, with that tab's refusals, so a run and the tabs take turns at the brand wallet
+and the manager. Cancel, End run and Dismiss answer the runs as they then stand.
+
+`MOCK_FUNDING_RUNS` decides the runs seeded at start. Each but `full` is a 30-day top-up of one
+batch, which another user started:
+
+- `none`, unset: no run.
+- `needs`: the immutable batch of the stage's own Bee node, whose node lacks xBZZ: at What's needed.
+- `sending`: the same, its send on its way for a minute after the start.
+- `arriving`: the same, its send settled and shown on the node 45 seconds after the start.
+- `slow`: the same, its send settled three minutes before the start and never shown, so Send what is
+  still missing is offered.
+- `confirm`: the catalogue batch, whose node holds what it costs: at its confirm.
+- `running`: the same, its top-up asked for and sent a minute after the start, then confirmed.
+- `waiting`: the run of `needs`, while a send from the Balance tab holds the brand wallet for two
+  minutes after the start.
+- `done`, `failed`: the catalogue batch's run, finished, its top-up confirmed or refused by the node.
+- `ended`: the run of `needs`, ended by that user after its send, which stays on the node.
+- `full`: five open runs, so a start is refused: the run of `needs`; the catalogue batch's, which
+  the seeded user started; chequebook moves of the 360p rung to 2 xBZZ; Buy new on the 480p rung;
+  and an archive stamp.
 
 #### The mock recording check
 

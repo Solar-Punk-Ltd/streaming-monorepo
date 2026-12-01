@@ -5,7 +5,8 @@
  * of the API to click through every screen: cookie sessions, the seeded admin
  * user, stream CRUD, thumbnails, publish/unpublish against a fake feed, the
  * ingest details, the stages, the catalogue stamp and its move, the Funding
- * page's tabs with its history, the build line and the host's look.
+ * page's tabs with its history, the funding runs, the build line and the
+ * host's look.
  *
  * It is NOT the contract and never validates like yup does. Point the console
  * at it with these, from apps/web2-admin:
@@ -67,6 +68,12 @@
  * MOCK_FUNDING=off answers the page as not set up, and MOCK_FUNDING=refuse has
  * the chain's node refuse every transfer at the relay, which is then mined
  * anyway, and the nodes refuse every stamp and chequebook operation.
+ *
+ * The funding runs work as the API holds them: at most five open, each holding
+ * what its operation acts on, its send made as the Balance tab's and its
+ * operation asked as its own tab's. MOCK_FUNDING_RUNS seeds the runs at start,
+ * with the values of `src/components/funding/fundingRunSeams.ts`: `none`, the
+ * default, seeds none.
  *
  * Exporting a recording works as the API holds it: one export at a time, read
  * for 45 seconds and joined for 5, then kept until the next one starts. Every
@@ -600,6 +607,43 @@ function archivePurchaseRefusal(choice) {
   return null;
 }
 
+/**
+ * Buys the archive stamp `choice` names on the catalogue node, as `POST /api/archive/stamp-purchases` does: its
+ * refusal, `{ refusal: [status, body] }`, or the purchase it started, `{ purchase }`.
+ */
+function askArchiveStampPurchase(choice, user) {
+  if (ARCHIVE_STAMPS_SEED === 'unoffered') {
+    return {
+      refusal: [
+        409,
+        { error: 'archive_refused', problem: 'purchases_not_offered', message: ARCHIVE_PURCHASES_NOT_OFFERED },
+      ],
+    };
+  }
+  const refusal = archivePurchaseRefusal(choice);
+  if (refusal) return { refusal: [409, { error: 'archive_refused', ...refusal }] };
+  const id = randomUUID();
+  const amount = archiveAmountPerChunk(choice.days);
+  const purchase = {
+    id,
+    depth: choice.depth,
+    days: choice.days,
+    amountPerChunkPlur: amount.toString(),
+    costPlur: choice.costPlur,
+    label: choice.label === null ? null : choice.label.trim(),
+    batchId: `0x${hex(32)}`,
+    error: FUNDING_REFUSE ? 'The node refused the purchase, so nothing was spent.' : null,
+    startedBy: user.username,
+    startedAt: new Date().toISOString(),
+    requestedAt: Date.now(),
+    boughtAt: null,
+    failed: FUNDING_REFUSE,
+    settled: false,
+  };
+  archivePurchases.set(id, purchase);
+  return { purchase };
+}
+
 /** bulkId -> the transfers one send asked for. */
 const fundingBulks = new Map();
 
@@ -865,6 +909,44 @@ function stampRefusal(asked) {
 }
 
 /**
+ * Asks for the top-ups or dilutions `asked` names, as `POST /api/funding/stamp-operations` does: its refusal,
+ * `{ refusal: [status, body] }`, while an earlier stamp bulk holds up a new one or a check fails, or the bulk it went
+ * out under, `{ bulkId }`. One stamp bulk at a time, whatever a send of the brand wallet is doing.
+ */
+function askStampOperations(asked) {
+  settleStampOperations();
+  if (openStampBulkId() !== null) {
+    return { refusal: [409, { error: 'conflict', message: 'An earlier stamp bulk has not settled yet.' }] };
+  }
+  const refusal = stampRefusal(asked);
+  if (refusal) return { refusal: [422, { error: 'stamp_refused', message: refusal }] };
+  const bulkId = randomUUID();
+  const requestedAt = Date.now();
+  const items = asked.map((item, index) => {
+    const node = fundingNodes.get(item.nodeId);
+    return {
+      requestId: randomUUID(),
+      index,
+      kind: item.kind,
+      nodeId: node.nodeId,
+      nodeLabel: node.label,
+      batchId: item.batchId,
+      days: item.kind === 'topup' ? item.days : null,
+      steps: item.kind === 'dilute' ? item.steps : null,
+      cost: item.kind === 'topup' ? topUpCost(item.days, nodeBatch(node, item.batchId).depth) : 0n,
+      state: FUNDING_REFUSE ? 'failed' : FUNDING_LOST ? 'unknown' : 'queued',
+      txHash: FUNDING_LOST ? `0x${hex(32)}` : null,
+      error: FUNDING_REFUSE ? STAMP_REFUSED : null,
+      watched: FUNDING_LOST,
+      requestedAt,
+    };
+  });
+  stampBulks.set(bulkId, items);
+  settleStampOperations();
+  return { bulkId };
+}
+
+/**
  * What brings a chequebook whose available balance is `available` to `target`, as the common chequebookMove works it
  * out: a deposit of the difference under it, a withdrawal of the difference over it, and null at it. BigInt PLUR.
  */
@@ -1011,6 +1093,43 @@ function chequebookRefusal(body) {
   return null;
 }
 
+/**
+ * Asks for the chequebook moves `body` names, as `POST /api/funding/chequebook-operations` does: its refusal,
+ * `{ refusal: [status, body] }`, while an earlier chequebook bulk holds up a new one or a check fails, or the bulk it
+ * went out under, `{ bulkId }`. One chequebook bulk at a time, whatever a send or a stamp bulk is doing.
+ */
+function askChequebookOperations(body) {
+  settleChequebookOperations();
+  if (openChequebookBulkId() !== null) return { refusal: [409, { error: 'conflict' }] };
+  const refusal = chequebookRefusal(body);
+  if (refusal) return { refusal: [409, { error: 'funding_refused', problem: 'chequebook', message: refusal }] };
+  const bulkId = randomUUID();
+  const requestedAt = Date.now();
+  const target = BigInt(body.targetPlur);
+  const items = body.items.map((item, index) => {
+    const node = fundingNodes.get(item.nodeId);
+    const move = chequebookMoveNow(target, BigInt(item.availablePlur), node.chequebook.availablePlur);
+    return {
+      requestId: randomUUID(),
+      index,
+      nodeId: node.nodeId,
+      nodeLabel: node.label,
+      direction: move.direction,
+      amount: move.amount,
+      target,
+      state: FUNDING_REFUSE ? 'failed' : FUNDING_LOST ? 'unknown' : 'queued',
+      txHash: FUNDING_LOST ? `0x${hex(32)}` : null,
+      error: FUNDING_REFUSE ? CHEQUEBOOK_REFUSED : null,
+      mined: false,
+      watched: FUNDING_LOST,
+      requestedAt,
+    };
+  });
+  chequebookBulks.set(bulkId, items);
+  settleChequebookOperations();
+  return { bulkId };
+}
+
 function fundingView() {
   const observedAt = new Date().toISOString();
   if (!FUNDING_CONFIGURED) {
@@ -1074,6 +1193,72 @@ function fundingItemAnswer(item) {
     settled: !fundingHoldsSend(item),
     watched: item.watched,
   };
+}
+
+/**
+ * Why a funding route refuses `user`'s password, as the API answers it, `[status, body, headers]`: 429 while they are
+ * locked out, and 401 for a wrong one, which counts toward the lockout. Null for the right one, which clears the count.
+ */
+function fundingPasswordRefusal(user, password) {
+  const lockedFor = Math.ceil(((fundingLockedUntil.get(user.id) ?? 0) - Date.now()) / 1000);
+  if (lockedFor > 0) {
+    return [429, { error: 'too_many_attempts', retryAfterSeconds: lockedFor }, { 'retry-after': String(lockedFor) }];
+  }
+  if (passwords.get(user.id) !== password) {
+    const failed = (fundingFailures.get(user.id) ?? 0) + 1;
+    fundingFailures.set(user.id, failed);
+    if (failed >= LOCKOUT_FREE_ATTEMPTS) {
+      fundingFailures.delete(user.id);
+      fundingLockedUntil.set(user.id, Date.now() + LOCKOUT_SECONDS * 1000);
+    }
+    return [401, { error: 'invalid_credentials' }];
+  }
+  fundingFailures.delete(user.id);
+  return null;
+}
+
+/**
+ * Why a send of `asked` is refused, as the API answers it, `[status, body]`, or null: each transfer names a node, a
+ * kind and an amount in base units, every node's address is confirmed, and the brand wallet holds the sum of each kind.
+ */
+function fundingSendRefusal(asked) {
+  const valid = asked.every(
+    (item) => fundingNodes.has(item?.nodeId) && ['xdai', 'xbzz'].includes(item.kind) && /^[1-9]\d*$/.test(item.amount),
+  );
+  if (asked.length === 0 || !valid) {
+    return [400, { error: 'validation_error', errors: ['items must name nodes, a kind and an amount in base units'] }];
+  }
+  const unpinned = asked.map((item) => fundingNodes.get(item.nodeId)).find((node) => pinOf(node) !== 'pinned');
+  if (unpinned) return [409, { error: 'node_not_pinned', message: `Confirm the address of ${unpinned.label} first.` }];
+  const total = (kind) =>
+    asked.filter((item) => item.kind === kind).reduce((sum, item) => sum + BigInt(item.amount), 0n);
+  if (total('xdai') > fundingWallet.xdaiWei || total('xbzz') > fundingWallet.xbzzPlur) {
+    return [409, { error: 'insufficient_balance', message: 'That is more than the brand wallet holds.' }];
+  }
+  return null;
+}
+
+/** Sends `asked` from the brand wallet, its amounts taken off at once, and answers the bulk it went out under. */
+function newFundingSend(asked) {
+  for (const item of asked) {
+    if (item.kind === 'xdai') fundingWallet.xdaiWei -= BigInt(item.amount);
+    else fundingWallet.xbzzPlur -= BigInt(item.amount);
+  }
+  const bulkId = randomUUID();
+  const items = asked.map((item) => ({
+    requestId: randomUUID(),
+    nodeId: item.nodeId,
+    kind: item.kind,
+    amount: BigInt(item.amount),
+    state: FUNDING_REFUSE ? 'failed' : FUNDING_LOST ? 'unknown' : 'submitted',
+    txHash: `0x${hex(32)}`,
+    blockNumber: null,
+    error: FUNDING_REFUSE ? FUNDING_REFUSED_AT_RELAY : null,
+    watched: FUNDING_REFUSE || FUNDING_LOST,
+    sentAt: Date.now(),
+  }));
+  fundingBulks.set(bulkId, items);
+  return bulkId;
 }
 
 /** A stage a stream may be put on, as the API decides it: known, not retired, supported. */
@@ -2120,6 +2305,54 @@ function archiveJobPurchaseRefusal(job, choice) {
   return null;
 }
 
+/**
+ * Confirms the new stamp the archive `jobId` waits to buy, as `POST /api/archive/:id/confirm-purchase` does: its
+ * refusal, `{ refusal: [status, body] }`, once another archive is current, while none waits for a stamp, or when a
+ * check fails; or the purchase it started, `{ purchase }`. The catalogue node pays from its own wallet.
+ */
+function askArchiveJobPurchase(jobId, choice, user) {
+  const job = mockArchive;
+  if (job && job.id !== jobId) {
+    return {
+      refusal: [
+        409,
+        {
+          error: 'archive_refused',
+          problem: 'not_now',
+          message: 'The archive moved on, so it cannot buy a stamp now.',
+        },
+      ],
+    };
+  }
+  if (!job || job.state !== 'awaiting_purchase') {
+    return {
+      refusal: [
+        409,
+        { error: 'archive_refused', problem: 'not_now', message: 'No archive waits for a new stamp to be confirmed.' },
+      ],
+    };
+  }
+  const refusal = archiveJobPurchaseRefusal(job, choice);
+  if (refusal) return { refusal: [409, { error: 'archive_refused', ...refusal }] };
+  const label = typeof choice.label === 'string' && choice.label.trim() !== '' ? choice.label.trim() : null;
+  const purchase = {
+    id: randomUUID(),
+    depth: Number(choice.depth),
+    days: Number(choice.days),
+    amountPerChunkPlur: archiveJobAmountPerChunk(Number(choice.days)).toString(),
+    costPlur: String(choice.costPlur),
+    label,
+    state: 'buying',
+    batchId: null,
+    error: null,
+    startedBy: user.username,
+    startedAt: new Date().toISOString(),
+  };
+  job.target = { kind: 'purchase', purchase };
+  Object.assign(job, { state: 'buying', since: Date.now() });
+  return { purchase };
+}
+
 function archiveJobSummary(job, user, now = Date.now()) {
   const row = job ? streams.get(job.streamId) : null;
   if (!job || !row) return null;
@@ -2830,6 +3063,25 @@ function batchPurchaseRefusal(body) {
   return null;
 }
 
+/**
+ * Buys the batch `body` names, as `POST /api/funding/batch-purchases` does: its refusal, `{ refusal: [status, body] }`,
+ * or the purchase it started, `{ purchase }`, the batch's cost and some gas taken from the node's own wallet.
+ */
+function askBatchPurchase(body, user) {
+  const refusal = batchPurchaseRefusal(body);
+  if (refusal) return { refusal: [409, { error: 'funding_refused', ...refusal }] };
+  const node = fundingNodes.get(body.nodeId);
+  node.xbzzPlur -= batchAmountPerChunk(body.days) << BigInt(body.depth);
+  node.xdaiWei = node.xdaiWei > STAMP_GAS_WEI ? node.xdaiWei - STAMP_GAS_WEI : 0n;
+  const purchase = newBatchPurchase(node, {
+    depth: body.depth,
+    immutable: body.immutable,
+    days: body.days,
+    startedBy: user.username,
+  });
+  return { purchase };
+}
+
 /** The catalogue move as the Stages page reads it while a catalogue purchase is moving or has moved the catalogue. */
 function purchaseMoveSummary() {
   const purchase = [...batchPurchases.values()].reverse().find((p) => p.purpose === 'catalogue' && p.move);
@@ -3324,6 +3576,676 @@ function fundingHistoryAnswer(params) {
   return { lines, nextCursor: offset + limit < matching.length ? String(offset + limit) : null };
 }
 
+/*
+ * The funding runs (`docs/architecture/funding-runs.md`): each use of the funding wizard, kept on the server, which
+ * every signed-in user reads and continues. A run holds what was chosen, its needs with their targets, its sends, its
+ * operation's record and who did what. Where it stands is worked out on every read, as the API does, from the state of
+ * its send, the nodes' balances against their targets and its operation's record. At most five are open, and an open
+ * run holds what its operation acts on. Its send goes out as the Balance tab's does and its operation as its own tab's,
+ * with their refusals, so the runs and the tabs take turns at the brand wallet and the manager as on a host.
+ *
+ * MOCK_FUNDING_RUNS seeds the runs the console starts with, with the values `MOCK_FUNDING_RUNS_SEEDS` of
+ * `src/components/funding/fundingRunSeams.ts`: `none`, the default; `needs`, `sending`, `arriving`, `slow`, `confirm`
+ * and `running`, a top-up another user started, at that step; `waiting`, one at What's needed while another send holds
+ * the brand wallet; `done`, `failed`, a finished one; `ended`, one a user ended after its send; `full`, five open runs.
+ */
+const FUNDING_RUNS_SEED = process.env.MOCK_FUNDING_RUNS ?? 'none';
+const FUNDING_RUNS_MAX = 5;
+const FUNDING_RUNS_FULL = 'All five funding runs are in use. Wait for one to finish, then start the wizard again.';
+const FUNDING_RUN_ARRIVAL_SLOW_MS = 2 * 60_000;
+const FUNDING_RUN_TITLE_MAX = 120;
+const FUNDING_RUN_KINDS = ['stamps', 'chequebooks', 'batch_purchase', 'archive_stamp', 'archive_job'];
+/** 0.01 xDAI, what a run sends a node that holds none, for the gas: the common NODE_GAS_FUND_WEI. */
+const RUN_GAS_FUND_WEI = 10_000_000_000_000_000n;
+/** What a node still lacks is rounded up to three decimals of xBZZ, 10^13 PLUR, as the common SHORTFALL_PLACES. */
+const SHORTFALL_STEP = 10_000_000_000_000n;
+/** What a run says while another operation of its kind keeps its own waiting. */
+const RUN_OPERATION_TURN = {
+  stamps: 'Another stamp operation is on its way. Confirm once it has settled.',
+  chequebooks: 'Other chequebook moves are on their way. Confirm once they have settled.',
+  batch_purchase: 'Another purchase is under way on this row.',
+  archive_stamp: "Another archive stamp's purchase is under way. Confirm once it is done.",
+  archive_job: "Another archive stamp's purchase is under way. Confirm once it is done.",
+};
+
+/** id -> a run as the mock holds it. A cancelled or dismissed run is `gone`, and no route answers it. */
+const fundingRuns = new Map();
+
+const isoAt = (ms) => new Date(ms).toISOString();
+
+function roundUpShortfall(plur) {
+  return ((plur + SHORTFALL_STEP - 1n) / SHORTFALL_STEP) * SHORTFALL_STEP;
+}
+
+/** A node's balances as the admin reads them from the manager, each null for a node it could not read. */
+function runNodeReading(nodeId) {
+  const node = fundingNodes.get(nodeId);
+  const read = node !== undefined && node.walletAddress !== null;
+  return { node, xbzz: read ? node.xbzzPlur : null, xdai: read ? node.xdaiWei : null };
+}
+
+/** The needs with their targets, fixed from the nodes as read now, as the common fundingRunNeeds fixes them. */
+function fixRunNeeds(needs) {
+  return needs
+    .filter((need) => need.fundPlur !== null || need.noGas)
+    .map((need) => {
+      const { node, xbzz } = runNodeReading(need.nodeId);
+      return {
+        nodeId: need.nodeId,
+        nodeLabel: node?.label ?? need.nodeId,
+        fundPlur: need.fundPlur,
+        noGas: need.noGas,
+        targetXbzzPlur: need.fundPlur === null ? null : ((xbzz ?? 0n) + BigInt(need.fundPlur)).toString(),
+      };
+    });
+}
+
+/** What the run's nodes still lack of their targets now, as the common fundingRunArrival works it out. */
+function runArrival(run) {
+  const missing = [];
+  let unread = false;
+  for (const need of run.needs) {
+    const { xbzz, xdai } = runNodeReading(need.nodeId);
+    let fundPlur = null;
+    if (need.targetXbzzPlur !== null) {
+      const target = BigInt(need.targetXbzzPlur);
+      if (xbzz === null) {
+        unread = true;
+        fundPlur = need.fundPlur;
+      } else if (xbzz < target) {
+        fundPlur = roundUpShortfall(target - xbzz).toString();
+      }
+    }
+    if (need.noGas && xdai === null) unread = true;
+    const noGas = need.noGas && (xdai === null || xdai === 0n);
+    if (fundPlur !== null || noGas) missing.push({ nodeId: need.nodeId, fundPlur, noGas });
+  }
+  return { missing, unread };
+}
+
+/** A send's transfers, as the common fundingRunTransfers lists them: each node's xDAI for the gas, then its xBZZ. */
+function runTransfers(missing) {
+  return missing.flatMap((need) => [
+    ...(need.noGas ? [{ nodeId: need.nodeId, kind: 'xdai', amount: RUN_GAS_FUND_WEI.toString() }] : []),
+    ...(need.fundPlur !== null ? [{ nodeId: need.nodeId, kind: 'xbzz', amount: need.fundPlur }] : []),
+  ]);
+}
+
+/** The latest send the run made since its needs were last fixed, or null. */
+function latestRunSend(run) {
+  return run.sends.filter((each) => each.sentAtMs >= run.needsFixedAt).at(-1) ?? null;
+}
+
+/** Whether every transfer of a run's send has settled, and when the last of them did. */
+function runSendState(each) {
+  const items = fundingBulks.get(each.bulkId) ?? [];
+  const settled = items.every((item) => !fundingHoldsSend(item));
+  const settledAt = settled ? Math.max(...items.map((item) => item.sentAt)) + FUNDING_CONFIRM_AFTER_MS : null;
+  return { settled, settledAt };
+}
+
+/** Whether a send from the brand wallet that is not the run's own holds up a new one. */
+function otherRunSend(run) {
+  const own = new Set(run.sends.map((each) => each.bulkId));
+  return [...fundingBulks].some(([bulkId, items]) => !own.has(bulkId) && items.some((item) => fundingHoldsSend(item)));
+}
+
+/** Whether an archive stamp's purchase is under way, from the Stamps tab or for the archive. */
+function archivePurchaseUnderWay() {
+  const tab = [...archivePurchases.values()].some((purchase) =>
+    ['buying', 'waiting_usable'].includes(archivePurchaseState(purchase)),
+  );
+  return tab || (mockArchive !== null && ['buying', 'waiting_usable'].includes(mockArchive.state));
+}
+
+/** Whether another operation of the run's kind holds up its own. Buy new waits for nothing. */
+function otherRunOperation(run) {
+  if (run.kind === 'stamps') return openStampBulkId() !== null;
+  if (run.kind === 'chequebooks') return openChequebookBulkId() !== null;
+  if (run.kind === 'archive_stamp' || run.kind === 'archive_job') return archivePurchaseUnderWay();
+  return false;
+}
+
+/** The purchase an archive's run asked for, or null once that archive no longer holds it unfinished. */
+function archiveJobRunPurchase(run) {
+  const purchase = run.operation.ref;
+  if (purchase.state === 'usable' || purchase.state === 'failed') return { ...purchase };
+  const job = mockArchive;
+  const held =
+    job !== null && job.id === run.choice.jobId && job.target.kind === 'purchase' && job.target.purchase === purchase;
+  return held ? { ...purchase } : null;
+}
+
+/** The run's operation as its own record stands now, or null before it is asked for. */
+function runRecord(run) {
+  const ref = run.operation?.ref;
+  if (ref === undefined) return null;
+  switch (run.kind) {
+    case 'stamps':
+      return { kind: 'stamps', bulkId: ref, items: (stampBulks.get(ref) ?? []).map(stampItemAnswer) };
+    case 'chequebooks':
+      return { kind: 'chequebooks', bulkId: ref, items: (chequebookBulks.get(ref) ?? []).map(chequebookItemAnswer) };
+    case 'batch_purchase':
+      return { kind: 'batch_purchase', purchase: batchPurchaseAnswer(batchPurchases.get(ref)) };
+    case 'archive_stamp':
+      return { kind: 'archive_stamp', purchase: archivePurchaseAnswer(archivePurchases.get(ref)) };
+    default:
+      return { kind: 'archive_job', jobId: run.choice.jobId, purchase: archiveJobRunPurchase(run) };
+  }
+}
+
+/** Where the run's operation stands, as the common fundingRunProgress reads its record. */
+function runProgress(record) {
+  if (record === null) return 'none';
+  if (record.kind === 'stamps' || record.kind === 'chequebooks') {
+    if (record.items.some((item) => !item.settled)) return 'running';
+    return record.items.every((item) => item.state === 'confirmed') ? 'done' : 'failed';
+  }
+  if (record.kind === 'batch_purchase') {
+    if (['buying', 'waiting_usable', 'restarting', 'moving'].includes(record.purchase.state)) return 'running';
+    return record.purchase.state === 'done' ? 'done' : 'failed';
+  }
+  if (record.purchase === null || record.purchase.state === 'failed') return 'failed';
+  return record.purchase.state === 'usable' ? 'done' : 'running';
+}
+
+/** Why a run whose operation failed failed, in a sentence. */
+function runFailureOf(record) {
+  if (record.kind === 'stamps' || record.kind === 'chequebooks') {
+    return (
+      record.items.find((item) => item.state !== 'confirmed')?.error ?? 'The outcome of an operation is not known.'
+    );
+  }
+  if (record.purchase === null) return 'The archive no longer waits for this stamp.';
+  return record.purchase.error ?? 'The purchase failed.';
+}
+
+/** Where a run stands, whose turn it waits for and what can be done to it, as the common fundingRunStanding has it. */
+function runStanding(facts) {
+  if (facts.state !== 'open' || facts.operation === 'done' || facts.operation === 'failed') {
+    return { step: 'done', waitingFor: null, slow: false, actions: facts.state === 'open' ? [] : ['dismiss'] };
+  }
+  if (facts.operation === 'running') return { step: 'running', waitingFor: null, slow: false, actions: [] };
+  if (facts.send !== null && !facts.send.settled) {
+    return { step: 'sending', waitingFor: null, slow: false, actions: [] };
+  }
+  const leave = facts.sent ? 'end' : 'cancel';
+  if (facts.arrived || (facts.missing === 0 && !facts.unread)) {
+    return {
+      step: 'confirm',
+      waitingFor: facts.otherOperation ? 'operation' : null,
+      slow: false,
+      actions: facts.otherOperation ? ['needs', leave] : ['operation', 'needs', leave],
+    };
+  }
+  const arriving = facts.send !== null;
+  const settledAt = facts.send?.settledAt ?? null;
+  const slow = arriving && settledAt !== null && facts.now - settledAt >= FUNDING_RUN_ARRIVAL_SLOW_MS;
+  const maySend = (!arriving || slow) && !facts.unread;
+  return {
+    step: arriving ? 'arriving' : 'needs',
+    waitingFor: maySend && facts.otherSend ? 'send' : null,
+    slow,
+    actions: maySend && !facts.otherSend ? ['send', leave] : [leave],
+  };
+}
+
+/** What a run is read from now, with what its nodes lack and its operation's record. */
+function runReading(run, now = Date.now()) {
+  const latest = latestRunSend(run);
+  const { missing, unread } = runArrival(run);
+  const record = runRecord(run);
+  const facts = {
+    state: run.state,
+    sent: run.sends.length > 0,
+    send: latest === null ? null : runSendState(latest),
+    arrived: run.arrived,
+    missing: missing.length,
+    unread,
+    operation: runProgress(record),
+    otherSend: otherRunSend(run),
+    otherOperation: otherRunOperation(run),
+    now,
+  };
+  return { facts, standing: runStanding(facts), missing, unread, record };
+}
+
+/** What an open run holds, as the common fundingRunHolds names it: what its operation acts on, and no node. */
+function runHolds(choice) {
+  switch (choice.kind) {
+    case 'stamps':
+      return [...new Set(choice.batches.map((batch) => batch.batchId))].map((key) => ({ kind: 'batch', key }));
+    case 'chequebooks':
+      return [...new Set(choice.nodeIds)].map((key) => ({ kind: 'chequebook', key }));
+    case 'batch_purchase':
+      return [{ kind: 'row', key: choice.nodeId }];
+    case 'archive_job':
+      return [{ kind: 'archive_job', key: choice.jobId }];
+    default:
+      return [];
+  }
+}
+
+const shownRuns = () => [...fundingRuns.values()].filter((run) => !run.gone);
+const openRuns = () => shownRuns().filter((run) => run.state === 'open');
+
+/** The open run that holds anything of `holds`, or null. */
+function runHolding(holds) {
+  const wanted = new Set(holds.map((each) => `${each.kind}:${each.key}`));
+  return openRuns().find((run) => runHolds(run.choice).some((each) => wanted.has(`${each.kind}:${each.key}`))) ?? null;
+}
+
+/** The nodes a choice makes pay: the ticked batches' and chequebooks' nodes, Buy new's node, or the catalogue node. */
+function runPayers(choice) {
+  if (choice.kind === 'stamps') return choice.batches.map((batch) => batch.nodeId);
+  if (choice.kind === 'chequebooks') return choice.nodeIds;
+  if (choice.kind === 'batch_purchase') return [choice.nodeId];
+  return [ARCHIVE_CATALOGUE_NODE_ID];
+}
+
+/** Why a start or a fix of the needs names what the mock does not know, as the API's `unknown`, or null. */
+function runUnknown(choice, needs) {
+  if (choice.kind === 'stamps') {
+    const batches = Array.isArray(choice.batches) ? choice.batches : [];
+    if (batches.length === 0) return 'A top-up or a dilution names its batches.';
+    for (const batch of batches) {
+      const node = fundingNodes.get(batch?.nodeId);
+      if (!node || !nodeBatch(node, batch.batchId)) return `${batch?.batchId} is not a batch the manager lists.`;
+    }
+  }
+  if (choice.kind === 'archive_job' && (mockArchive === null || mockArchive.id !== choice.jobId)) {
+    return 'That archive is no longer the one on the server.';
+  }
+  const payers = new Set(runPayers(choice));
+  for (const nodeId of payers) if (!fundingNodes.has(nodeId)) return `${nodeId} is not a node the manager lists.`;
+  const stranger = needs.find((need) => !payers.has(need.nodeId));
+  return stranger ? `${stranger.nodeId} is not a node this choice makes pay.` : null;
+}
+
+/** Why a run's request is not well formed, as the API's 400 lists it: the start's choice and title, and the needs. */
+function runRequestErrors(body, start) {
+  const errors = [];
+  if (start) {
+    if (!FUNDING_RUN_KINDS.includes(body?.choice?.kind)) errors.push('choice must name what the run is for');
+    const title = typeof body?.title === 'string' ? body.title.trim() : '';
+    if (title.length < 1 || title.length > FUNDING_RUN_TITLE_MAX) {
+      errors.push(`title must be 1 to ${FUNDING_RUN_TITLE_MAX} characters`);
+    }
+  }
+  const needs = body?.needs;
+  const valid =
+    Array.isArray(needs) &&
+    needs.every(
+      (need) =>
+        typeof need?.nodeId === 'string' &&
+        (need.fundPlur === null || /^[1-9]\d*$/.test(need.fundPlur)) &&
+        typeof need.noGas === 'boolean',
+    );
+  if (!valid) errors.push('needs must name nodes, the PLUR each is sent or null, and whether each lacks gas');
+  return errors;
+}
+
+/** Whether an operation's request names what the run chose and nothing else, as the common operationMatchesChoice. */
+function operationMatches(choice, operation) {
+  const request = operation?.request;
+  if (operation?.kind !== choice.kind || typeof request !== 'object' || request === null) return false;
+  if (choice.kind === 'stamps') {
+    const items = Array.isArray(request.items) ? request.items : [];
+    const key = (item) => `${item?.nodeId} ${String(item?.batchId).toLowerCase()}`;
+    const chosen = new Set(choice.batches.map((batch) => `${batch.nodeId} ${batch.batchId}`));
+    const asked = new Set(items.map(key));
+    if (asked.size !== items.length || asked.size !== chosen.size) return false;
+    return items.every(
+      (item) =>
+        chosen.has(key(item)) &&
+        (item.kind === 'topup'
+          ? choice.operation === 'topup' && item.days === choice.days
+          : choice.operation === 'dilute' && item.steps === choice.steps),
+    );
+  }
+  if (choice.kind === 'chequebooks') {
+    const items = Array.isArray(request.items) ? request.items : [];
+    const chosen = new Set(choice.nodeIds);
+    const asked = new Set(items.map((item) => item?.nodeId));
+    return (
+      request.targetPlur === choice.targetPlur &&
+      asked.size === items.length &&
+      asked.size > 0 &&
+      items.every((item) => chosen.has(item.nodeId))
+    );
+  }
+  if (choice.kind === 'batch_purchase') {
+    return (
+      request.purpose === choice.purpose &&
+      request.nodeId === choice.nodeId &&
+      request.depth === choice.depth &&
+      request.immutable === choice.immutable &&
+      request.days === choice.days
+    );
+  }
+  return request.depth === choice.depth && request.days === choice.days && request.label === choice.label;
+}
+
+/** Asks for the run's operation through its own service: its refusal, or the record it is followed by. */
+function askRunOperation(run, request, user) {
+  if (run.kind === 'stamps') {
+    const asked = askStampOperations(Array.isArray(request.items) ? request.items : []);
+    return asked.refusal ? asked : { ref: asked.bulkId };
+  }
+  if (run.kind === 'chequebooks') {
+    const asked = askChequebookOperations(request);
+    return asked.refusal ? asked : { ref: asked.bulkId };
+  }
+  if (run.kind === 'batch_purchase') {
+    settleBatchPurchases();
+    const asked = askBatchPurchase(request, user);
+    return asked.refusal ? asked : { ref: asked.purchase.id };
+  }
+  if (run.kind === 'archive_stamp') {
+    const asked = askArchiveStampPurchase(request, user);
+    return asked.refusal ? asked : { ref: asked.purchase.id };
+  }
+  settleArchiveJob();
+  const asked = askArchiveJobPurchase(run.choice.jobId, request, user);
+  return asked.refusal ? asked : { ref: asked.purchase };
+}
+
+/** A run started by `by` at `startedAtMs`, with what was chosen and its needs fixed from the nodes as read now. */
+function newFundingRun({ choice, title, needs }, by, startedAtMs = Date.now()) {
+  const run = {
+    id: randomUUID(),
+    kind: choice.kind,
+    title: title.trim(),
+    choice,
+    state: 'open',
+    gone: false,
+    needs: fixRunNeeds(needs),
+    needsFixedAt: startedAtMs,
+    sends: [],
+    arrived: false,
+    operation: null,
+    failure: null,
+    events: [{ kind: 'started', by: by.username, at: isoAt(startedAtMs) }],
+    startedBy: by.username,
+    startedById: by.id,
+    startedAt: isoAt(startedAtMs),
+    startedAtMs,
+    finishedAt: null,
+    // What a seed holds back from the nodes until a moment: a send that shows on them late.
+    lateCredits: [],
+  };
+  fundingRuns.set(run.id, run);
+  return run;
+}
+
+/** A run comes to its end: done or failed, its place and what it held freed. */
+function finishRun(run, state, failure, kind, by, now = Date.now()) {
+  Object.assign(run, { state, failure, finishedAt: isoAt(now) });
+  run.events.push({ kind, by, at: isoAt(now) });
+}
+
+/**
+ * Reads each open run as the API does: lands what a seed held back, finishes a run whose operation came to its end, and
+ * records the arrival the first time every node is read holding its target since the needs were last fixed.
+ */
+function settleFundingRuns(now = Date.now()) {
+  settleFundingTransfers();
+  settleStampOperations();
+  settleChequebookOperations();
+  settleBatchPurchases();
+  settleArchiveJob();
+  for (const run of openRuns()) {
+    for (const credit of run.lateCredits.filter((each) => each.at <= now)) {
+      const node = fundingNodes.get(credit.nodeId);
+      if (credit.kind === 'xdai') node.xdaiWei += credit.amount;
+      else node.xbzzPlur += credit.amount;
+    }
+    run.lateCredits = run.lateCredits.filter((each) => each.at > now);
+    const { facts, standing, record } = runReading(run, now);
+    if (facts.operation === 'done' || facts.operation === 'failed') {
+      finishRun(
+        run,
+        facts.operation,
+        facts.operation === 'failed' ? runFailureOf(record) : null,
+        'finished',
+        null,
+        now,
+      );
+    } else if (!run.arrived && run.needs.length > 0 && standing.step === 'confirm') {
+      run.arrived = true;
+      run.events.push({ kind: 'arrived', by: null, at: isoAt(now) });
+    }
+  }
+}
+
+/** A run as `user` reads it, where it stands worked out now. A finished run lacks nothing and holds nothing. */
+function fundingRunAnswer(run, user) {
+  const open = run.state === 'open';
+  const { standing, missing, unread, record } = runReading(run);
+  return {
+    id: run.id,
+    kind: run.kind,
+    title: run.title,
+    choice: run.choice,
+    state: run.state,
+    step: standing.step,
+    waitingFor: standing.waitingFor,
+    needs: run.needs,
+    missing: open ? missing : [],
+    unread: open && unread,
+    readError: null,
+    sends: run.sends.map((each) => ({
+      bulkId: each.bulkId,
+      sentBy: each.sentBy,
+      sentAt: each.sentAt,
+      items: (fundingBulks.get(each.bulkId) ?? []).map(fundingItemAnswer),
+    })),
+    slow: standing.slow,
+    operation:
+      run.operation === null ? null : { askedBy: run.operation.askedBy, askedAt: run.operation.askedAt, record },
+    holds: open ? runHolds(run.choice) : [],
+    failure: run.failure,
+    events: run.events,
+    startedBy: run.startedBy,
+    startedByYou: run.startedById === user.id,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    actions: standing.actions,
+  };
+}
+
+/** `GET /api/funding/runs`: the open runs, oldest first, then the finished ones nobody dismissed, oldest first. */
+function fundingRunsAnswer(user) {
+  const byStart = (a, b) => a.startedAtMs - b.startedAtMs;
+  const finished = shownRuns().filter((run) => run.state !== 'open');
+  return {
+    runs: [...openRuns().sort(byStart), ...finished.sort(byStart)].map((run) => fundingRunAnswer(run, user)),
+    max: FUNDING_RUNS_MAX,
+  };
+}
+
+/** The 409 a run answers when it cannot start or a step cannot be taken now. */
+function runRefused(res, problem, message, runId = null) {
+  return send(res, 409, { error: 'funding_run_refused', problem, message, ...(runId === null ? {} : { runId }) });
+}
+
+// The seeds. The top-up of the stage's own Bee node, whose immutable batch costs more for 30 days than its node holds,
+// so its node needs xBZZ; and the catalogue's, which its node pays as it is.
+const RUN_SEED_NODE = `${MOCK_STAGE_ID}:bee-uploader`;
+const RUN_SEED_DAYS = 30;
+
+/** What a node needs for a top-up of `days`, as the console works it out: the cost and 10% of it, less what it holds. */
+function seedTopUpNeeds(nodeId, days) {
+  const node = fundingNodes.get(nodeId);
+  const cost = topUpCost(days, node.batch.depth);
+  if (cost <= node.xbzzPlur && node.xdaiWei > 0n) return [];
+  const short = (cost * 110n + 99n) / 100n - node.xbzzPlur;
+  return [{ nodeId, fundPlur: short > 0n ? roundUpShortfall(short).toString() : null, noGas: node.xdaiWei === 0n }];
+}
+
+/** A seeded top-up of one node's batch, which another user started five minutes before the mock did. */
+function seedTopUpRun(nodeId, fields = {}) {
+  const node = fundingNodes.get(nodeId);
+  const choice = {
+    kind: 'stamps',
+    operation: 'topup',
+    days: RUN_SEED_DAYS,
+    batches: [{ nodeId, batchId: node.batch.batchId }],
+  };
+  const needs = seedTopUpNeeds(nodeId, RUN_SEED_DAYS);
+  return newFundingRun(
+    { choice, title: 'Top up 1 batch', needs },
+    fields.by ?? EXPORT_OTHER_USER,
+    Date.now() - (fields.minutesAgo ?? 5) * 60_000,
+  );
+}
+
+/**
+ * A send a seed made for `run`, sent at `sentAt` and confirmed then or six seconds after. `landAt` says when its amounts
+ * show on the nodes: null, as for any send, once it is confirmed; a moment, for one that shows late; or never.
+ */
+function seedRunSend(run, sentAt, { confirmed, landAt = null }) {
+  const items = runTransfers(run.needs).map((item) => ({
+    requestId: randomUUID(),
+    nodeId: item.nodeId,
+    kind: item.kind,
+    amount: BigInt(item.amount),
+    state: confirmed ? 'confirmed' : 'submitted',
+    txHash: `0x${hex(32)}`,
+    blockNumber: confirmed ? Math.floor(sentAt / 5_000) : null,
+    error: null,
+    watched: false,
+    sentAt,
+  }));
+  for (const item of items) {
+    if (item.kind === 'xdai') fundingWallet.xdaiWei -= item.amount;
+    else fundingWallet.xbzzPlur -= item.amount;
+  }
+  const bulkId = randomUUID();
+  fundingBulks.set(bulkId, items);
+  const at = Math.max(run.startedAtMs, Math.min(sentAt, Date.now()));
+  run.sends.push({ bulkId, sentBy: run.startedBy, sentAt: isoAt(at), sentAtMs: at });
+  run.events.push({ kind: 'sent', by: run.startedBy, at: isoAt(at) });
+  if (confirmed && landAt !== 'never') {
+    const when = landAt ?? sentAt;
+    run.lateCredits.push(...items.map(({ nodeId, kind, amount }) => ({ nodeId, kind, amount, at: when })));
+  }
+}
+
+/** A stamp bulk a seed asked for `run`, its items in `state`, sent from `requestedAt`. */
+function seedRunStampBulk(run, state, requestedAt) {
+  const items = run.choice.batches.map((batch, index) => {
+    const node = fundingNodes.get(batch.nodeId);
+    return {
+      requestId: randomUUID(),
+      index,
+      kind: 'topup',
+      nodeId: node.nodeId,
+      nodeLabel: node.label,
+      batchId: batch.batchId,
+      days: run.choice.days,
+      steps: null,
+      cost: topUpCost(run.choice.days, nodeBatch(node, batch.batchId).depth),
+      state,
+      txHash: state === 'queued' ? null : `0x${hex(32)}`,
+      error: state === 'failed' ? STAMP_REFUSED : null,
+      watched: false,
+      requestedAt,
+    };
+  });
+  const bulkId = randomUUID();
+  stampBulks.set(bulkId, items);
+  const at = run.startedAtMs + 60_000;
+  run.operation = { askedBy: run.startedBy, askedAt: isoAt(at), ref: bulkId };
+  run.events.push({ kind: 'asked', by: run.startedBy, at: isoAt(at) });
+}
+
+function seedFundingRuns(seed) {
+  const now = Date.now();
+  const you = byUsername(SEED_USERNAME) ?? EXPORT_OTHER_USER;
+  if (seed === 'needs') seedTopUpRun(RUN_SEED_NODE);
+  // Its send stays on its way for a minute after the mock starts, then lands, and the run is at Run.
+  if (seed === 'sending') seedRunSend(seedTopUpRun(RUN_SEED_NODE), now + 54_000, { confirmed: false });
+  // Its send settled as the mock started, and shows on the node 45 seconds later.
+  if (seed === 'arriving') {
+    seedRunSend(seedTopUpRun(RUN_SEED_NODE), now - FUNDING_CONFIRM_AFTER_MS, { confirmed: true, landAt: now + 45_000 });
+  }
+  // Its send settled three minutes before the mock started and never shows, so Send what is still missing is offered.
+  if (seed === 'slow') {
+    seedRunSend(seedTopUpRun(RUN_SEED_NODE), now - 3 * 60_000, { confirmed: true, landAt: 'never' });
+  }
+  if (seed === 'confirm') seedTopUpRun(ARCHIVE_CATALOGUE_NODE_ID);
+  // Its top-up is queued for a minute after the mock starts, then sent and confirmed, and the run is done.
+  if (seed === 'running') seedRunStampBulk(seedTopUpRun(ARCHIVE_CATALOGUE_NODE_ID), 'queued', now + 54_000);
+  // A send from the Balance tab holds the brand wallet for two minutes after the mock starts.
+  if (seed === 'waiting') {
+    seedTopUpRun(RUN_SEED_NODE);
+    const amount = 100_000_000_000_000_000n;
+    fundingWallet.xdaiWei -= amount;
+    fundingBulks.set(randomUUID(), [
+      {
+        requestId: randomUUID(),
+        nodeId: `${MOCK_STAGE_ID}:480p`,
+        kind: 'xdai',
+        amount,
+        state: 'submitted',
+        txHash: `0x${hex(32)}`,
+        blockNumber: null,
+        error: null,
+        watched: false,
+        sentAt: now + 114_000,
+      },
+    ]);
+  }
+  if (seed === 'done' || seed === 'failed') {
+    const run = seedTopUpRun(ARCHIVE_CATALOGUE_NODE_ID, { minutesAgo: 20 });
+    seedRunStampBulk(run, seed === 'done' ? 'confirmed' : 'failed', run.startedAtMs + 60_000);
+    const failure = seed === 'done' ? null : STAMP_REFUSED;
+    finishRun(run, seed, failure, 'finished', null, run.startedAtMs + 70_000);
+  }
+  if (seed === 'ended') {
+    const run = seedTopUpRun(RUN_SEED_NODE, { minutesAgo: 20 });
+    seedRunSend(run, run.startedAtMs + 60_000, { confirmed: true });
+    for (const credit of run.lateCredits) fundingNodes.get(credit.nodeId).xbzzPlur += credit.amount;
+    run.lateCredits = [];
+    const failure = `Ended by ${run.startedBy} before the operation was asked for. What was sent stays on the nodes.`;
+    finishRun(run, 'failed', failure, 'ended', run.startedBy, run.startedAtMs + 5 * 60_000);
+  }
+  // Five open runs, each holding what it acts on: a top-up at What's needed, one of the catalogue's that this user
+  // started, chequebook moves, Buy new on the 480p rung, and an archive stamp, which holds nothing.
+  if (seed === 'full') {
+    seedTopUpRun(RUN_SEED_NODE, { minutesAgo: 25 });
+    seedTopUpRun(ARCHIVE_CATALOGUE_NODE_ID, { by: you, minutesAgo: 20 });
+    const rung = fundingNodes.get(`${MOCK_STAGE_ID}:360p`);
+    const choices = [
+      {
+        title: 'Apply 1 chequebook move',
+        choice: { kind: 'chequebooks', targetPlur: (2n * XBZZ).toString(), nodeIds: [rung.nodeId] },
+      },
+      {
+        title: 'Buy a new batch for mock-pool-480p',
+        choice: {
+          kind: 'batch_purchase',
+          purpose: 'rung',
+          nodeId: `${MOCK_STAGE_ID}:480p`,
+          depth: 20,
+          immutable: false,
+          days: RUN_SEED_DAYS,
+        },
+      },
+      {
+        title: 'Buy an archive stamp',
+        choice: { kind: 'archive_stamp', depth: 20, days: RUN_SEED_DAYS, label: 'Spring talks' },
+      },
+    ];
+    choices.forEach(({ title, choice }, index) =>
+      newFundingRun({ choice, title, needs: [] }, EXPORT_OTHER_USER, now - (15 - index * 5) * 60_000),
+    );
+  }
+}
+
+if (FUNDING_CONFIGURED) seedFundingRuns(FUNDING_RUNS_SEED);
+
 async function handle(req, res) {
   const url = new URL(req.url ?? '/', 'http://localhost');
   const path = url.pathname;
@@ -3459,43 +4381,9 @@ async function handle(req, res) {
   // The confirm names the archive the buy dialog was opened for, and is refused once another is current.
   const confirmRoute = /^\/api\/archive\/([^/]+)\/confirm-purchase$/.exec(path);
   if (confirmRoute && method === 'POST') {
-    const job = mockArchive;
-    if (job && job.id !== confirmRoute[1]) {
-      return send(res, 409, {
-        error: 'archive_refused',
-        problem: 'not_now',
-        message: 'The archive moved on, so it cannot buy a stamp now.',
-      });
-    }
-    if (!job || job.state !== 'awaiting_purchase') {
-      return send(res, 409, {
-        error: 'archive_refused',
-        problem: 'not_now',
-        message: 'No archive waits for a new stamp to be confirmed.',
-      });
-    }
-    const choice = await readJson(req);
-    const refusal = archiveJobPurchaseRefusal(job, choice);
-    if (refusal) return send(res, 409, { error: 'archive_refused', ...refusal });
-    const label = typeof choice.label === 'string' && choice.label.trim() !== '' ? choice.label.trim() : null;
-    job.target = {
-      kind: 'purchase',
-      purchase: {
-        id: randomUUID(),
-        depth: Number(choice.depth),
-        days: Number(choice.days),
-        amountPerChunkPlur: archiveJobAmountPerChunk(Number(choice.days)).toString(),
-        costPlur: String(choice.costPlur),
-        label,
-        state: 'buying',
-        batchId: null,
-        error: null,
-        startedBy: user.username,
-        startedAt: new Date().toISOString(),
-      },
-    };
-    Object.assign(job, { state: 'buying', since: Date.now() });
-    return send(res, 200, { archive: archiveJobSummary(job, user) });
+    const asked = askArchiveJobPurchase(confirmRoute[1], await readJson(req), user);
+    if (asked.refusal) return send(res, ...asked.refusal);
+    return send(res, 200, { archive: archiveJobSummary(mockArchive, user) });
   }
   const archiveRoute = /^\/api\/archive\/([^/]+)\/actions$/.exec(path);
   if (archiveRoute && method === 'POST') {
@@ -3619,19 +4507,9 @@ async function handle(req, res) {
   }
   // No password: the node pays from its own wallet, as for a top-up.
   if (path === '/api/funding/batch-purchases' && method === 'POST') {
-    const body = await readJson(req);
-    const refusal = batchPurchaseRefusal(body);
-    if (refusal) return send(res, 409, { error: 'funding_refused', ...refusal });
-    const node = fundingNodes.get(body.nodeId);
-    node.xbzzPlur -= batchAmountPerChunk(body.days) << BigInt(body.depth);
-    node.xdaiWei = node.xdaiWei > STAMP_GAS_WEI ? node.xdaiWei - STAMP_GAS_WEI : 0n;
-    const purchase = newBatchPurchase(node, {
-      depth: body.depth,
-      immutable: body.immutable,
-      days: body.days,
-      startedBy: user.username,
-    });
-    return send(res, 202, batchPurchaseAnswer(purchase));
+    const asked = askBatchPurchase(await readJson(req), user);
+    if (asked.refusal) return send(res, ...asked.refusal);
+    return send(res, 202, batchPurchaseAnswer(asked.purchase));
   }
   const purchaseRoute = path.match(/^\/api\/funding\/batch-purchases\/([^/]+)(\/(restart|check))?$/);
   if (purchaseRoute) {
@@ -3708,40 +4586,116 @@ async function handle(req, res) {
       : send(res, 200, answer);
   }
 
+  // The funding runs, which every signed-in user reads and continues. Each read works out where each run stands.
+  if (path === '/api/funding/runs' || path.startsWith('/api/funding/runs/')) settleFundingRuns();
+  if (path === '/api/funding/runs' && method === 'GET') {
+    return send(res, 200, fundingRunsAnswer(user), { 'cache-control': 'no-store' });
+  }
+  if (path === '/api/funding/runs' && method === 'POST') {
+    const body = await readJson(req);
+    const errors = runRequestErrors(body, true);
+    if (errors.length > 0) return send(res, 400, { error: 'validation_error', errors });
+    if (!FUNDING_CONFIGURED) return runRefused(res, 'not_set_up', 'Funding is not set up on this admin.');
+    // What an open run holds opens that run's wizard, whether or not a place is free.
+    const holder = runHolding(runHolds(body.choice));
+    if (holder) return runRefused(res, 'in_run', `“${holder.title}” holds what this names.`, holder.id);
+    if (openRuns().length >= FUNDING_RUNS_MAX) return runRefused(res, 'limit', FUNDING_RUNS_FULL);
+    const unknown = runUnknown(body.choice, body.needs);
+    if (unknown) return runRefused(res, 'unknown', unknown);
+    return send(res, 201, fundingRunAnswer(newFundingRun(body, user), user));
+  }
+  const fundingRunRoute = /^\/api\/funding\/runs\/([^/]+)(?:\/(needs|send|operation|actions))?$/.exec(path);
+  if (fundingRunRoute) {
+    const id = decodeURIComponent(fundingRunRoute[1]).toLowerCase();
+    const run = fundingRuns.get(id);
+    if (!run || run.gone) {
+      return send(res, 404, { error: 'funding_run_not_found', message: `No funding run has the id ${id}.` });
+    }
+    const runStep = fundingRunRoute[2];
+    if (runStep === undefined && method === 'GET') return send(res, 200, fundingRunAnswer(run, user));
+    const { standing } = runReading(run);
+    const body = runStep !== undefined && method === 'POST' ? await readJson(req) : null;
+
+    // At Run, before the operation is asked for: what the console read the nodes need now, their targets fixed afresh.
+    if (runStep === 'needs' && body !== null) {
+      const errors = runRequestErrors(body, false);
+      if (errors.length > 0) return send(res, 400, { error: 'validation_error', errors });
+      if (!standing.actions.includes('needs')) {
+        return runRefused(res, 'not_now', 'The needs are fixed afresh only at Run, before the operation is asked for.');
+      }
+      const unknown = runUnknown(run.choice, body.needs);
+      if (unknown) return runRefused(res, 'unknown', unknown);
+      const now = Date.now();
+      Object.assign(run, { needs: fixRunNeeds(body.needs), needsFixedAt: now, arrived: false });
+      run.events.push({ kind: 'needs', by: user.username, at: isoAt(now) });
+      return send(res, 200, fundingRunAnswer(run, user));
+    }
+
+    // Behind the acting user's own password, as the Balance tab's send: the needs themselves at the first send since
+    // they were fixed, and what is still missing at a slow arrival.
+    if (runStep === 'send' && body !== null) {
+      const wrongPassword = fundingPasswordRefusal(user, body.password);
+      if (wrongPassword) return send(res, ...wrongPassword);
+      if (!standing.actions.includes('send')) {
+        return standing.waitingFor === 'send'
+          ? runRefused(res, 'turn', 'Another send from the brand wallet is on its way. Send once it has settled.')
+          : runRefused(res, 'not_now', 'Nothing is to be sent for this run now.');
+      }
+      const asked = runTransfers(latestRunSend(run) === null ? run.needs : runArrival(run).missing);
+      const refusal = fundingSendRefusal(asked);
+      if (refusal) return send(res, ...refusal);
+      const bulkId = newFundingSend(asked);
+      const now = Date.now();
+      run.sends.push({ bulkId, sentBy: user.username, sentAt: isoAt(now), sentAtMs: now });
+      run.events.push({ kind: 'sent', by: user.username, at: isoAt(now) });
+      return send(res, 202, fundingRunAnswer(run, user));
+    }
+
+    // The operation's own request, as its confirm step built it, which its own service checks as outside a run.
+    if (runStep === 'operation' && body !== null) {
+      if (!standing.actions.includes('operation')) {
+        return standing.waitingFor === 'operation'
+          ? runRefused(res, 'turn', RUN_OPERATION_TURN[run.kind])
+          : runRefused(res, 'not_now', 'The operation is asked for at Run, once the nodes hold what they need.');
+      }
+      if (!operationMatches(run.choice, body)) {
+        return runRefused(res, 'not_chosen', 'The request names something this run did not choose.');
+      }
+      const asked = askRunOperation(run, body.request, user);
+      if (asked.refusal) return send(res, ...asked.refusal);
+      const now = Date.now();
+      run.operation = { askedBy: user.username, askedAt: isoAt(now), ref: asked.ref };
+      run.events.push({ kind: 'asked', by: user.username, at: isoAt(now) });
+      return send(res, 202, fundingRunAnswer(run, user));
+    }
+
+    if (runStep === 'actions' && body !== null) {
+      const words = { cancel: 'cancelled', end: 'ended', dismiss: 'dismissed' };
+      if (!Object.hasOwn(words, body.action)) {
+        return send(res, 400, { error: 'validation_error', errors: ['action must be cancel, end or dismiss'] });
+      }
+      if (!standing.actions.includes(body.action)) {
+        return runRefused(res, 'not_now', `The run cannot be ${words[body.action]} now.`);
+      }
+      const now = Date.now();
+      if (body.action === 'end') {
+        const failure = `Ended by ${user.username} before the operation was asked for. What was sent stays on the nodes.`;
+        finishRun(run, 'failed', failure, 'ended', user.username, now);
+      } else {
+        run.gone = true;
+        run.events.push({ kind: words[body.action], by: user.username, at: isoAt(now) });
+      }
+      return send(res, 200, fundingRunsAnswer(user));
+    }
+  }
+
   if (path === '/api/archive/stamps' && method === 'GET') return send(res, 200, archiveStampsAnswer());
 
   // No password: the catalogue node pays from its own wallet, as for a top-up.
   if (path === '/api/archive/stamp-purchases' && method === 'POST') {
-    if (ARCHIVE_STAMPS_SEED === 'unoffered') {
-      return send(res, 409, {
-        error: 'archive_refused',
-        problem: 'purchases_not_offered',
-        message: ARCHIVE_PURCHASES_NOT_OFFERED,
-      });
-    }
-    const choice = await readJson(req);
-    const refusal = archivePurchaseRefusal(choice);
-    if (refusal) return send(res, 409, { error: 'archive_refused', ...refusal });
-    const id = randomUUID();
-    const amount = archiveAmountPerChunk(choice.days);
-    const purchase = {
-      id,
-      depth: choice.depth,
-      days: choice.days,
-      amountPerChunkPlur: amount.toString(),
-      costPlur: choice.costPlur,
-      label: choice.label === null ? null : choice.label.trim(),
-      batchId: `0x${hex(32)}`,
-      error: FUNDING_REFUSE ? 'The node refused the purchase, so nothing was spent.' : null,
-      startedBy: user.username,
-      startedAt: new Date().toISOString(),
-      requestedAt: Date.now(),
-      boughtAt: null,
-      failed: FUNDING_REFUSE,
-      settled: false,
-    };
-    archivePurchases.set(id, purchase);
-    return send(res, 202, archivePurchaseAnswer(purchase));
+    const asked = askArchiveStampPurchase(await readJson(req), user);
+    if (asked.refusal) return send(res, ...asked.refusal);
+    return send(res, 202, archivePurchaseAnswer(asked.purchase));
   }
 
   const purchaseMatch = /^\/api\/archive\/stamp-purchases\/([^/]+)$/.exec(path);
@@ -3770,37 +4724,9 @@ async function handle(req, res) {
   if (path === '/api/funding/stamp-operations' && method === 'POST') {
     if (!FUNDING_CONFIGURED) return send(res, 404, { error: 'not_found', path });
     const body = await readJson(req);
-    settleStampOperations();
-    if (openStampBulkId() !== null) {
-      return send(res, 409, { error: 'conflict', message: 'An earlier stamp bulk has not settled yet.' });
-    }
-    const asked = Array.isArray(body.items) ? body.items : [];
-    const refusal = stampRefusal(asked);
-    if (refusal) return send(res, 422, { error: 'stamp_refused', message: refusal });
-    const bulkId = randomUUID();
-    const requestedAt = Date.now();
-    const items = asked.map((item, index) => {
-      const node = fundingNodes.get(item.nodeId);
-      return {
-        requestId: randomUUID(),
-        index,
-        kind: item.kind,
-        nodeId: node.nodeId,
-        nodeLabel: node.label,
-        batchId: item.batchId,
-        days: item.kind === 'topup' ? item.days : null,
-        steps: item.kind === 'dilute' ? item.steps : null,
-        cost: item.kind === 'topup' ? topUpCost(item.days, nodeBatch(node, item.batchId).depth) : 0n,
-        state: FUNDING_REFUSE ? 'failed' : FUNDING_LOST ? 'unknown' : 'queued',
-        txHash: FUNDING_LOST ? `0x${hex(32)}` : null,
-        error: FUNDING_REFUSE ? STAMP_REFUSED : null,
-        watched: FUNDING_LOST,
-        requestedAt,
-      };
-    });
-    stampBulks.set(bulkId, items);
-    settleStampOperations();
-    return send(res, 202, { bulkId, items: items.map(stampItemAnswer) });
+    const asked = askStampOperations(Array.isArray(body.items) ? body.items : []);
+    if (asked.refusal) return send(res, ...asked.refusal);
+    return send(res, 202, { bulkId: asked.bulkId, items: stampBulks.get(asked.bulkId).map(stampItemAnswer) });
   }
 
   if (path === '/api/funding/chequebook-operations' && method === 'GET') {
@@ -3815,60 +4741,16 @@ async function handle(req, res) {
   // own answer to a check that failed: 409 funding_refused with its sentence.
   if (path === '/api/funding/chequebook-operations' && method === 'POST') {
     if (!FUNDING_CONFIGURED) return send(res, 404, { error: 'not_found', path });
-    const body = await readJson(req);
-    settleChequebookOperations();
-    if (openChequebookBulkId() !== null) return send(res, 409, { error: 'conflict' });
-    const refusal = chequebookRefusal(body);
-    if (refusal) return send(res, 409, { error: 'funding_refused', problem: 'chequebook', message: refusal });
-    const bulkId = randomUUID();
-    const requestedAt = Date.now();
-    const target = BigInt(body.targetPlur);
-    const items = body.items.map((item, index) => {
-      const node = fundingNodes.get(item.nodeId);
-      const move = chequebookMoveNow(target, BigInt(item.availablePlur), node.chequebook.availablePlur);
-      return {
-        requestId: randomUUID(),
-        index,
-        nodeId: node.nodeId,
-        nodeLabel: node.label,
-        direction: move.direction,
-        amount: move.amount,
-        target,
-        state: FUNDING_REFUSE ? 'failed' : FUNDING_LOST ? 'unknown' : 'queued',
-        txHash: FUNDING_LOST ? `0x${hex(32)}` : null,
-        error: FUNDING_REFUSE ? CHEQUEBOOK_REFUSED : null,
-        mined: false,
-        watched: FUNDING_LOST,
-        requestedAt,
-      };
-    });
-    chequebookBulks.set(bulkId, items);
-    settleChequebookOperations();
-    return send(res, 202, { bulkId, items: items.map(chequebookItemAnswer) });
+    const asked = askChequebookOperations(await readJson(req));
+    if (asked.refusal) return send(res, ...asked.refusal);
+    return send(res, 202, { bulkId: asked.bulkId, items: chequebookBulks.get(asked.bulkId).map(chequebookItemAnswer) });
   }
 
   if ((path === '/api/funding/pins' || path === '/api/funding/transfers') && method === 'POST') {
     if (!FUNDING_CONFIGURED) return send(res, 404, { error: 'not_found', path });
     const body = await readJson(req);
-    const lockedFor = Math.ceil(((fundingLockedUntil.get(user.id) ?? 0) - Date.now()) / 1000);
-    if (lockedFor > 0) {
-      return send(
-        res,
-        429,
-        { error: 'too_many_attempts', retryAfterSeconds: lockedFor },
-        { 'retry-after': String(lockedFor) },
-      );
-    }
-    if (passwords.get(user.id) !== body.password) {
-      const failed = (fundingFailures.get(user.id) ?? 0) + 1;
-      fundingFailures.set(user.id, failed);
-      if (failed >= LOCKOUT_FREE_ATTEMPTS) {
-        fundingFailures.delete(user.id);
-        fundingLockedUntil.set(user.id, Date.now() + LOCKOUT_SECONDS * 1000);
-      }
-      return send(res, 401, { error: 'invalid_credentials' });
-    }
-    fundingFailures.delete(user.id);
+    const wrongPassword = fundingPasswordRefusal(user, body.password);
+    if (wrongPassword) return send(res, ...wrongPassword);
 
     if (path === '/api/funding/pins') {
       const ids = Array.isArray(body.nodeIds) ? body.nodeIds : [];
@@ -3887,42 +4769,10 @@ async function handle(req, res) {
       return send(res, 409, { error: 'conflict', message: 'An earlier send has not settled yet.' });
     }
     const asked = Array.isArray(body.items) ? body.items : [];
-    const valid = asked.every(
-      (item) =>
-        fundingNodes.has(item?.nodeId) && ['xdai', 'xbzz'].includes(item.kind) && /^[1-9]\d*$/.test(item.amount),
-    );
-    if (asked.length === 0 || !valid) {
-      return send(res, 400, {
-        error: 'validation_error',
-        errors: ['items must name nodes, a kind and an amount in base units'],
-      });
-    }
-    const unpinned = asked.map((item) => fundingNodes.get(item.nodeId)).find((node) => pinOf(node) !== 'pinned');
-    if (unpinned) {
-      return send(res, 409, { error: 'node_not_pinned', message: `Confirm the address of ${unpinned.label} first.` });
-    }
-    const total = (kind) =>
-      asked.filter((item) => item.kind === kind).reduce((sum, item) => sum + BigInt(item.amount), 0n);
-    if (total('xdai') > fundingWallet.xdaiWei || total('xbzz') > fundingWallet.xbzzPlur) {
-      return send(res, 409, { error: 'insufficient_balance', message: 'That is more than the brand wallet holds.' });
-    }
-    fundingWallet.xdaiWei -= total('xdai');
-    fundingWallet.xbzzPlur -= total('xbzz');
-    const bulkId = randomUUID();
-    const items = asked.map((item) => ({
-      requestId: randomUUID(),
-      nodeId: item.nodeId,
-      kind: item.kind,
-      amount: BigInt(item.amount),
-      state: FUNDING_REFUSE ? 'failed' : FUNDING_LOST ? 'unknown' : 'submitted',
-      txHash: `0x${hex(32)}`,
-      blockNumber: null,
-      error: FUNDING_REFUSE ? FUNDING_REFUSED_AT_RELAY : null,
-      watched: FUNDING_REFUSE || FUNDING_LOST,
-      sentAt: Date.now(),
-    }));
-    fundingBulks.set(bulkId, items);
-    return send(res, 202, { bulkId, items: items.map(fundingItemAnswer) });
+    const refusal = fundingSendRefusal(asked);
+    if (refusal) return send(res, ...refusal);
+    const bulkId = newFundingSend(asked);
+    return send(res, 202, { bulkId, items: fundingBulks.get(bulkId).map(fundingItemAnswer) });
   }
 
   // No manager pushes into the mock, so its stages are fixed and it has no
