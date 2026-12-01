@@ -621,6 +621,8 @@ describe('applying', () => {
     tick('rung-720p');
     tick('rung-1080p');
     const dialog = await openRun('Bring 2 chequebooks to 2 xBZZ?');
+    // With nothing to fund, the wizard's title is the moves alone, counting only the chequebooks that move.
+    expect(dialog.getByRole('heading', { name: 'Apply 2 chequebook moves' })).toBeInTheDocument();
     const asked = within(dialog.getByRole('table', { name: 'Chequebook operations to ask for' }));
     expect(asked.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
       'Node',
@@ -985,9 +987,25 @@ describe('the funding wizard, from the Chequebooks tab', () => {
     fireEvent.click(startWizard());
 
     expect(onWizard).toHaveBeenCalledTimes(1);
-    expect(onWizard.mock.calls[0]?.[0].action).toBe('Apply');
     expect(onWizard.mock.calls[0]?.[0].needs.size).toBe(0);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('names the moves in full, counting only the chequebooks that move', async () => {
+    serve(() => makeChequebookView());
+    const onWizard = await openChequebooksAlone();
+    typeTarget('2');
+    tick('stage-1-uploader');
+    fireEvent.click(startWizard());
+    // A deposit, a withdrawal, and a chequebook already at the target, which is left as it is.
+    tick('rung-720p');
+    tick('rung-1080p');
+    fireEvent.click(startWizard());
+
+    expect(onWizard.mock.calls.map(([request]) => request.action)).toEqual([
+      'Apply 1 chequebook move',
+      'Apply 2 chequebook moves',
+    ]);
   });
 
   it('opens from Start Wizard while funding is all that is missing, with exactly what the deposit lacks', async () => {
@@ -999,7 +1017,7 @@ describe('the funding wizard, from the Chequebooks tab', () => {
 
     expect(onWizard).toHaveBeenCalledTimes(1);
     const request = onWizard.mock.calls[0]?.[0];
-    expect(request?.action).toBe('Apply');
+    expect(request?.action).toBe('Apply 1 chequebook move');
     // A deposit takes no price margin: 0.5004 xBZZ short, rounded up.
     expect([...(request?.needs.keys() ?? [])]).toEqual(['stage-1:bee']);
     expect(request?.needs.get('stage-1:bee')).toMatchObject({ fundPlur: xbzz('0.501'), noGas: false });

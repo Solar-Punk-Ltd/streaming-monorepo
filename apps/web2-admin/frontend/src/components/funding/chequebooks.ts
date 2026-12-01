@@ -366,6 +366,11 @@ export function chequebookCount(count: number): string {
   return `${count} chequebook${count === 1 ? '' : 's'}`;
 }
 
+/** `1 chequebook move`, `3 chequebook moves`. */
+export function chequebookMoveCount(count: number): string {
+  return `${count} chequebook move${count === 1 ? '' : 's'}`;
+}
+
 /** `1 deposit`, `2 deposits`. */
 export function depositCount(count: number): string {
   return `${count} deposit${count === 1 ? '' : 's'}`;
