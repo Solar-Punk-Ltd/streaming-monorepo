@@ -1,0 +1,663 @@
+/**
+ * The funding wizard of a run, drawn from the run as the runs' context answers it: the steps a run stands at, the
+ * actions it offers at each, the send behind the acting user's password, and the operation's confirm step read afresh
+ * and asked for through the run, for each kind of run, the archive panel's among them. Over a fake runs context and a
+ * fetch that answers the funding view, the archive stamps and the archive.
+ */
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  ArchiveBuyTerms,
+  ArchiveJobSummary,
+  FundingRun,
+  FundingRunNeed,
+} from '@streaming-monorepo/web2-admin-common';
+
+import { ArchiveProvider } from '../components/archive/ArchiveProvider';
+import {
+  ACTION_LABELS,
+  CLOSE_ANY_TIME,
+  FundingRunWizard,
+  NODE_UNREAD,
+  NOT_NEEDED,
+  RUN_DONE,
+  RUN_FRESH,
+  RUN_SENDING,
+  RUN_STEPS,
+  runWizardTitle,
+  SLOW_ARRIVAL,
+  startedLine,
+  underWayLine,
+  WAITS_FOR_SEND,
+} from '../components/funding/FundingRunWizard';
+import {
+  FundingRunsContext,
+  NO_FUNDING_RUNS,
+  type FundingRunsContextValue,
+} from '../components/funding/fundingRunSeams';
+import { CHOICE_NOT_LISTED, JOB_GONE, WAITS_FOR_STAMPS } from '../components/funding/RunOperations';
+import { ApiError } from '../http';
+import {
+  BATCH,
+  makeArchivePurchase,
+  makeArchiveStamps,
+  makeChequebookView,
+  makeItem,
+  makeStampItem,
+  makeStampView,
+  WALLET,
+  xbzz,
+} from './fundingFixtures';
+import { jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
+
+const RUN_ID = '5e4d3c2b-1a09-4f8e-9d7c-6b5a4e3d2c1b';
+const BULK = '3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a9f';
+const STAMP_BULK = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const JOB_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+const TITLE = 'Top up 1 batch';
+const ASKED_AT = '2026-12-01T10:05:00.000Z';
+
+type View = ReturnType<typeof makeStampView>;
+type Wizard = ReturnType<typeof within>;
+
+/** The catalogue node, which pays for its batch's top-up, short of 1.5 xBZZ. */
+const NEED: FundingRunNeed = {
+  nodeId: 'catalogue:bee',
+  nodeLabel: 'catalogue-node',
+  fundPlur: xbzz('1.5'),
+  noGas: false,
+  targetXbzzPlur: xbzz('6.5'),
+};
+
+/** A top-up of the catalogue batch for 30 days, which another user started, at What's needed with Send free. */
+function makeRun(over: Partial<FundingRun> = {}): FundingRun {
+  return {
+    id: RUN_ID,
+    kind: 'stamps',
+    title: TITLE,
+    choice: {
+      kind: 'stamps',
+      operation: 'topup',
+      days: 30,
+      batches: [{ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }],
+    },
+    state: 'open',
+    step: 'needs',
+    waitingFor: null,
+    needs: [NEED],
+    missing: [{ nodeId: NEED.nodeId, fundPlur: NEED.fundPlur, noGas: false }],
+    unread: false,
+    readError: null,
+    sends: [],
+    slow: false,
+    operation: null,
+    holds: [{ kind: 'batch', key: BATCH.catalogue }],
+    failure: null,
+    events: [],
+    startedBy: 'other-operator',
+    startedByYou: false,
+    startedAt: '2026-12-01T10:00:00.000Z',
+    finishedAt: null,
+    actions: ['send', 'cancel'],
+    ...over,
+  };
+}
+
+/** The run's send of 1.5 xBZZ to the catalogue node, settled or not. */
+function sendOf(settled: boolean): FundingRun['sends'][number] {
+  return {
+    bulkId: BULK,
+    sentBy: 'other-operator',
+    sentAt: '2026-12-01T10:01:00.000Z',
+    items: [
+      makeItem({
+        requestId: 'r-1',
+        nodeId: 'catalogue:bee',
+        kind: 'xbzz',
+        amount: xbzz('1.5'),
+        state: settled ? 'confirmed' : 'submitted',
+        settled,
+      }),
+    ],
+  };
+}
+
+/** A run with nothing to fund at its confirm step: no needs, no send. */
+function atConfirm(over: Partial<FundingRun> = {}): FundingRun {
+  return makeRun({ step: 'confirm', needs: [], missing: [], actions: ['operation', 'needs', 'cancel'], ...over });
+}
+
+/** The run's operation once asked for, with its record. */
+function asked(record: NonNullable<FundingRun['operation']>['record']): FundingRun['operation'] {
+  return { askedBy: 'other-operator', askedAt: ASKED_AT, record };
+}
+
+/** The funding view, the archive stamps and the archive, as the run's steps read them. */
+function serve({
+  view = () => makeStampView(),
+  archive = () => null,
+}: {
+  view?: () => View;
+  archive?: () => ArchiveJobSummary | null;
+} = {}) {
+  return mockFetch([
+    { path: '/api/funding', respond: () => jsonOk(view()) },
+    { path: '/api/archive/stamps', respond: () => jsonOk(makeArchiveStamps()) },
+    { path: '/api/archive', respond: () => jsonOk({ archive: archive() }) },
+    { path: `/api/funding/transfers/${BULK}`, respond: () => jsonOk({ items: sendOf(true).items }) },
+    { path: `/api/funding/stamp-operations/${STAMP_BULK}`, respond: () => jsonOk({ items: [makeStampItem()] }) },
+  ]);
+}
+
+/** Draws the wizard of `run` under a fake runs context, whose steps are spies. */
+function drawWizard(run: FundingRun, over: Partial<FundingRunsContextValue> = {}) {
+  const context: FundingRunsContextValue = {
+    ...NO_FUNDING_RUNS,
+    runs: [run],
+    openRunId: run.id,
+    refresh: vi.fn(async () => undefined),
+    fixNeeds: vi.fn(async () => undefined),
+    send: vi.fn(async () => undefined),
+    ask: vi.fn(async () => undefined),
+    act: vi.fn(async () => undefined),
+    ...over,
+  };
+  const onClose = vi.fn();
+  const rendered = renderWithProviders(
+    <ArchiveProvider>
+      <FundingRunsContext.Provider value={context}>
+        <FundingRunWizard run={run} onClose={onClose} />
+      </FundingRunsContext.Provider>
+    </ArchiveProvider>,
+  );
+  const wizard = within(screen.getByRole('dialog', { name: runWizardTitle(run) }));
+  return { context, onClose, wizard, unmount: rendered.unmount };
+}
+
+/** The step the stepper marks as the one under way. */
+const activeStepLabel = () => document.querySelector('.MuiStepLabel-label.Mui-active')?.textContent ?? null;
+
+/** The labels of the run's own actions offered, in order. */
+const actionButtons = (wizard: Wizard) =>
+  Object.values(ACTION_LABELS).filter((label) => wizard.queryByRole('button', { name: label }) !== null);
+
+describe('The funding run wizard: the steps', () => {
+  it("draws What's needed from the run: who started it, what each node is sent, Send, and Cancel run", async () => {
+    serve();
+    const { wizard } = drawWizard(makeRun());
+
+    expect(wizard.getByText(`Fund the nodes for “${TITLE}”`)).toBeInTheDocument();
+    expect(wizard.getByText('Started by other-operator.')).toBeInTheDocument();
+    expect(startedLine(makeRun({ startedByYou: true }))).toBe('Started by you.');
+    expect(activeStepLabel()).toBe(RUN_STEPS[0]);
+    const needs = within(wizard.getByRole('table', { name: 'What the nodes need' }));
+    expect(needs.getByRole('row', { name: /catalogue-node 1\.5 xBZZ/ })).toBeInTheDocument();
+    expect(await wizard.findByText('In all: 1.5 xBZZ and 0 xDAI, from the brand wallet.')).toBeInTheDocument();
+    expect(wizard.getByRole('button', { name: 'Send' })).toBeEnabled();
+    expect(actionButtons(wizard)).toEqual(['Cancel run']);
+  });
+
+  it('offers no Send while another send holds the brand wallet, or a node is unread, and says why', async () => {
+    serve();
+    const { wizard } = drawWizard(makeRun({ waitingFor: 'send', unread: true, actions: ['cancel'] }));
+
+    expect(await wizard.findByText(WAITS_FOR_SEND)).toBeInTheDocument();
+    expect(wizard.getByText(NODE_UNREAD)).toBeInTheDocument();
+    expect(wizard.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+  });
+
+  it('says the brand wallet is short, and offers Check again in place of Send', async () => {
+    const wallet = { address: WALLET, xdaiWei: '1500000000000000000', xbzzPlur: xbzz('1') };
+    serve({ view: () => makeStampView({ wallet }) });
+    const { wizard } = drawWizard(makeRun());
+
+    expect(
+      await wizard.findByText(/The brand wallet holds 1 xBZZ, 0\.5 xBZZ short of the 1\.5 xBZZ to send\./),
+    ).toBeInTheDocument();
+    expect(wizard.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+    expect(wizard.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+  });
+
+  it('follows the send with a spinner, offers no action, and closes at any time', () => {
+    serve();
+    const { wizard, onClose } = drawWizard(makeRun({ step: 'sending', sends: [sendOf(false)], actions: [] }));
+
+    expect(activeStepLabel()).toBe(RUN_STEPS[1]);
+    expect(wizard.getByLabelText('Send under way')).toBeInTheDocument();
+    expect(wizard.getByText(RUN_SENDING)).toBeInTheDocument();
+    expect(wizard.getByText(CLOSE_ANY_TIME)).toBeInTheDocument();
+    expect(wizard.getByRole('table', { name: 'Transfers sent' })).toBeInTheDocument();
+    expect(actionButtons(wizard)).toEqual([]);
+
+    const close = wizard.getByRole('button', { name: 'close the dialog' });
+    expect(close).toBeEnabled();
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('says a slow arrival, offers Send what is still missing with the difference, and End run', async () => {
+    serve();
+    const run = makeRun({
+      step: 'arriving',
+      slow: true,
+      sends: [sendOf(true)],
+      missing: [{ nodeId: 'catalogue:bee', fundPlur: xbzz('0.4'), noGas: false }],
+      actions: ['send', 'end'],
+    });
+    const { wizard, context } = drawWizard(run);
+
+    expect(activeStepLabel()).toBe(RUN_STEPS[2]);
+    expect(wizard.getByText(SLOW_ARRIVAL)).toBeInTheDocument();
+    expect(actionButtons(wizard)).toEqual(['End run']);
+    fireEvent.click(await wizard.findByRole('button', { name: 'Send what is still missing' }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Send 1 transfer from the brand wallet?' }));
+    expect(dialog.getByRole('row', { name: /catalogue-node 0\.4 xBZZ/ })).toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText('Your password'), { target: { value: 'secret' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(context.send).toHaveBeenCalledWith(RUN_ID, 'secret'));
+    await waitForPageHandedBack();
+
+    fireEvent.click(wizard.getByRole('button', { name: 'End run' }));
+    await waitFor(() => expect(context.act).toHaveBeenCalledWith(RUN_ID, 'end'));
+  });
+
+  it('opens at Run with nothing to fund: the operation alone as its title, and the first three steps not needed', async () => {
+    serve();
+    const { wizard } = drawWizard(atConfirm());
+
+    expect(wizard.getByText(TITLE)).toBeInTheDocument();
+    expect(wizard.getAllByText(NOT_NEEDED)).toHaveLength(3);
+    expect(activeStepLabel()).toBe(RUN_STEPS[3]);
+    expect(wizard.getByText(RUN_FRESH)).toBeInTheDocument();
+    expect(await wizard.findByRole('heading', { name: 'Top up 1 batch?' })).toBeInTheDocument();
+    expect(actionButtons(wizard)).toEqual(['Cancel run']);
+  });
+
+  it('shows the operation under way with a spinner and no action', () => {
+    serve();
+    const record = { kind: 'stamps' as const, bulkId: STAMP_BULK, items: [makeStampItem()] };
+    const { wizard } = drawWizard(atConfirm({ step: 'running', operation: asked(record), actions: [] }));
+
+    expect(wizard.getByLabelText('Run under way')).toBeInTheDocument();
+    expect(wizard.getByText(underWayLine(TITLE))).toBeInTheDocument();
+    expect(wizard.getByRole('table', { name: 'Stamp operations sent' })).toBeInTheDocument();
+    expect(actionButtons(wizard)).toEqual([]);
+  });
+
+  it('shows a done run with its results and Dismiss, which takes it off the list and closes the wizard', async () => {
+    serve();
+    const record = {
+      kind: 'stamps' as const,
+      bulkId: STAMP_BULK,
+      items: [makeStampItem({ state: 'confirmed', settled: true })],
+    };
+    const { wizard, context, onClose } = drawWizard(
+      atConfirm({ step: 'done', state: 'done', operation: asked(record), holds: [], actions: ['dismiss'] }),
+    );
+
+    expect(wizard.getByText(RUN_DONE)).toBeInTheDocument();
+    expect(wizard.getByRole('table', { name: 'Stamp operations sent' })).toBeInTheDocument();
+    expect(wizard.queryByText(CLOSE_ANY_TIME)).not.toBeInTheDocument();
+    expect(actionButtons(wizard)).toEqual(['Dismiss']);
+    fireEvent.click(wizard.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(context.act).toHaveBeenCalledWith(RUN_ID, 'dismiss'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a run ended after its send as failed, with why and the transfers', () => {
+    serve();
+    const failure = 'Ended by other-operator before the operation was asked for. What was sent stays on the nodes.';
+    const { wizard } = drawWizard(
+      makeRun({ step: 'done', state: 'failed', failure, sends: [sendOf(true)], holds: [], actions: ['dismiss'] }),
+    );
+
+    expect(wizard.getByText(failure)).toBeInTheDocument();
+    expect(wizard.getByRole('table', { name: 'Transfers sent' })).toBeInTheDocument();
+    expect(actionButtons(wizard)).toEqual(['Dismiss']);
+  });
+
+  it('cancels the run and closes, and says an action the admin refuses', async () => {
+    serve();
+    const act = vi
+      .fn<FundingRunsContextValue['act']>()
+      .mockRejectedValueOnce(new Error('The run moved on: it cannot be cancelled now.'))
+      .mockResolvedValueOnce(undefined);
+    const { wizard, onClose } = drawWizard(makeRun(), { act });
+
+    fireEvent.click(wizard.getByRole('button', { name: 'Cancel run' }));
+    expect(await wizard.findByText('The run moved on: it cannot be cancelled now.')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(wizard.getByRole('button', { name: 'Cancel run' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(act).toHaveBeenLastCalledWith(RUN_ID, 'cancel');
+  });
+});
+
+describe("The funding run wizard: a send's password", () => {
+  async function openSend(send: FundingRunsContextValue['send']) {
+    serve();
+    const { wizard } = drawWizard(makeRun(), { send });
+    fireEvent.click(await wizard.findByRole('button', { name: 'Send' }));
+    return within(await screen.findByRole('dialog', { name: 'Send 1 transfer from the brand wallet?' }));
+  }
+
+  it('sends with the password of the user who presses Send, and the transfers the admin makes', async () => {
+    const send = vi.fn<FundingRunsContextValue['send']>(async () => undefined);
+    const dialog = await openSend(send);
+
+    expect(dialog.getByRole('row', { name: /catalogue-node 1\.5 xBZZ/ })).toBeInTheDocument();
+    expect(dialog.getByText('In all: 0 xDAI and 1.5 xBZZ.')).toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText('Your password'), { target: { value: 'secret' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => expect(send).toHaveBeenCalledWith(RUN_ID, 'secret'));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Send 1 transfer from the brand wallet?' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('says a wrong password and empties the field for another try', async () => {
+    const send = vi
+      .fn<FundingRunsContextValue['send']>()
+      .mockRejectedValueOnce(new ApiError('The password is not right.', 'invalid_credentials', 401));
+    const dialog = await openSend(send);
+
+    const field = dialog.getByLabelText('Your password');
+    fireEvent.change(field, { target: { value: 'wrong' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Send' }));
+
+    expect(await dialog.findByText('The password is not right.')).toBeInTheDocument();
+    expect(field).toHaveValue('');
+    expect(dialog.getByRole('button', { name: 'Send' })).toBeDisabled();
+  });
+
+  it('says too many tries and keeps the field', async () => {
+    const send = vi
+      .fn<FundingRunsContextValue['send']>()
+      .mockRejectedValueOnce(new ApiError('Too many tries. Try again in 15 minutes.', 'too_many_attempts', 429));
+    const dialog = await openSend(send);
+
+    const field = dialog.getByLabelText('Your password');
+    fireEvent.change(field, { target: { value: 'secret' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Send' }));
+
+    expect(await dialog.findByText('Too many tries. Try again in 15 minutes.')).toBeInTheDocument();
+    expect(field).toHaveValue('secret');
+  });
+});
+
+describe('The funding run wizard: each operation at Run', () => {
+  it("asks for a top-up through the run, with the batches and days it chose, and says the operation's refusal", async () => {
+    serve();
+    const refusal = 'Earlier stamp operations are still settling; check them again or wait.';
+    const ask = vi
+      .fn<FundingRunsContextValue['ask']>()
+      .mockRejectedValueOnce(new Error(refusal))
+      .mockResolvedValueOnce(undefined);
+    const { wizard } = drawWizard(atConfirm(), { ask });
+
+    fireEvent.click(await wizard.findByRole('button', { name: 'Top up' }));
+    expect(await wizard.findByText(refusal)).toBeInTheDocument();
+    fireEvent.click(await wizard.findByRole('button', { name: 'Top up' }));
+
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(ask.mock.calls[1]![0]).toBe(RUN_ID);
+    // What the run chose, with the depth and the price the confirm step read.
+    expect(ask.mock.calls[1]![1]).toEqual({
+      kind: 'stamps',
+      request: {
+        items: [
+          {
+            kind: 'topup',
+            nodeId: 'catalogue:bee',
+            batchId: BATCH.catalogue,
+            days: 30,
+            expectedDepth: 20,
+            pricePerChunkPerBlockPlur: '24000',
+          },
+        ],
+      },
+    });
+  });
+
+  it('keeps the confirm off while another stamp operation holds the run up, and says so', async () => {
+    serve();
+    const { wizard, context } = drawWizard(atConfirm({ waitingFor: 'operation', actions: ['needs', 'cancel'] }));
+
+    expect(await wizard.findByText(WAITS_FOR_STAMPS)).toBeInTheDocument();
+    const topUp = await wizard.findByRole('button', { name: 'Top up' });
+    expect(topUp).toBeDisabled();
+    fireEvent.click(topUp);
+    expect(context.ask).not.toHaveBeenCalled();
+  });
+
+  it('fixes the needs afresh once the node is short again at the fresh price, and asks for nothing', async () => {
+    const base = makeStampView();
+    serve({ view: () => ({ ...base, catalogue: base.catalogue && { ...base.catalogue, xbzzPlur: '0' } }) });
+    const { wizard, context } = drawWizard(atConfirm());
+
+    await waitFor(() => expect(context.fixNeeds).toHaveBeenCalledTimes(1));
+    const [runId, needs] = vi.mocked(context.fixNeeds).mock.calls[0]!;
+    expect(runId).toBe(RUN_ID);
+    expect(needs).toEqual([{ nodeId: 'catalogue:bee', fundPlur: expect.any(String), noGas: false }]);
+    expect(wizard.queryByRole('button', { name: 'Top up' })).not.toBeInTheDocument();
+    expect(context.ask).not.toHaveBeenCalled();
+  });
+
+  it('says a batch the run chose that the nodes read now no longer list, and asks for nothing', async () => {
+    serve();
+    const run = atConfirm({
+      choice: {
+        kind: 'stamps',
+        operation: 'topup',
+        days: 30,
+        batches: [
+          { nodeId: 'catalogue:bee', batchId: BATCH.catalogue },
+          { nodeId: 'stage-1:bee', batchId: `0x${'99'.repeat(32)}` },
+        ],
+      },
+    });
+    const { wizard, context } = drawWizard(run);
+
+    expect(await wizard.findByText(CHOICE_NOT_LISTED)).toBeInTheDocument();
+    fireEvent.click(await wizard.findByRole('button', { name: 'Top up' }));
+    expect(context.ask).not.toHaveBeenCalled();
+  });
+
+  it('asks for chequebook moves through the run, to the target it chose', async () => {
+    serve({ view: () => makeChequebookView() });
+    const run = atConfirm({
+      kind: 'chequebooks',
+      title: 'Apply to 1 chequebook',
+      choice: { kind: 'chequebooks', targetPlur: xbzz('2'), nodeIds: ['stage-1:bee'] },
+      holds: [{ kind: 'chequebook', key: 'stage-1:bee' }],
+    });
+    const { wizard, context } = drawWizard(run);
+
+    fireEvent.click(await wizard.findByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(context.ask).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(context.ask).mock.calls[0]![1]).toMatchObject({
+      kind: 'chequebooks',
+      request: { targetPlur: xbzz('2'), items: [expect.objectContaining({ nodeId: 'stage-1:bee' })] },
+    });
+  });
+
+  it("asks for Buy new's batch through the run, priced afresh, naming the batch its row replaces now", async () => {
+    const base = makeStampView();
+    const view: View = {
+      ...base,
+      stages: base.stages.map((stage) => ({
+        ...stage,
+        nodes: stage.nodes.map((node) =>
+          node.nodeId === 'stage-1:720p'
+            ? { ...node, xbzzPlur: xbzz('100'), replacement: { depth: 20, immutable: false } }
+            : node,
+        ),
+      })),
+    };
+    serve({ view: () => view });
+    const run = atConfirm({
+      kind: 'batch_purchase',
+      title: 'Buy a new batch for rung-720p',
+      choice: {
+        kind: 'batch_purchase',
+        purpose: 'rung',
+        nodeId: 'stage-1:720p',
+        depth: 20,
+        immutable: false,
+        days: 30,
+      },
+      holds: [{ kind: 'row', key: 'stage-1:720p' }],
+    });
+    const { wizard, context } = drawWizard(run);
+
+    expect(await wizard.findByRole('heading', { name: 'Buy this batch?' })).toBeInTheDocument();
+    fireEvent.click(wizard.getByRole('button', { name: /^Buy for/ }));
+    await waitFor(() => expect(context.ask).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(context.ask).mock.calls[0]![1]).toMatchObject({
+      kind: 'batch_purchase',
+      request: {
+        purpose: 'rung',
+        nodeId: 'stage-1:720p',
+        depth: 20,
+        immutable: false,
+        days: 30,
+        replacesBatchId: BATCH.expired,
+      },
+    });
+  });
+
+  it('asks for an archive stamp through the run, and shows its purchase once asked for', async () => {
+    serve();
+    const run = atConfirm({
+      kind: 'archive_stamp',
+      title: 'Buy an archive stamp',
+      choice: { kind: 'archive_stamp', depth: 20, days: 30, label: 'Spring' },
+      holds: [],
+    });
+    const first = drawWizard(run);
+
+    expect(await first.wizard.findByRole('heading', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
+    fireEvent.click(first.wizard.getByRole('button', { name: /^Buy for/ }));
+    await waitFor(() => expect(first.context.ask).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(first.context.ask).mock.calls[0]![1]).toEqual({
+      kind: 'archive_stamp',
+      request: { depth: 20, days: 30, label: 'Spring', costPlur: expect.any(String) },
+    });
+    first.unmount();
+
+    const record = { kind: 'archive_stamp' as const, purchase: makeArchivePurchase() };
+    const { wizard } = drawWizard({ ...run, step: 'running', operation: asked(record), actions: [] });
+    expect(wizard.getByText(/^Being bought: depth 20 “Spring”/)).toBeInTheDocument();
+    expect(wizard.getByText('The catalogue node pays once its transaction is mined.')).toBeInTheDocument();
+  });
+});
+
+describe("The funding run wizard: the archive panel's new stamp", () => {
+  /** The archive's buy terms: a wallet of 50 xBZZ, which holds what the stamp costs. */
+  const TERMS: ArchiveBuyTerms = {
+    postage: { pricePerChunkPerBlockPlur: '24000', blockSeconds: 5, minimumValidityBlocks: 17280 },
+    walletXbzzPlur: '500000000000000000',
+    walletXdaiWei: '1000000000000000000',
+    defaultDays: 30,
+    minimumDays: 2,
+  };
+
+  /** An archive that waits for its stamp to be bought, on its proposal. */
+  function makeJob(over: Partial<ArchiveJobSummary> = {}): ArchiveJobSummary {
+    return {
+      id: JOB_ID,
+      streamId: '0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e',
+      streamTitle: 'Opening keynote',
+      state: 'awaiting_purchase',
+      pauseReason: null,
+      pauseMessage: null,
+      pausedAt: null,
+      holdsPlace: false,
+      target: { kind: 'purchase', purchase: null },
+      proposal: {
+        chunkCount: 544_000,
+        depth: 22,
+        days: 30,
+        costPlur: '100663296000000000',
+        shortfallPlur: null,
+        terms: TERMS,
+      },
+      items: [],
+      chunksTotal: 544_000,
+      chunksCopied: 0,
+      bytesCopied: 0,
+      chunksPerSecond: null,
+      secondsLeft: null,
+      bzzEstimateLowPlur: null,
+      bzzEstimateHighPlur: null,
+      chequebookAvailablePlur: null,
+      bzzSpentPlur: null,
+      startedBy: 'other-operator',
+      startedByYou: false,
+      startedAt: '2026-12-01T09:00:00.000Z',
+      finishedAt: null,
+      dismissed: false,
+      actions: ['use_stamp', 'cancel'],
+      ...over,
+    };
+  }
+
+  const jobRun = (over: Partial<FundingRun> = {}) =>
+    atConfirm({
+      kind: 'archive_job',
+      title: 'Buy an archive stamp',
+      choice: { kind: 'archive_job', jobId: JOB_ID, depth: 22, days: 30, label: 'Keynotes' },
+      holds: [{ kind: 'archive_job', key: JOB_ID }],
+      ...over,
+    });
+
+  it("prices the stamp afresh from the archive's proposal and asks for its purchase through the run", async () => {
+    serve({ archive: () => makeJob() });
+    const { wizard, context } = drawWizard(jobRun());
+
+    expect(await wizard.findByRole('heading', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
+    expect(wizard.getByText(/labelled “Keynotes”/)).toBeInTheDocument();
+    fireEvent.click(wizard.getByRole('button', { name: 'Buy for 5.218 xBZZ' }));
+    await waitFor(() => expect(context.ask).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(context.ask).mock.calls[0]![1]).toEqual({
+      kind: 'archive_job',
+      request: { depth: 22, days: 30, label: 'Keynotes', costPlur: expect.any(String) },
+    });
+  });
+
+  it("keeps the confirm off while another archive stamp's purchase holds the run up", async () => {
+    serve({ archive: () => makeJob() });
+    const { wizard, context } = drawWizard(jobRun({ waitingFor: 'operation', actions: ['needs', 'cancel'] }));
+
+    const buy = await wizard.findByRole('button', { name: 'Buy for 5.218 xBZZ' });
+    expect(buy).toBeDisabled();
+    expect(wizard.getByText(/^Waits for another archive stamp's purchase/)).toBeInTheDocument();
+    fireEvent.click(buy);
+    expect(context.ask).not.toHaveBeenCalled();
+  });
+
+  it('shows the purchase the archive follows, and says an archive that holds no purchase any more', () => {
+    serve({ archive: () => null });
+    const purchase = makeArchivePurchase({ depth: 22, label: 'Keynotes' });
+    const record = { kind: 'archive_job' as const, jobId: JOB_ID, purchase };
+    const first = drawWizard(jobRun({ step: 'running', operation: asked(record), actions: [] }));
+    expect(first.wizard.getByText(/^Being bought: depth 22 “Keynotes”/)).toBeInTheDocument();
+    first.unmount();
+
+    const { wizard } = drawWizard(
+      jobRun({
+        step: 'done',
+        state: 'failed',
+        failure: null,
+        operation: asked({ ...record, purchase: null }),
+        holds: [],
+        actions: ['dismiss'],
+      }),
+    );
+    expect(wizard.getByText(JOB_GONE)).toBeInTheDocument();
+    expect(wizard.getByText('The run failed.')).toBeInTheDocument();
+  });
+});
