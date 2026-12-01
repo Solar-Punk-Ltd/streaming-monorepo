@@ -672,6 +672,62 @@ describe('ExportService', () => {
     assert.deepEqual(await folderNames(), [started.id]);
   });
 
+  it('refuses to start while an upload holds the place, and says which', async () => {
+    const stream = recordedLadder();
+    const holding =
+      'The upload of "Trailer" is receiving its file, started by other-operator. One upload, export or archive runs at a time.';
+    service = makeService({ imports: { importHoldingPlace: async () => holding } });
+    await assert.rejects(service.start(TEST_OPERATOR, stream.id, '1080p'), { problem: 'busy', message: holding });
+    assert.equal((await service.optionsFor(stream.id, null)).refusal?.message, holding);
+    assert.equal(await store.get(), null);
+  });
+
+  it('keeps the upload’s buffer at boot, at its next look and when a start replaces the kept export', async () => {
+    const upload = 'c0ffee00-0000-4000-8000-000000000001';
+    store.importId = upload;
+    await mkdir(path.join(dir, upload));
+    await writeFile(path.join(dir, upload, 'upload'), 'the file so far');
+
+    await service.boot();
+    assert.deepEqual(await folderNames(), [upload]);
+
+    const stream = recordedLadder();
+    const first = await service.start(TEST_OPERATOR, stream.id, '1080p');
+    await service.settled();
+    const second = await service.start(TEST_OPERATOR, stream.id, '720p');
+    await service.settled();
+    assert.deepEqual(await folderNames(), [second.id, upload].sort());
+    assert.notEqual(first.id, second.id);
+
+    await store.remove(second.id);
+    await service.tick();
+    assert.deepEqual(await folderNames(), [upload]);
+  });
+
+  it('counts no upload’s buffer as free room', async () => {
+    const stream = recordedLadder();
+    // As in the test above, the export needs about 10 MB, and 9 MB are free above the share kept.
+    service = makeService({ keepFreeFraction: undefined });
+    total = 20_000_000;
+    free = 11_000_000;
+    const upload = 'c0ffee00-0000-4000-8000-000000000001';
+    store.importId = upload;
+    await mkdir(path.join(dir, upload));
+    await writeFile(path.join(dir, upload, 'upload'), Buffer.alloc(2_000_000));
+
+    await assert.rejects(service.start(TEST_OPERATOR, stream.id, '1080p'), { problem: 'disk' });
+    assert.deepEqual(await folderNames(), [upload]);
+  });
+
+  it('says whether a finished export’s file is kept, which an upload’s start deletes', async () => {
+    assert.equal(await service.keptExport(), false);
+    const stream = recordedLadder();
+    await service.start(TEST_OPERATOR, stream.id, '1080p');
+    assert.equal(await service.keptExport(), false, 'not while it runs');
+    await service.settled();
+    assert.equal(await service.keptExport(), true);
+  });
+
   it('carries on at boot with an export the last process left reading', async () => {
     const stream = recordedLadder();
     let open!: () => void;

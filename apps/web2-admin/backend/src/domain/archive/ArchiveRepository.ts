@@ -6,7 +6,7 @@ import type {
 } from '@streaming-monorepo/web2-admin-common';
 import type { Pool, PoolClient } from 'pg';
 
-import { EXPORT_HOLDS_PLACE_SQL, TAKE_JOB_PLACE_LOCK_SQL } from '../jobPlace.js';
+import { EXPORT_HOLDS_PLACE_SQL, IMPORT_HOLDS_PLACE_SQL, TAKE_JOB_PLACE_LOCK_SQL } from '../jobPlace.js';
 
 /** A row of `archive_jobs` (migration 028). There is at most one. */
 export interface ArchiveJobRow {
@@ -227,7 +227,7 @@ export interface PurchaseChange {
 }
 
 /** What starting or taking the place again found holding it instead. */
-export type PlaceRefusal = 'export' | 'archive';
+export type PlaceRefusal = 'export' | 'import' | 'archive';
 
 /** The slice of the database the archive uses; a fake stands in, in the unit tests. */
 export interface ArchiveStore {
@@ -468,6 +468,7 @@ export class ArchiveRepository implements ArchiveStore {
       return await inTransaction(this.pool, async (client) => {
         await client.query(TAKE_JOB_PLACE_LOCK_SQL);
         if ((await client.query(EXPORT_HOLDS_PLACE_SQL)).rowCount) return { refused: 'export' as const };
+        if ((await client.query(IMPORT_HOLDS_PLACE_SQL)).rowCount) return { refused: 'import' as const };
         const held = await client.query<{ state: ArchiveJobState }>('SELECT state FROM archive_jobs FOR UPDATE');
         if (held.rows.some((row) => row.state !== 'done')) return { refused: 'archive' as const };
         await client.query(`DELETE FROM archive_jobs WHERE state = 'done'`);
@@ -513,6 +514,7 @@ export class ArchiveRepository implements ArchiveStore {
     return inTransaction(this.pool, async (client) => {
       await client.query(TAKE_JOB_PLACE_LOCK_SQL);
       if ((await client.query(EXPORT_HOLDS_PLACE_SQL)).rowCount) return { refused: 'export' as const };
+      if ((await client.query(IMPORT_HOLDS_PLACE_SQL)).rowCount) return { refused: 'import' as const };
       const { sets, values } = jobSets(change);
       const result = await client.query<ArchiveJobRow>(
         `UPDATE archive_jobs SET ${sets.join(', ')} WHERE id = $1 AND state = ANY($2::text[]) RETURNING *`,
