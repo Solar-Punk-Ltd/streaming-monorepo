@@ -18,15 +18,19 @@ export interface WizardRunProps {
 }
 
 /**
- * What opens the funding wizard: an operation the Stamps tab, the Chequebooks tab or Buy new cannot ask for yet only
- * because some of its nodes lack xBZZ or hold no xDAI.
+ * What opens the funding wizard: a funding operation, which is asked for through it alone, from the Stamps tab, the
+ * Chequebooks tab, Buy new, Buy an archive stamp, or the archive panel's new stamp. Some of its nodes may lack xBZZ or
+ * hold no xDAI; when none does, `needs` is empty and the wizard opens at Run.
  */
 export interface FundingWizardRequest {
-  /** The operation as its button names it, such as "Top up 3 batches", "Apply" or "Buy". */
+  /**
+   * The operation as its button or its dialog names it, such as "Top up 3 batches", "Apply" or "Buy an archive stamp":
+   * the wizard's title with nothing to fund.
+   */
   action: string;
   /**
    * What each such node needs, by node id, as `fundNeeds` gives it: with the price margin for a stamp operation, exact
-   * for a chequebook deposit.
+   * for a chequebook deposit. Empty when every node holds what the operation needs.
    */
   needs: ReadonlyMap<string, FundNeed>;
   /**

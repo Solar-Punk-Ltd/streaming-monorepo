@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Paper, Stack, Typography } from '@mui/material';
 import {
   XBZZ_DECIMALS,
-  type ArchiveBuyChoice,
   type ArchiveStampPurchase,
   type ArchiveStampsResponse,
 } from '@streaming-monorepo/web2-admin-common';
@@ -10,9 +9,9 @@ import {
 import * as api from '../../api';
 import { errorMessage } from '../../errors';
 import { BuyStampDialog } from '../archive/BuyStampDialog';
-import { purchaseRefusal } from '../archive/archiveText';
 import { formatShort } from './amounts';
 import type { FundingWizardRequest } from './wizard';
+import { ArchiveBuyRun, type ArchivePick } from './WizardRuns';
 
 /** How often the tab reads the archive stamps again while a purchase is still running. */
 export const PURCHASE_POLL_MS = 10_000;
@@ -101,61 +100,42 @@ export function useArchiveStamps(version: unknown, onPurchaseSettled: () => void
   return { stamps, error, reload };
 }
 
+/** The Stamps tab's run of an archive stamp in the funding wizard: bought with `api.buyArchiveStamp`. */
+export function stampsTabRunFor(pick: ArchivePick): FundingWizardRequest['run'] {
+  return (props) => <ArchiveBuyRun pick={pick} purchase={api.buyArchiveStamp} {...props} />;
+}
+
 /**
  * Under the archive stamps: why they could not be read, the purchases still running, and "Buy archive stamp", which
  * opens the buy dialog with every depth, since no recording is being sized here. The button stays on whatever the
- * admin answered: when no stamp can be bought now it says why instead of opening the dialog, and a purchase the manager
- * does not offer is said in the dialog. A refused purchase reads the stamps again, so the dialog, still open with the
- * refusal, prices the stamp at the terms the admin answers now, such as a price of postage that moved. A purchase
- * started here is followed in the list until it is usable. With the catalogue node's id, the dialog's button reads
- * Start Wizard and opens the funding wizard while a wallet short of the stamp is all that keeps it from being bought.
+ * admin answered: when no stamp can be bought now it says why instead of opening the dialog. The dialog's Start Wizard
+ * opens the funding wizard (`onWizard`), which funds the catalogue node when its wallet is all that keeps the stamp
+ * from being bought, then confirms the stamp at the terms the admin answers then, buys it, and follows it until it is
+ * usable or failed; a purchase the manager does not offer is said there. A purchase started there is followed in the
+ * list too, until it is usable, once the wizard closes and the tab reads the stamps again.
  */
 export function ArchiveStampsFooter({
   read,
-  onBought,
-  payerNodeId = null,
+  payerNodeId,
   onWizard,
 }: {
   read: ArchiveStampsRead;
-  onBought: () => void;
   /** The catalogue node's id, which pays for the stamp: the funding wizard funds it. */
-  payerNodeId?: string | null;
+  payerNodeId: string | null;
   /** Opens the funding wizard for the stamp chosen in the buy dialog, which then buys it. */
-  onWizard?: (request: FundingWizardRequest) => void;
+  onWizard: (request: FundingWizardRequest) => void;
 }) {
-  const { stamps, error, reload } = read;
+  const { stamps, error } = read;
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [failed, setFailed] = useState<ArchiveStampPurchase | null>(null);
 
   const openBuy = () => {
     if (stamps?.buy) {
-      setRefusal(null);
       setNotice(null);
       setOpen(true);
       return;
     }
     setNotice(stamps?.buyUnavailable ?? (error ? archiveReadFailed(error) : STILL_READING));
-  };
-
-  const confirm = async (choice: ArchiveBuyChoice) => {
-    setBusy(true);
-    setRefusal(null);
-    try {
-      const purchase = await api.buyArchiveStamp(choice);
-      setOpen(false);
-      setFailed(purchase.state === 'failed' ? purchase : null);
-      reload();
-      onBought();
-    } catch (e: unknown) {
-      setRefusal(purchaseRefusal(e));
-      // The terms may have changed since they were read, the price among them: the dialog prices with the new ones.
-      reload();
-    } finally {
-      setBusy(false);
-    }
   };
 
   const purchases = stamps?.purchases ?? [];
@@ -178,11 +158,6 @@ export function ArchiveStampsFooter({
           </Stack>
         </Paper>
       ) : null}
-      {failed ? (
-        <Alert severity="error" onClose={() => setFailed(null)}>
-          {purchaseLine(failed)}
-        </Alert>
-      ) : null}
       <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
         <Button variant="outlined" onClick={openBuy}>
           Buy archive stamp
@@ -197,12 +172,10 @@ export function ArchiveStampsFooter({
         <BuyStampDialog
           open={open}
           terms={stamps.buy}
-          busy={busy}
-          refusal={refusal}
-          onConfirm={(choice) => void confirm(choice)}
           onClose={() => setOpen(false)}
           payerNodeId={payerNodeId}
-          {...(onWizard ? { onWizard, purchase: api.buyArchiveStamp } : {})}
+          onWizard={onWizard}
+          runFor={stampsTabRunFor}
         />
       ) : null}
     </Stack>

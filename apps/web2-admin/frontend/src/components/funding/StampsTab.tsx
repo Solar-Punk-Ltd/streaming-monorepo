@@ -3,7 +3,6 @@ import { Alert, Box, Button, Paper, Stack, ToggleButton, ToggleButtonGroup, Typo
 import {
   batchPurchaseHoldsNode,
   XBZZ_DECIMALS,
-  type BatchBuyChoice,
   type FundingDiluteSteps,
   type FundingStampItem,
   type FundingStampOperationKind,
@@ -11,20 +10,12 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
-import { purchaseRefusal } from '../archive/archiveText';
 import { formatShort, formatUnits } from './amounts';
 import { ArchiveStampsFooter, useArchiveStamps } from './ArchiveStamps';
 import { autoTopUpUnread, AutoTopUpBar, useAutoTopUpMarks } from './AutoTopUpMarks';
 import { fundingOnly, type FundNeed } from './balance';
 import { BatchBuyDialog } from './BatchBuyDialog';
-import {
-  buyBatchFor,
-  buyOfferOf,
-  latestPurchases,
-  purchasesReadFailed,
-  useBatchPurchases,
-  type BuyOffer,
-} from './batchPurchases';
+import { buyOfferOf, latestPurchases, purchasesReadFailed, useBatchPurchases, type BuyOffer } from './batchPurchases';
 import { BatchTable, type BuyControls } from './BatchTable';
 import { followBulk, type FollowedBulk } from './BulkProgress';
 import { FundingFrame, useFundingView } from './FundingFrame';
@@ -242,11 +233,10 @@ function StampBar({
 /**
  * Buy new on the Stamps tab: the purchases, read with the view and again while one is under way; whether the catalogue
  * move is switched off, read from `GET /api/catalogue-stamp` with the view, since a catalogue purchase is put to use by
- * that move; the dialog's offer, its refusal and whether it is sending; and the controls the tables take. A purchase
- * that ends reads the view again, so its row shows the new batch. A refused purchase reads the view again too, and the
- * dialog's offer is built from each reading: still open with the refusal, the dialog prices the batch at the price the
- * manager reads now and names the batch the row shows now; once the row offers no purchase, it closes and the tab says
- * why.
+ * that move; the dialog's offer; and the controls the tables take. The dialog buys nothing itself: Start Wizard opens
+ * the funding wizard, which buys the batch. A purchase that ends reads the view again, so its row shows the new batch.
+ * The dialog's offer is built from each reading, so it prices the batch at the price the manager reads now and names
+ * the batch the row shows now; once the row offers no purchase, it closes and the tab says why.
  */
 function useBuyNew(view: FundingView | null, load: () => void) {
   const purchases = useBatchPurchases(view, load);
@@ -255,8 +245,6 @@ function useBuyNew(view: FundingView | null, load: () => void) {
   // The node the dialog is open on. Its offer is built from each reading of the page, so a purchase refused because
   // the row changed is asked for again with what the page shows now.
   const [buyingNodeId, setBuyingNodeId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -290,13 +278,12 @@ function useBuyNew(view: FundingView | null, load: () => void) {
   }, [buyingNodeId, view, latest, catalogueNodeId]);
 
   // The row the dialog was opened on offers no purchase in this reading of the page: the dialog closes, and the tab
-  // says why, in the refusal that led to the reading when there was one.
+  // says why.
   useEffect(() => {
     if (buyingNodeId === null || offer !== null) return;
     setBuyingNodeId(null);
-    setNotice(refusal ?? ROW_OFFERS_NO_PURCHASE);
-    setRefusal(null);
-  }, [buyingNodeId, offer, refusal]);
+    setNotice(ROW_OFFERS_NO_PURCHASE);
+  }, [buyingNodeId, offer]);
 
   const controls: BuyControls = useMemo(
     () => ({
@@ -304,7 +291,6 @@ function useBuyNew(view: FundingView | null, load: () => void) {
       purchaseOf: (nodeId) => latest.get(nodeId),
       moveOff,
       onBuy: (next) => {
-        setRefusal(null);
         setNotice(null);
         setBuyingNodeId(next.node.nodeId);
       },
@@ -320,22 +306,6 @@ function useBuyNew(view: FundingView | null, load: () => void) {
     [catalogueNodeId, latest, moveOff, reload],
   );
 
-  const confirm = async (choice: BatchBuyChoice) => {
-    if (!offer) return;
-    setBusy(true);
-    setRefusal(null);
-    try {
-      await buyBatchFor(offer, choice);
-      setBuyingNodeId(null);
-      reload();
-    } catch (e: unknown) {
-      setRefusal(purchaseRefusal(e));
-      load();
-    } finally {
-      setBusy(false);
-    }
-  };
-
   // Said only where it matters: while a row offers Buy new, or once purchases were read and are now out of date.
   const offers = view
     ? [view.catalogue, ...view.stages.flatMap((stage) => stage.nodes)].some(
@@ -347,9 +317,6 @@ function useBuyNew(view: FundingView | null, load: () => void) {
   return {
     controls,
     offer,
-    busy,
-    refusal,
-    confirm,
     close: () => setBuyingNodeId(null),
     readError,
     notice,
@@ -573,7 +540,6 @@ export function StampsTab({
                     footer: (
                       <ArchiveStampsFooter
                         read={archive}
-                        onBought={load}
                         payerNodeId={view.catalogue?.nodeId ?? null}
                         onWizard={wizardForArchive}
                       />
@@ -606,9 +572,6 @@ export function StampsTab({
           open
           offer={buyNew.offer}
           postage={view?.postage ?? null}
-          busy={buyNew.busy}
-          refusal={buyNew.refusal}
-          onConfirm={(choice) => void buyNew.confirm(choice)}
           onClose={buyNew.close}
           onWizard={wizardForBuy}
         />

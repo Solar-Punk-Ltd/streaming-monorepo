@@ -44,7 +44,8 @@ import {
 } from './fundingFixtures';
 import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
 import { drawRun } from './wizardRun';
-import { PURCHASE_DONE } from '../components/funding/WizardRuns';
+import { NOT_NEEDED } from '../components/funding/FundingWizard';
+import { PURCHASE_DONE, ROW_NO_LONGER_OFFERS } from '../components/funding/WizardRuns';
 
 /** The view with rung-720p, which Buy new buys for, holding `plur` of xBZZ. */
 function withRungXbzz(view: FundingView, plur: string): FundingView {
@@ -230,7 +231,7 @@ describe('Buy new on the Stamps tab', () => {
     expect(screen.getAllByRole('button', { name: /^Buy a new/ })).toHaveLength(2);
   });
 
-  it('opens on the recommendation, prices it, and buys it after a confirm that names the cost', async () => {
+  it('opens on the recommendation, prices it, and buys it in the wizard after a confirm that names the cost', async () => {
     const fetchMock = serve();
     await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
@@ -244,16 +245,22 @@ describe('Buy new on the Stamps tab', () => {
     expect(dialog.getByText(/^Lasts 30 days at today's price, holds 688 MB \(167,875 chunks\)/)).toBeInTheDocument();
     expect(dialog.getByText('The wallet of rung-720p holds 5.000 xBZZ and 0.200 xDAI.')).toBeInTheDocument();
 
-    fireEvent.click(dialog.getByRole('button', { name: `Next: ${xbzz(THIRTY_DAYS_DEPTH_20)}` }));
-    const confirm = within(screen.getByRole('dialog', { name: 'Buy this batch?' }));
+    expect(dialog.queryByRole('button', { name: /^Next/ })).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+
+    // The node holds the cost: the wizard, named for the dialog, opens at Run with nothing to fund.
+    const confirm = within(await screen.findByRole('dialog', { name: 'Buy a new batch for rung-720p' }));
+    expect(await confirm.findByRole('heading', { name: 'Buy this batch?' })).toBeInTheDocument();
+    expect(confirm.getAllByText(NOT_NEEDED)).toHaveLength(3);
     expect(confirm.getByText(/^A mutable batch of depth 20, holding 688 MB, for 30 days/)).toBeInTheDocument();
     expect(confirm.getByText(`${formatUnits(THIRTY_DAYS_DEPTH_20, XBZZ_DECIMALS)} xBZZ`)).toBeInTheDocument();
     expect(confirm.getByText(FOLLOW_UP_TEXT.rung)).toBeInTheDocument();
     expect(confirm.getByText(paysNote('rung-720p'))).toBeInTheDocument();
     const reads = callsTo(fetchMock, PURCHASES).length;
+    expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(0);
     fireEvent.click(confirm.getByRole('button', { name: `Buy for ${xbzz(THIRTY_DAYS_DEPTH_20)}` }));
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(1));
     expect(bodyOf(fetchMock, PURCHASES)).toEqual({
       purpose: 'rung',
       nodeId: 'stage-1:720p',
@@ -296,8 +303,8 @@ describe('Buy new on the Stamps tab', () => {
     expect(dialog.getByText('Recommended: depth 21, immutable, 30 days.')).toBeInTheDocument();
     expect(dialog.getByRole('radio', { name: 'Depth 21' })).toBeChecked();
     expect(dialog.getByRole('button', { name: 'Immutable' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(dialog.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Buy for/ }));
     await waitFor(() => expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(1));
     expect(bodyOf(fetchMock, PURCHASES)).toMatchObject({
       purpose: 'rung',
@@ -308,7 +315,7 @@ describe('Buy new on the Stamps tab', () => {
     });
   });
 
-  it('refuses days under two, and a batch the wallet cannot pay for, with Start Wizard in place of Next', async () => {
+  it('refuses days under two, and offers the wizard for a batch the wallet cannot pay for', async () => {
     serve();
     await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
@@ -316,7 +323,7 @@ describe('Buy new on the Stamps tab', () => {
 
     fireEvent.change(dialog.getByRole('textbox', { name: 'Days' }), { target: { value: '1' } });
     expect(dialog.getByText(BUY_DAYS_PROBLEM)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeDisabled();
     fireEvent.click(dialog.getByRole('button', { name: 'Use it' }));
     expect(dialog.getByRole('textbox', { name: 'Days' })).toHaveValue('30');
 
@@ -333,21 +340,22 @@ describe('Buy new on the Stamps tab', () => {
     expect(dialog.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
   });
 
-  it('shows the refusal in the dialog and reads the view again, so it prices at the new price', async () => {
+  it('shows the refusal in the wizard and reads the view again, so it prices at the new price', async () => {
     const message = 'The price of postage moved, and this batch now costs 1 PLUR. Confirm it again at that cost.';
     const fetchMock = serve({ buy: () => jsonError(409, { error: 'funding_refused', problem: 'price', message }) });
     await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Wizard' }));
+    const buy = await screen.findByRole('button', { name: /^Buy for/ });
     const views = callsTo(fetchMock, FUNDING).length;
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
+    fireEvent.click(buy);
 
     expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Buy this batch?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Buy this batch?' })).toBeInTheDocument();
     await waitFor(() => expect(callsTo(fetchMock, FUNDING).length).toBeGreaterThan(views));
   });
 
-  it('builds the offer again from the page read after a refusal, so the next confirm names the batch shown now', async () => {
+  it("builds the offer again from the view read after a refusal, so the wizard's next confirm names the batch now", async () => {
     const message = 'The batch of rung-720p changed since the page showed it. Read the page again. Nothing was bought.';
     const another = `0x${'ef'.repeat(32)}`;
     let changed = false;
@@ -361,8 +369,8 @@ describe('Buy new on the Stamps tab', () => {
     });
     await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Wizard' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Buy for/ }));
     expect(await screen.findByText(message)).toBeInTheDocument();
     await screen.findByText(new RegExp(`in place of batch ${another.slice(0, 8)}`));
 
@@ -372,7 +380,7 @@ describe('Buy new on the Stamps tab', () => {
     expect(second.replacesBatchId).toBe(another);
   });
 
-  it('closes the dialog and says why once the row it was opened on offers Buy new no more', async () => {
+  it('says in the wizard, and buys nothing, once the row it was opened on offers Buy new no more', async () => {
     const message =
       'The batch of rung-720p still pays, so it is topped up or diluted rather than replaced. Nothing was bought.';
     let changed = false;
@@ -386,12 +394,18 @@ describe('Buy new on the Stamps tab', () => {
     });
     await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Wizard' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Buy for/ }));
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByText(ROW_NO_LONGER_OFFERS)).toBeInTheDocument();
     expect(screen.getByText(message)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Buy a new batch for rung-720p' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'close the dialog' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Buy a new batch for rung-720p' })).not.toBeInTheDocument(),
+    );
   });
 
   it('says the catalogue cannot be replaced while the move is off, and buys an immutable one while it is on', async () => {
@@ -410,9 +424,9 @@ describe('Buy new on the Stamps tab', () => {
     expect(dialog.queryByRole('button', { name: 'Mutable' })).not.toBeInTheDocument();
     expect(dialog.queryByRole('radio', { name: 'Depth 17' })).not.toBeInTheDocument();
     expect(dialog.getByRole('radio', { name: 'Depth 18' })).toBeChecked();
-    fireEvent.click(dialog.getByRole('button', { name: `Next: ${xbzz(THIRTY_DAYS_DEPTH_18)}` }));
-    expect(screen.getByText(FOLLOW_UP_TEXT.catalogue)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+    expect(await screen.findByText(FOLLOW_UP_TEXT.catalogue)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: `Buy for ${xbzz(THIRTY_DAYS_DEPTH_18)}` }));
     await waitFor(() => expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(1));
     expect(bodyOf(fetchMock, PURCHASES)).toMatchObject({
       purpose: 'catalogue',
@@ -606,7 +620,7 @@ describe('the funding wizard, from Buy new', () => {
     return { onWizard, dialog: within(screen.getByRole('dialog')) };
   }
 
-  it('opens from Start Wizard while the wallet is all that keeps the batch from being bought, and comes back to the confirm', async () => {
+  it('opens from Start Wizard with what the node needs while the wallet is all that keeps the batch from being bought', async () => {
     serve();
     const { onWizard, dialog } = await openBuyNew();
     // Depth 22 for 30 days is 5.218 xBZZ, more than the 5 the wallet holds.
@@ -615,7 +629,7 @@ describe('the funding wizard, from Buy new', () => {
 
     expect(onWizard).toHaveBeenCalledTimes(1);
     const request = onWizard.mock.calls[0]?.[0];
-    expect(request?.action).toBe('Buy');
+    expect(request?.action).toBe('Buy a new batch for rung-720p');
     // The batch's cost plus 10% of it, less the 5 xBZZ the wallet holds, rounded up.
     expect([...(request?.needs.values() ?? [])]).toEqual([{ fundPlur: xbzzPlur('0.741'), noGas: false }]);
     expect(screen.queryByRole('dialog', { name: 'Buy this batch?' })).not.toBeInTheDocument();
@@ -675,14 +689,14 @@ describe('the funding wizard, from Buy new', () => {
     expect(run.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
   });
 
-  it('keeps Next off for any other problem, the wallet short as well', async () => {
+  it('keeps Start Wizard off for any other problem, the wallet short as well', async () => {
     serve();
     const { onWizard, dialog } = await openBuyNew();
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
     fireEvent.change(dialog.getByRole('textbox', { name: 'Days' }), { target: { value: '1' } });
 
     expect(dialog.getByText(BUY_DAYS_PROBLEM)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: /^Next/ })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeDisabled();
     expect(onWizard).not.toHaveBeenCalled();
   });
 });

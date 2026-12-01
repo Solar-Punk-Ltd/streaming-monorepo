@@ -15,6 +15,7 @@ import {
   ARRIVAL_SLOW_MS,
   EARLIER_SEND,
   FundingWizard,
+  NOT_NEEDED,
   RUN_FRESH,
   RUN_SLOW_MS,
   running,
@@ -22,6 +23,7 @@ import {
   SLOW_ARRIVAL,
   TAKING_LONG,
   WIZARD_STEPS,
+  wizardTitle,
 } from '../components/funding/FundingWizard';
 import { TRANSFER_POLL_MS } from '../components/funding/TransferProgress';
 import type { FundingWizardRequest, WizardRunProps } from '../components/funding/wizard';
@@ -124,17 +126,19 @@ async function needRows() {
     .map((row) => row.textContent);
 }
 
-/** The wizard's dialog. */
-async function wizard() {
-  return within(await screen.findByRole('dialog', { name: `Fund the nodes for “${ACTION}”` }));
+/** The wizard's title while it funds the nodes for the operation. */
+const FUNDING_TITLE = `Fund the nodes for “${ACTION}”`;
+
+/** The wizard's dialog, by its title: the funding one unless the request has nothing to fund. */
+async function wizard(name = FUNDING_TITLE) {
+  return within(await screen.findByRole('dialog', { name }));
 }
 
 /** The X at the wizard's top right. */
 const closeX = () => screen.getByRole('button', { name: 'close the dialog' });
 
 /** Esc, pressed on the wizard. */
-const pressEsc = () =>
-  fireEvent.keyDown(screen.getByRole('dialog', { name: `Fund the nodes for “${ACTION}”` }), { key: 'Escape' });
+const pressEsc = (name = FUNDING_TITLE) => fireEvent.keyDown(screen.getByRole('dialog', { name }), { key: 'Escape' });
 
 /** The spinner on the step the wizard works on, named after that step, or null while it works on none. */
 const stepSpinner = () => screen.queryByRole('progressbar', { name: / under way$/ });
@@ -275,14 +279,40 @@ describe('the funding wizard', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('opens at Run with nothing to fund: its title names the operation, and the first three steps are not needed', async () => {
+    const fetchMock = serve(ARRIVED);
+    renderWithProviders(<FundingWizard request={request({ needs: new Map() })} onClose={vi.fn()} />);
+    const dialog = await wizard(ACTION);
+
+    expect(wizardTitle(ACTION, false)).toBe(ACTION);
+    expect(await dialog.findByText("The operation's confirm step")).toBeInTheDocument();
+    expect(dialog.getByText(RUN_FRESH)).toBeInTheDocument();
+    expect(dialog.queryByText(/The nodes hold what/)).not.toBeInTheDocument();
+    expect(activeStepLabel()).toBe('Run');
+    // What's needed, Send and Arrival say they are not needed, and none of them is ticked as done.
+    expect(dialog.getAllByText(NOT_NEEDED)).toHaveLength(3);
+    for (const step of WIZARD_STEPS.slice(0, 3)) {
+      const label = dialog.getByText(step, { selector: '.MuiStepLabel-label' });
+      expect(label.closest('.MuiStepLabel-root')).toHaveTextContent(`${step}${NOT_NEEDED}`);
+    }
+    expect(completedStepLabels()).toEqual([]);
+    expect(dialog.queryByRole('table', { name: 'What the nodes need' })).not.toBeInTheDocument();
+    expect(posts(fetchMock)).toHaveLength(0);
+
+    fireEvent.click(dialog.getByRole('button', { name: 'It ended' }));
+    expect(completedStepLabels()).toEqual(['Run', 'Done']);
+  });
+
   it('goes back to Send with just the difference, in the same modal, when the operation finds a node short again', async () => {
     serve(ARRIVED);
     renderWithProviders(<FundingWizard request={request({ needs: new Map() })} onClose={vi.fn()} />);
-    const dialog = await wizard();
+    const dialog = await wizard(ACTION);
     fireEvent.click(await dialog.findByRole('button', { name: 'Short again' }));
 
     expect(await needRows()).toEqual(['stage-1-uploader0.1 xBZZ—']);
     expect(activeStepLabel()).toBe("What's needed");
+    // Funding is needed now: the steps no longer say otherwise.
+    expect(dialog.queryByText(NOT_NEEDED)).not.toBeInTheDocument();
     expect(dialog.getByRole('button', { name: 'Send' })).toBeEnabled();
     expect(dialog.queryByText("The operation's confirm step")).not.toBeInTheDocument();
   });
@@ -364,11 +394,11 @@ describe('the funding wizard', () => {
     const onClose = vi.fn();
     const operation = request({ needs: new Map() });
     renderWithProviders(<FundingWizard request={operation} onClose={onClose} />);
-    const dialog = await wizard();
+    const dialog = await wizard(ACTION);
     fireEvent.click(await dialog.findByRole('button', { name: 'Ask for it' }));
 
     expect(closeX()).toBeDisabled();
-    pressEsc();
+    pressEsc(ACTION);
     expect(onClose).not.toHaveBeenCalled();
 
     await act(() => vi.advanceTimersByTimeAsync(RUN_SLOW_MS));

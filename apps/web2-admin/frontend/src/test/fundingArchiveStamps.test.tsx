@@ -291,7 +291,7 @@ describe('the archive stamps on the Stamps tab', () => {
 });
 
 describe('buying an archive stamp from the Stamps tab', () => {
-  it('opens the buy dialog with every depth, and starts the purchase chosen', async () => {
+  it('opens the buy dialog with every depth, and buys the stamp chosen in the funding wizard', async () => {
     let stamps = archiveStamps();
     const purchase = makeArchivePurchase();
     const fetchMock = serve(archiveView, () => stamps, [
@@ -313,11 +313,16 @@ describe('buying an archive stamp from the Stamps tab', () => {
     expect(dialog.getAllByRole('radio')).toHaveLength(25);
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 20' }));
     fireEvent.change(dialog.getByRole('textbox', { name: 'Label (optional)' }), { target: { value: 'Spring' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Next: 1.305 xBZZ' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Buy for 1.305 xBZZ' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
 
-    expect(await screen.findByText('Being bought: depth 20 “Spring”, 1.305 xBZZ.')).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // The catalogue node holds the cost: the wizard opens at Run, and its confirm step buys the stamp.
+    const wizard = within(await screen.findByRole('dialog', { name: 'Buy an archive stamp' }));
+    expect(await wizard.findByRole('heading', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
+    expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(0);
+    fireEvent.click(wizard.getByRole('button', { name: 'Buy for 1.305 xBZZ' }));
+
+    expect(await wizard.findByText('Being bought: depth 20 “Spring”, 1.305 xBZZ.')).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(bodyOf(fetchMock, PURCHASES)).toEqual({
       depth: 20,
       days: 30,
@@ -326,7 +331,7 @@ describe('buying an archive stamp from the Stamps tab', () => {
     });
   });
 
-  it('says in the dialog that the manager offers no purchases when the API answers so', async () => {
+  it('says in the wizard that the manager offers no purchases when the API answers so', async () => {
     serve(archiveView, undefined, [
       {
         path: PURCHASES,
@@ -343,13 +348,13 @@ describe('buying an archive stamp from the Stamps tab', () => {
     await screen.findByText('On catalogue-node · Room for 4.1 GB · 3 qualities on it');
     fireEvent.click(screen.getByRole('button', { name: 'Buy archive stamp' }));
     await screen.findByRole('dialog', { name: 'Buy an archive stamp' });
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Wizard' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Buy for/ }));
     expect(await screen.findByText(ARCHIVE_PURCHASES_NOT_OFFERED)).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
   });
 
-  it('reads the stamps again after a refusal, so the next confirm sends the cost at the new price', async () => {
+  it("reads the stamps again after a refusal, so the wizard's next confirm sends the cost at the new price", async () => {
     // The price of postage moves before the first purchase reaches the API, from 24000 PLUR to 30000.
     const moved: FundingPostage = { ...POSTAGE, pricePerChunkPerBlockPlur: '30000' };
     /** What 30 days cost a batch of depth 20 at the moved price, in PLUR: 1.631 xBZZ. */
@@ -377,17 +382,16 @@ describe('buying an archive stamp from the Stamps tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Buy archive stamp' }));
     const choose = within(await screen.findByRole('dialog', { name: 'Buy an archive stamp' }));
     fireEvent.click(choose.getByRole('radio', { name: 'Depth 20' }));
-    fireEvent.click(choose.getByRole('button', { name: 'Next: 1.305 xBZZ' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Buy for 1.305 xBZZ' }));
+    fireEvent.click(choose.getByRole('button', { name: 'Start Wizard' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Buy for 1.305 xBZZ' }));
 
     const refused = /this stamp now costs 16307453952000000 PLUR/;
-    expect(await screen.findByText(refused)).toBeInTheDocument();
     const buy = await screen.findByRole('button', { name: 'Buy for 1.631 xBZZ' });
-    expect(screen.getByRole('dialog', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
     expect(screen.getByText(refused)).toBeInTheDocument();
 
     fireEvent.click(buy);
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByText('Being bought: depth 20 “Spring”, 1.631 xBZZ.')).toBeInTheDocument();
     const bodies = callsTo(fetchMock, PURCHASES, 'POST').map(([, init]) => JSON.parse(String(init?.body)) as unknown);
     expect(bodies).toEqual([
       { depth: 20, days: 30, label: null, costPlur: THIRTY_DAYS_DEPTH_20 },

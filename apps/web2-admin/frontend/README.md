@@ -104,8 +104,8 @@ as the API works them out, names an open one in `openBulkId`, `openStampBulkId` 
   19 purchase, "Summer", waiting to be usable, which turns into a stamp 10 seconds after the mock
   starts. `left` adds "Old node", left on the mock stage's uploader, a node that is the catalogue
   node no longer, topped up only. `unoffered` answers every purchase as a manager that offers no
-  purchases does. A purchase from the buy dialog is checked as the API checks it, the cost it names
-  priced again, so a cost that differs is refused as a moved price. It is being bought for 5
+  purchases does. A purchase from the funding wizard is checked as the API checks it, the cost it
+  names priced again, so a cost that differs is refused as a moved price. It is being bought for 5
   seconds, waits to be usable for 10 more, then is a stamp, its cost taken from the catalogue
   node's wallet. `MOCK_FUNDING=refuse` fails every purchase.
 - **Buy new.** Every node but a gateway carries the manager's recommendation, the depth and kind of
@@ -173,8 +173,8 @@ export: it measures for 6 seconds, copies for 60 and verifies for 8, and a new s
 seconds and is usable 6 seconds later. The archive panel offers the catalogue node's archive stamps:
 "Archive 2026", depth 22, with room; "Short talks", depth 20, nearly full and under the 30-day
 warning; and "Old archive", expired, which is not offered. A new stamp is priced at the funding
-mock's price of postage, from a catalogue node wallet of 10 xBZZ, and a confirm at another cost is
-refused as `price_moved`, with the cost now. The panel reads the catalogue node's chequebook at 2
+mock's price of postage, from a catalogue node wallet of 10 xBZZ, and the funding wizard's confirm at
+another cost is refused as `price_moved`, with the cost now. The panel reads the catalogue node's chequebook at 2
 xBZZ, or at the archive's own reading while one exists (0.4 xBZZ with `MOCK_ARCHIVE=paused_funds`).
 Its answer lists 1080p of "Ended days ago" on "Short talks" as well as on "Archive 2026", the further
 copy the Archive page lists too, so the panel's copy mode shows a stream with copies on two stamps.
@@ -465,16 +465,19 @@ wallet, so there is no password, only a confirm dialog.
   for the catalogue, to 40, each with what it holds before its fullest bucket fills, Swarm's
   effective volume as the archive stamp's dialog shows it, with its chunks as the title, and what it
   costs. Under them the picked depth's life at today's price, the node's wallet, and what it is
-  short of in xBZZ, rounded up to three decimals as Fund all rounds (the common `stampWalletProblem`);
-  while the wallet is all that keeps the batch from being bought, the button reads Start Wizard in
-  place of Next, closes the dialog and opens the funding wizard, which sends the batch's cost plus 10%
-  of it, less what the wallet holds, and buys the batch as chosen in its own modal: this confirm,
-  priced again, then the purchase's lines. A rung's batch is mutable or immutable; the catalogue's is immutable. A confirm
-  step names the batch, the exact cost and what follows, and there is no password: the node pays. A
-  refusal shows in the dialog, and the view is read again; the dialog's offer is built from that
+  short of in xBZZ, rounded up to three decimals as Fund all rounds (the common `stampWalletProblem`).
+  A rung's batch is mutable or immutable; the catalogue's is immutable. The dialog's one button,
+  Start Wizard, is on while every check passes or the wallet is all that keeps the batch from being
+  bought. It closes the dialog and opens the funding wizard, named for the dialog, which sends the
+  batch's cost plus 10% of it, less what the wallet holds, when the node is short, and otherwise
+  opens at Run. There it buys the batch as chosen (`BatchBuyRun` in
+  `components/funding/WizardRuns.tsx`): a confirm step, priced again, that names the batch, the exact
+  cost and what follows, with no password, since the node pays; then the purchase's lines, and Done.
+  A refusal shows in the wizard, and the view is read again; the wizard's offer is built from that
   reading, so a moved price is quoted anew and a batch that changed on the row is named as it is
-  now. Once the row offers no purchase, the dialog closes and the tab says why. The catalogue's row
-  says the move is switched off instead, while it is.
+  now. Once the row offers no purchase, the wizard says so and buys nothing. While the dialog is
+  open, a reading in which its row offers no purchase closes it, and the tab says why. The
+  catalogue's row says the move is switched off instead, while it is.
 - Under a node's row comes its latest purchase: what was bought, where it stands, and for a rung a
   line per stage whose uploader takes the batch, in the common `BATCH_PURCHASE_APPLY_TEXT`. Restart
   now, on a stage that waits for a broadcast, asks first with `BATCH_PURCHASE_RESTART_CONFIRM`. Check
@@ -499,23 +502,23 @@ wallet, so there is no password, only a confirm dialog.
 - **Buy archive stamp**, under the group, opens the buy dialog
   (`components/archive/BuyStampDialog.tsx`, which the archive panel shares): the days on the tab's
   own picker, a slider, presets and a field, 30 by default and 2 at least, a row per depth from 17
-  to 41, each with what it holds and costs for those days, an optional label, the catalogue node's
-  wallet, and a confirm step with the exact cost. Its first step and Buy new's are one form,
-  `components/funding/StampBuyForm.tsx`: the days, the depth rows, the paying node's wallet, why the
-  stamp cannot be bought, the refusal and Next, with what differs between the two as settings. A
-  catalogue node short of the stamp's cost is told in xBZZ; while the wallet is all that keeps the
-  stamp from being bought, the button reads Start Wizard in place of Next, closes the dialog and
-  opens the funding wizard, which sends the stamp's cost plus 10% of it, less what the wallet holds,
-  and buys the stamp as chosen in its own modal: this confirm, priced again at the terms read then, then the
-  purchase's line until it is usable or failed, and Done. The archive panel's dialog, which is not
-  on the Funding page, says the shortfall alone. The choice
-  goes to `POST /api/archive/stamp-purchases` with its depth, days, label and that cost. There is no
+  to 41, each with what it holds and costs for those days, an optional label, and the catalogue
+  node's wallet. It and Buy new's dialog are one form, `components/funding/StampBuyForm.tsx`: the
+  days, the depth rows, the paying node's wallet, why the stamp cannot be bought, and Start Wizard,
+  with what differs between the two as settings. A catalogue node short of the stamp's cost is told
+  in xBZZ. Start Wizard is on while every check passes or the wallet is all that keeps the stamp
+  from being bought; it closes the dialog and opens the funding wizard, which sends the stamp's cost
+  plus 10% of it, less what the wallet holds, when the node is short, and otherwise opens at Run.
+  There it buys the stamp as chosen, as the dialog's host says in `runFor`: here `ArchiveBuyRun` in
+  `components/funding/WizardRuns.tsx`, a confirm step with the exact cost, priced again at the terms
+  read then, then the purchase's line until it is usable or failed, and Done. The choice goes to
+  `POST /api/archive/stamp-purchases` with its depth, days, label and that cost. There is no
   password: the node pays. A purchase still running is listed under the group as being bought, then
   waiting to be usable, read again every 10 seconds, and the batches are read again once it is
-  done. When no stamp can be priced the button says why. The dialog shows the API's refusal, such as
+  done. When no stamp can be priced the button says why. The wizard shows the API's refusal, such as
   a manager that offers no purchases, or the new cost when the price moved. After a refusal the
-  stamps are read again, so the dialog, still open, prices the stamp at the new terms, and the next
-  confirm sends the new cost.
+  stamps are read again, so the wizard prices the stamp at the new terms, and the next confirm sends
+  the new cost.
 - **Auto top-up** is a switch under the batch of every row that has a tick box for Top up, and of
   every marked row, so a batch that cannot be topped up any more can be unmarked. It marks or
   unmarks that one batch at once, with no password (`components/funding/AutoTopUpMarks.tsx`). A
@@ -537,11 +540,14 @@ wallet, so there is no password, only a confirm dialog.
   (`FUND_PRICE_MARGIN_PERCENT` in `components/funding/balance.ts`), rounded up to three decimals,
   which Balance says above its tables while a field holds it, and 0.01 xDAI for one with none.
 - While the only problems are a node short of xBZZ or holding no xDAI, Top up or Dilute stays on
-  and opens the funding wizard (`docs/architecture/funding.md`, "The funding wizard"). It says
-  what each node needs and whether the brand wallet holds it, sends it behind the password, reads
-  the nodes every 10 seconds until each holds its target, and then runs the operation in the same
-  modal: the tab's own confirm step, read again at today's price (`useStampConfirm`), its progress
-  (`StampProgress`), and Done with each transaction's link (`StampRun` in
+  and opens the funding wizard (`docs/architecture/funding.md`, "The funding wizard"), as every
+  funding operation does: Buy new and Buy an archive stamp, and the archive panel's new stamp, too.
+  It says what each node needs and whether the brand wallet holds it, sends it behind the password,
+  reads the nodes every 10 seconds until each holds its target, and then runs the operation in the
+  same modal. With nothing to fund it opens at Run once it has read the view: What's needed, Send
+  and Arrival read "Not needed" (`NOT_NEEDED`), and its title is the operation alone
+  (`wizardTitle`). The operation's run is the tab's own confirm step, read again at today's price
+  (`useStampConfirm`), its progress (`StampProgress`), and Done with each transaction's link (`StampRun` in
   `components/funding/WizardRuns.tsx`). A node short again at that price takes it back to What's
   needed with only the difference. While it works on its own, the step under way shows a spinner, a
   line says what is happening, and it holds itself open (`closeDisabled` of
@@ -734,9 +740,14 @@ and every signed-in user sees it
   The panel's title links to the stream's page with ↗, which closes the panel.
 - **A new stamp.** Once the recording is measured, the panel shows the stamp it proposes, its depth,
   days and cost, and what the catalogue node's wallet lacks, with Choose the stamp, which opens the
-  buy dialog. The dialog's confirm goes to the archive, which buys the stamp, waits until it is
-  usable, then copies onto it. A cost that moved since the dialog priced the stamp is refused, and
-  the dialog says the cost now.
+  buy dialog (`ArchiveJobBuyDialog` in `components/archive/ArchiveJobBuyRun.tsx`), with the catalogue
+  node read from the funding view. Its Start Wizard opens the funding wizard over the panel, which
+  funds a short catalogue node and then runs `ArchiveJobBuyRun`: a confirm step priced afresh from
+  the archive's proposal, read again as it opens, whose confirm goes to the archive that dialog was
+  opened for (`confirmPurchase`), which buys the stamp, waits until it is usable, then copies onto
+  it. The wizard follows the purchase until the stamp is usable or the purchase failed. A cost that
+  moved since the wizard priced the stamp is refused, and the wizard says the cost now. Once that
+  archive no longer waits for a stamp, the wizard says so and confirms nothing.
 - **The indicators.** The export's and the archive's sit side by side in the header, which stays at
   the top of every page, the one that holds the place first, so a paused archive shows after a
   running export. The archive's shows its stream, its qualities and where it stands, with a thin

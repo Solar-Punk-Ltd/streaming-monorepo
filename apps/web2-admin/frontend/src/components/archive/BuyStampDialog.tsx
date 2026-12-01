@@ -1,15 +1,5 @@
 import { useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Stack,
-  Typography,
-} from '@mui/material';
+import { Alert, Box, Stack, Typography } from '@mui/material';
 import {
   ARCHIVE_ROOM_MARGIN,
   XBZZ_DECIMALS,
@@ -20,13 +10,11 @@ import {
   type ArchiveBuyTerms,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { ModalDialog } from '../ModalDialog';
 import { formatShort, formatUnits } from '../funding/amounts';
 import type { FundNeed } from '../funding/balance';
 import { readDaysFrom } from '../funding/DaysPicker';
 import { dayCount } from '../funding/stamps';
 import { buyDaysCaption, buyDaysProblem, StampBuyForm } from '../funding/StampBuyForm';
-import { ArchiveBuyRun } from '../funding/WizardRuns';
 import type { BuyStampDialogProps } from './archiveSeams';
 import { chunkCount, formatCapacity } from './archiveText';
 
@@ -66,17 +54,20 @@ function xbzz(plur: string): string {
   return `${formatShort(plur, XBZZ_DECIMALS)} xBZZ`;
 }
 
-/** The confirm step's title. */
+/** The dialog's title, and the funding wizard's action for the stamp. */
+export const BUY_ARCHIVE_STAMP = 'Buy an archive stamp';
+
+/** The confirm step's title, as the funding wizard draws it. */
 export const ARCHIVE_CONFIRM_TITLE = 'Buy this archive stamp?';
 
-/** The confirm step's button: the stamp's exact cost. */
+/** The confirm step's button, in the funding wizard: the stamp's exact cost. */
 export function archiveConfirmLabel(costPlur: string): string {
   return `Buy for ${xbzz(costPlur)}`;
 }
 
 /**
- * The confirm step's content, as the buy dialog and the funding wizard draw it: the stamp, its exact cost, who pays,
- * and the caller's refusal.
+ * The confirm step's content, as the funding wizard draws it: the stamp, its exact cost, who pays, and the API's
+ * refusal.
  */
 export function ArchiveBuyConfirmContent({
   choice,
@@ -111,19 +102,15 @@ export function ArchiveBuyConfirmContent({
 function BuyDialogBody({
   terms,
   chunkCount: measured,
-  busy,
-  refusal,
-  onConfirm,
   onClose,
   payerNodeId,
   onWizard,
-  purchase,
+  runFor,
 }: Omit<BuyStampDialogProps, 'open'>) {
   const chunks = measured ?? null;
   const [daysText, setDaysText] = useState(String(terms.defaultDays));
   const [picked, setPicked] = useState<number | null>(null);
   const [label, setLabel] = useState('');
-  const [confirming, setConfirming] = useState(false);
 
   const days = readDaysFrom(daysText, terms.minimumDays);
   const quote =
@@ -144,48 +131,22 @@ function BuyDialogBody({
     return null;
   };
 
-  if (confirming && choice && row && days !== null) {
-    return (
-      <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
-        <DialogTitle>{ARCHIVE_CONFIRM_TITLE}</DialogTitle>
-        <DialogContent>
-          <ArchiveBuyConfirmContent choice={choice} row={row} refusal={refusal} />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirming(false)} disabled={busy}>
-            Back
-          </Button>
-          <Button
-            variant="contained"
-            disabled={busy}
-            startIcon={busy ? <CircularProgress size={16} /> : null}
-            onClick={() => onConfirm(choice)}
-          >
-            {archiveConfirmLabel(row.costPlur)}
-          </Button>
-        </DialogActions>
-      </ModalDialog>
-    );
-  }
-
-  // The wizard takes the stamp as chosen here, and buys it in its own modal once the catalogue node holds what it needs.
-  const wizard =
-    onWizard && purchase && choice
-      ? (needs: ReadonlyMap<string, FundNeed>) => {
-          const pick = { depth: choice.depth, days: choice.days, label: choice.label };
-          onWizard({
-            action: 'Buy',
-            needs,
-            run: (props) => <ArchiveBuyRun pick={pick} purchase={purchase} {...props} />,
-            onClosed: () => undefined,
-          });
-          onClose();
-        }
-      : undefined;
+  // The wizard takes the stamp as chosen here, and buys it in its own modal, as the host's `runFor` runs it, once the
+  // catalogue node holds what it needs. The form opens it only with a choice made.
+  const wizard = (needs: ReadonlyMap<string, FundNeed>) => {
+    if (!choice) return;
+    onWizard({
+      action: BUY_ARCHIVE_STAMP,
+      needs,
+      run: runFor({ depth: choice.depth, days: choice.days, label: choice.label }),
+      onClosed: () => undefined,
+    });
+    onClose();
+  };
 
   return (
     <StampBuyForm
-      title="Buy an archive stamp"
+      title={BUY_ARCHIVE_STAMP}
       payer={{
         nodeId: payerNodeId ?? null,
         walletOf: WALLET_OF,
@@ -220,11 +181,8 @@ function BuyDialogBody({
         onValue: (value) => setLabel(value.slice(0, LABEL_MAX_LENGTH)),
         helperText: 'Shown beside the stamp on the Stamps tab and the Archive page.',
       }}
-      busy={busy}
-      refusal={refusal}
-      onNext={() => setConfirming(true)}
       onClose={onClose}
-      {...(wizard ? { onWizard: wizard } : {})}
+      onWizard={wizard}
     />
   );
 }
@@ -233,12 +191,12 @@ function BuyDialogBody({
  * The one buy dialog for an archive stamp, on the Stamps tab and in the archive panel: `archiveSeams.ts` says what it
  * takes. A row per depth, each with what it holds and costs for the days typed: with a recording's `chunkCount`, from
  * the smallest that holds it with the 5% margin, which it starts on, to the deepest; without one, every depth, starting
- * on the shallowest. The days start at the default and are 2 or more. A confirm step names the depth and the exact
- * cost before `onConfirm`, whose choice carries the depth, the days, the label and that cost, so the API can refuse it
- * when the price moved. The dialog sends nothing itself, and shows the caller's `refusal`. Its first step is the
- * shared `StampBuyForm`: with the catalogue node's id and `onWizard`, as on the Stamps tab, while a wallet short of the
- * stamp is all that keeps it from being bought, the button reads Start Wizard: it closes the dialog and opens the
- * funding wizard, which buys the stamp as chosen here with `purchase` in its own modal.
+ * on the shallowest. The days start at the default and are 2 or more. It is the shared `StampBuyForm`: Start Wizard
+ * closes the dialog and opens the funding wizard (`onWizard`), which funds the catalogue node when its wallet, short of
+ * the stamp, is all that keeps it from being bought, and otherwise opens at Run. There the stamp as chosen here runs as
+ * the host's `runFor` says: a confirm step that names the depth and the exact cost at the price read afresh, the
+ * purchase, whose choice carries that cost so the API can refuse it when the price moved, and its progress. The dialog
+ * sends nothing itself.
  */
 export function BuyStampDialog({ open, ...rest }: BuyStampDialogProps) {
   return open ? <BuyDialogBody {...rest} /> : null;

@@ -36,7 +36,7 @@ export function buyWalletLine(walletOf: string, xbzzPlur: string | null, xdaiWei
 
 /** The node that pays for the stamp, from its own wallet. */
 export interface StampBuyPayer {
-  /** Its node id, which the funding wizard funds, or null when it is not known. */
+  /** Its node id, which the funding wizard funds, or null when it is not known: then a short wallet stops the form. */
   nodeId: string | null;
   /** Its wallet as a sentence starts with it: "The wallet of rung-720p", "The catalogue node's wallet". */
   walletOf: string;
@@ -76,9 +76,9 @@ export interface StampBuyFormProps {
   depth: number | null;
   onDepth: (depth: number) => void;
   scrollToPicked?: boolean;
-  /** The picked stamp's cost, in PLUR, or null while it cannot be priced. */
+  /** The picked stamp's cost, in PLUR, or null while it cannot be priced: what the payer's needs are worked out from. */
   costPlur: string | null;
-  /** True once the days, the depth and the price make a choice that can be confirmed. */
+  /** True once the days, the depth and the price make a choice that can be bought. */
   chosen: boolean;
   /**
    * Why the stamp cannot be bought with the days as read, against `wallet`, or null: the common check of the stamp's
@@ -96,31 +96,31 @@ export interface StampBuyFormProps {
   label?: StampBuyLabel;
   /** What the dialog says under the wallet line. */
   afterWallet?: ReactNode;
-  busy: boolean;
-  refusal: string | null;
-  /** Next, with every check passed: the dialog's confirm step. */
-  onNext: () => void;
   /** The X at the top right, and Esc: the form has no Cancel of its own. */
   onClose: () => void;
   /**
-   * Start Wizard, while the payer's wallet is all that keeps the stamp from being bought: opens the funding wizard with
-   * what the payer needs, the xBZZ with the price margin.
+   * Start Wizard: opens the funding wizard, which buys the stamp, with what the payer needs, the xBZZ with the price
+   * margin, or nothing when its wallet holds what the stamp needs.
    */
-  onWizard?: (needs: ReadonlyMap<string, FundNeed>) => void;
+  onWizard: (needs: ReadonlyMap<string, FundNeed>) => void;
 }
 
 const UNREAD_WALLET: StampBuyWallet = { walletXbzzPlur: null, walletXdaiWei: null };
 
+/** The form's one button, which opens the funding wizard. */
+export const START_WIZARD = 'Start Wizard';
+
 /**
- * The first step of a stamp's buy dialog, Buy new's and the archive stamp's: the days, a row per depth with what it
- * holds and costs, the paying node's wallet, why the stamp cannot be bought, the caller's refusal, and Next with the
- * cost, which opens the confirm step. While the payer's wallet, short of xBZZ or without xDAI, is all that keeps the
- * stamp from being bought, the button reads Start Wizard and opens the funding wizard instead, with what the payer
- * needs, the xBZZ with the price margin. What differs between the dialogs comes as settings and slots; the confirm step
- * is the dialog's own.
+ * A stamp's buy dialog, Buy new's and the archive stamp's: the days, a row per depth with what it holds and costs, the
+ * paying node's wallet, why the stamp cannot be bought, and Start Wizard, which opens the funding wizard: the wizard
+ * confirms the stamp at the price it reads afresh, buys it and follows the purchase. Start Wizard is on while every
+ * check passes, when the wizard has nothing to fund and opens at Run, and while the payer's wallet, short of xBZZ or
+ * without xDAI, is all that keeps the stamp from being bought, when the wizard funds what the payer needs, the xBZZ with
+ * the price margin; that needs the payer's node id. It is off otherwise. What differs between the dialogs comes as
+ * settings and slots.
  */
 export function StampBuyForm(props: StampBuyFormProps) {
-  const { title, payer, days, rows, depth, costPlur, busy, refusal, onClose } = props;
+  const { title, payer, days, rows, depth, costPlur, onClose } = props;
   const read = readDaysFrom(days.text, days.least);
   const wallet: StampBuyWallet = { walletXbzzPlur: payer.xbzzPlur, walletXdaiWei: payer.xdaiWei };
   const problem = read === null ? buyDaysProblem(days.least) : props.problemFor(wallet);
@@ -135,11 +135,12 @@ export function StampBuyForm(props: StampBuyFormProps) {
   // Every check but the wallet's passes, so the stamp can be bought once its payer holds what it needs.
   const fundingOnly =
     problem !== null && needs !== null && props.chosen && read !== null && props.problemFor(UNREAD_WALLET) === null;
-  const wizard = props.onWizard && needs && fundingOnly ? () => props.onWizard?.(needs) : null;
-  const next = costPlur !== null ? `Next: ${formatShort(costPlur, XBZZ_DECIMALS)} xBZZ` : 'Next';
+  // Nothing to fund when every check passes; what the payer needs when its wallet is all that stands in the way.
+  const wizardNeeds: ReadonlyMap<string, FundNeed> | null =
+    props.chosen && problem === null ? new Map() : fundingOnly ? needs : null;
 
   return (
-    <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
+    <ModalDialog open onClose={onClose} maxWidth="sm" fullWidth>
       <DialogTitle>{title}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
@@ -150,7 +151,7 @@ export function StampBuyForm(props: StampBuyFormProps) {
                 {props.recommendation.text}
               </Typography>
               {props.recommendation.changed ? (
-                <Button size="small" disabled={busy} onClick={props.recommendation.onUse}>
+                <Button size="small" onClick={props.recommendation.onUse}>
                   Use it
                 </Button>
               ) : null}
@@ -165,7 +166,6 @@ export function StampBuyForm(props: StampBuyFormProps) {
               least={days.least}
               sliderLabel={days.sliderLabel}
               problem={read === null ? buyDaysProblem(days.least) : null}
-              disabled={busy}
             />
             <Typography variant="caption" sx={{ color: 'text.secondary' }}>
               {buyDaysCaption(days.least, days.captionEnd)}
@@ -178,7 +178,7 @@ export function StampBuyForm(props: StampBuyFormProps) {
               rows={rows}
               depth={depth}
               onPick={props.onDepth}
-              disabled={busy}
+              disabled={false}
               scrollToPicked={props.scrollToPicked ?? false}
             />
           ) : null}
@@ -188,7 +188,6 @@ export function StampBuyForm(props: StampBuyFormProps) {
               size="small"
               label="Label (optional)"
               value={props.label.value}
-              disabled={busy}
               onChange={(e) => props.label?.onValue(e.target.value)}
               helperText={props.label.helperText}
             />
@@ -196,16 +195,17 @@ export function StampBuyForm(props: StampBuyFormProps) {
           <Typography variant="body2">{buyWalletLine(payer.walletOf, payer.xbzzPlur, payer.xdaiWei)}</Typography>
           {props.afterWallet}
           {problem ? <Alert severity="warning">{problem}</Alert> : null}
-          {refusal ? <Alert severity="error">{refusal}</Alert> : null}
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button
           variant="contained"
-          disabled={busy || (problem !== null && wizard === null) || !props.chosen}
-          onClick={wizard ?? props.onNext}
+          disabled={wizardNeeds === null}
+          onClick={() => {
+            if (wizardNeeds) props.onWizard(wizardNeeds);
+          }}
         >
-          {wizard ? 'Start Wizard' : next}
+          {START_WIZARD}
         </Button>
       </DialogActions>
     </ModalDialog>

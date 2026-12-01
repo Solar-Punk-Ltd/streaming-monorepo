@@ -274,7 +274,7 @@ export interface PurchaseProgress {
 }
 
 /** What the paying node needs for a cost: the cost plus the price margin, less what it holds, and xDAI with none. */
-function payerNeeds(
+export function payerNeeds(
   nodeId: string,
   costPlur: string,
   xbzzPlur: string | null,
@@ -354,7 +354,14 @@ export function BuyRun<C>({
   if (reading || !view) return <Reading />;
   // Short again: the wizard goes back to Send, so nothing here buys the stamp.
   if (shortAgain) return null;
-  if (!fresh) return <Alert severity="error">{readError ?? unpriced}</Alert>;
+  if (!fresh) {
+    return (
+      <Stack spacing={2}>
+        {refusal ? <Alert severity="error">{refusal}</Alert> : null}
+        <Alert severity="error">{readError ?? unpriced}</Alert>
+      </Stack>
+    );
+  }
   return (
     <Stack spacing={2}>
       {fresh.problem !== null && !fresh.walletOnly ? <Problems problems={[fresh.problem]} /> : null}
@@ -376,12 +383,19 @@ export function BuyRun<C>({
   );
 }
 
+/** Said in the wizard when the batch cannot be priced. */
+export const NO_BATCH_PRICE = 'The price of postage could not be read, so the batch cannot be priced.';
+
+/** Said in the wizard once the row Buy new was opened on offers no purchase in the view read afresh. */
+export const ROW_NO_LONGER_OFFERS =
+  "The node's row offers no purchase now, so nothing is bought here. Close the wizard to see the row as it is.";
+
 /** The batch Buy new asks for, as chosen in its dialog: the cost is worked out again at the fresh price. */
 export type BuyPick = Omit<BatchBuyChoice, 'costPlur'>;
 
 /**
  * Buy new in the wizard: the batch chosen in Buy new's dialog, priced afresh on its node's wallet as read now, its
- * confirm step as the dialog draws it, then the purchase, `buyBatchFor`, as the Stamps tab's row follows it, until it
+ * confirm step, then the purchase, `buyBatchFor`, as the Stamps tab's row follows it, until it
  * comes to its end.
  */
 export function BatchBuyRun({ offer, pick, onShort, onStep }: WizardRunProps & { offer: BuyOffer; pick: BuyPick }) {
@@ -402,10 +416,11 @@ export function BatchBuyRun({ offer, pick, onShort, onStep }: WizardRunProps & {
       ? batchBuyQuote({ depth: pick.depth, days: pick.days, postage, walletXbzzPlur: node.xbzzPlur })
       : null;
   const choice: BatchBuyChoice | null = quote ? { ...pick, costPlur: quote.costPlur } : null;
-  // The offer as the node reads now, so the purchase names the batch it replaces now.
-  const current = node ? (buyOfferOf(node, view?.catalogue?.nodeId ?? null) ?? offer) : offer;
+  // The offer as the node reads now, so the purchase names the batch it replaces now; null once its row offers none.
+  const offered = node ? buyOfferOf(node, view?.catalogue?.nodeId ?? null) : undefined;
+  const current = offered ?? offer;
   let fresh: FreshPurchase<BatchBuyChoice> | null = null;
-  if (node && choice && quote) {
+  if (node && choice && quote && offered !== null) {
     const problem = batchBuyProblem(offer.purpose, choice, {
       postage,
       walletXbzzPlur: node.xbzzPlur,
@@ -453,7 +468,7 @@ export function BatchBuyRun({ offer, pick, onShort, onStep }: WizardRunProps & {
       readError={read.error}
       reload={load}
       fresh={fresh}
-      unpriced="The price of postage could not be read, so the batch cannot be priced."
+      unpriced={offered === null ? ROW_NO_LONGER_OFFERS : NO_BATCH_PRICE}
       purchase={async (each) => {
         await buyBatchFor(current, each);
         setBought(true);
@@ -488,7 +503,7 @@ export function archivePurchaseWait(purchase: ArchiveStampPurchase): string | nu
 
 /**
  * An archive stamp in the wizard: the stamp chosen in the buy dialog, priced afresh at the terms the admin answers
- * now, on the catalogue node's wallet, its confirm step as the dialog draws it, then `purchase`, the archive's purchase
+ * now, on the catalogue node's wallet, its confirm step, then `purchase`, the archive's purchase
  * call, and the purchase's line as the Stamps tab lists it, until it is usable or failed.
  */
 export function ArchiveBuyRun({

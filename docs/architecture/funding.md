@@ -63,11 +63,11 @@ operation runs, because each node pays from its own wallet and nothing leaves th
   and dilutes them like any other, through the node that holds it, whose wallet pays. A stamp
   that is not written any more takes top-ups only.
   **Buy archive stamp** opens the buy dialog: a depth with what it holds, the days it lasts and
-  what it costs, then a confirm without the password, since the catalogue node pays. Its first step
-  is the same form as Buy new's: the catalogue node's wallet and what it is short of, in xBZZ, and
-  Start Wizard in place of Next, which opens the funding wizard while the wallet is all that keeps
-  the stamp from being bought ([The funding wizard](#the-funding-wizard)). A stamp being
-  bought shows in the group until it is usable. With a manager that offers no purchases the dialog
+  what it costs. It is the same form as Buy new's: the catalogue node's wallet and what it is short
+  of, in xBZZ, and Start Wizard, which opens the funding wizard
+  ([The funding wizard](#the-funding-wizard)). The wizard confirms the stamp without the password,
+  since the catalogue node pays, buys it, and follows it until it is usable or failed. A stamp being
+  bought shows in the group until it is usable. With a manager that offers no purchases the wizard
   says so. A stamp left on a node that is the catalogue node no
   longer is not topped up or diluted here unless that node is a stage's node, since its wallet is
   funded outside the admin.
@@ -132,12 +132,19 @@ margin changes the amount, not when funding is asked for.
 
 ### The funding wizard
 
-An operation whose only problems are funding ones, a node short of xBZZ or holding no xDAI, keeps
-its button on: the Stamps tab's Top up or Dilute, the Chequebooks tab's Apply, and in Buy new and
-Buy an archive stamp the button that reads Start Wizard in place of Next.
-The button opens the funding wizard, a dialog that funds the short nodes from the brand wallet and
-then runs the operation, all in the one modal. Any other problem still turns the button off. The
-wizard takes five steps:
+Every funding operation is asked for through the funding wizard: the Stamps tab's Top up and
+Dilute, the Chequebooks tab's Apply, Buy new, Buy an archive stamp, and the archive panel's new stamp
+([web2-admin.md](web2-admin.md#archive-stamps)). None has a confirm of its own. The button that
+opens the wizard reads Start Wizard. It is on while every check passes, and while the only problems
+are funding ones, a node short of xBZZ or holding no xDAI. Any other problem turns it off. The wizard
+is a dialog that funds the short nodes from the brand wallet and then runs the operation, all in the
+one modal, in five steps. Its title is "Fund the nodes for" the operation.
+
+With nothing to fund, the wizard opens at Run once it has read the view. What's needed, Send and
+Arrival read "Not needed", and the title names the operation alone, such as "Buy an archive stamp".
+A send from the brand wallet still on its way is followed first, as below.
+
+The steps:
 
 1. **What's needed:** each node and what it needs, as Fund all would enter it. The wizard counts each
    node's target from the balances it reads as it opens: what the node held, plus what it needs.
@@ -150,11 +157,11 @@ wizard takes five steps:
 3. **Arrival:** the wizard reads the nodes every 10 seconds until each holds its target. After 2
    minutes it says the funds are slow to arrive, and Send what is still missing sends only the
    difference.
-4. **Run:** in the wizard, the operation's own confirm step, as its tab's dialog shows it: the
-   batches, chequebook moves or stamp to buy, read again with today's price, what each comes to,
-   and the button that asks for it. Then the operation's progress, as its tab shows it. A node that
-   is short again at today's price takes the wizard back to What's needed with just the
-   difference, in the same modal.
+4. **Run:** the operation's confirm step: the batches, chequebook moves or stamp to buy, read
+   again with today's price, what each comes to, and the button that asks for it. To change the
+   choice, close the wizard and open the operation again. Then the operation's progress, as its tab
+   shows it. A node that is short again at today's price takes the wizard back to What's needed with
+   just the difference, in the same modal.
 5. **Done:** once the operation has come to its end, the wizard says so under its results: each
    transaction's link on Gnosis Chain's block explorer for a stamp operation or a chequebook move,
    the purchase's lines for Buy new, and the purchase's line for an archive stamp once it is usable
@@ -166,8 +173,7 @@ off and Esc does nothing. Once a step waits on you or ends, the X at its top rig
 A step that takes longer than usual lets it close too: the wait for the nodes after 2 minutes, a
 send or the operation after 10. A click beside the wizard never closes it. Closing it never stops a
 send or an operation: the tab reads its view again and shows each, and opening the wizard again
-picks up a send still on its way. Fund all stays on the Stamps and Chequebooks tabs, for funding by
-hand on the Balance tab.
+picks up a send still on its way.
 
 The Stamps and Chequebooks tabs take Select all and Clear, and a checkbox before each group's name
 ticks or clears that group. The Balance tab takes Clear all only.
@@ -191,12 +197,13 @@ an unencrypted batch without erasure coding, not its `2^depth` chunks), the payi
 and what the wallet is short of, in xBZZ rounded up to three decimals as Fund all rounds, such as
 "The node's wallet is 0.219 xBZZ short of the batch's cost.". The archive stamp's dialog shares this
 form and says the same of the catalogue node's wallet.
-A short wallet is filled through the funding wizard, with the price margin: while the wallet is all
-that keeps the batch from being bought, the dialog's button reads Start Wizard in place of Next, and
-the wizard then buys the batch as chosen in its own modal
-([The funding wizard](#the-funding-wizard)). A confirm comes before the purchase and no password,
-since the node pays from its own wallet. A price that moved between the dialog and the confirm
-refuses the purchase with the new cost.
+The dialog's one button, Start Wizard, closes it and opens the funding wizard, named for the
+dialog, such as "Buy a new batch for rung-720p" ([The funding wizard](#the-funding-wizard)). The
+wizard fills a short wallet with the price margin, then buys the batch as chosen in its own modal.
+Its confirm step names the batch, the exact cost and what follows the purchase, and asks no
+password, since the node pays from its own wallet. A price that moved since that step read it
+refuses the purchase with the new cost, and the wizard prices the batch again. Once the node's row
+offers no purchase, the wizard says so and buys nothing.
 
 **A rung's batch**, and a single-node stage's own:
 

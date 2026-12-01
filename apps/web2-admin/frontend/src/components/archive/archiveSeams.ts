@@ -3,12 +3,12 @@ import type {
   ArchiveBuyChoice,
   ArchiveBuyTerms,
   ArchiveJobSummary,
-  ArchiveStampPurchase,
   ArchiveStartRequest,
   StreamArchiveSummary,
 } from '@streaming-monorepo/web2-admin-common';
 
 import type { FundingWizardRequest } from '../funding/wizard';
+import type { ArchivePick } from '../funding/WizardRuns';
 
 /**
  * The seams of the console's archive parts, so each is built and tested against the others' shapes alone:
@@ -16,9 +16,10 @@ import type { FundingWizardRequest } from '../funding/wizard';
  * `@streaming-monorepo/web2-admin-common` (`archive.ts`).
  *
  * - The buy dialog, `BuyStampDialog.tsx`, is one component for two places: the Stamps tab's "Buy archive stamp" and
- *   the archive panel's "Buy a new archive stamp". It takes {@link BuyStampDialogProps} and sends nothing itself: the
- *   caller's `onConfirm` does. On the Stamps tab that is a POST to `ARCHIVE_STAMP_PURCHASES_PATH`, in the archive
- *   panel a POST to `archiveConfirmPurchasePath(id)` for the archive it was opened for, each with the choice.
+ *   the archive panel's "Buy a new archive stamp". It takes {@link BuyStampDialogProps} and sends nothing itself: it
+ *   opens the funding wizard, whose run the caller's `runFor` makes. On the Stamps tab that run's purchase is a POST to
+ *   `ARCHIVE_STAMP_PURCHASES_PATH` (`ArchiveBuyRun`), in the archive panel a POST to `archiveConfirmPurchasePath(id)`
+ *   for the archive it was opened for (`ArchiveJobBuyRun`), each with the choice.
  * - The badge, `ArchiveBadge.tsx`, takes {@link ArchiveBadgeProps}. The stream list, the Archive page and the stream
  *   page show it.
  * - The provider, `ArchiveProvider.tsx`, offers {@link ArchiveContextValue} through `useArchive()` to every page, as
@@ -44,26 +45,22 @@ export interface BuyStampDialogProps {
    * Stamps tab, every depth of the capacity table is offered, starting on the shallowest.
    */
   chunkCount?: number;
-  /** True while the choice is being sent, when the dialog takes no second confirm. */
-  busy: boolean;
-  /**
-   * The API's sentence when it refused the choice, shown in the dialog, or null: `ARCHIVE_PURCHASES_NOT_OFFERED` for
-   * a manager that offers no purchases, the new cost when the price moved, what the wallet lacks.
-   */
-  refusal: string | null;
-  /** The user confirmed this choice, after the confirm step that names its cost. The caller sends it. */
-  onConfirm: (choice: ArchiveBuyChoice) => void;
   /** The X at the top right, and Esc: the dialog has no Cancel of its own. */
   onClose: () => void;
   /**
-   * The catalogue node's id, which pays: the funding wizard funds it. Left out, as in the archive panel, which is not
-   * on the Funding page, the wizard is not offered and a short wallet is only said.
+   * The catalogue node's id, which pays: the funding wizard funds it. Null while it is not known, when a wallet short
+   * of the stamp keeps Start Wizard off and is only said.
    */
-  payerNodeId?: string | null;
-  /** Opens the funding wizard for the stamp, while the catalogue node's wallet is all that keeps it from being bought. */
-  onWizard?: (request: FundingWizardRequest) => void;
-  /** The purchase the wizard asks for once the node holds what it needs: on the Stamps tab, `api.buyArchiveStamp`. */
-  purchase?: (choice: ArchiveBuyChoice) => Promise<ArchiveStampPurchase>;
+  payerNodeId: string | null;
+  /** Start Wizard: opens the funding wizard for the stamp chosen, which then buys it. */
+  onWizard: (request: FundingWizardRequest) => void;
+  /**
+   * The wizard's run for the stamp chosen, as its host buys it: the confirm step at the price read afresh, the purchase
+   * and its progress. The Stamps tab's buys with `api.buyArchiveStamp`, the archive panel's confirms the stamp its
+   * archive waits for. An API refusal, such as `ARCHIVE_PURCHASES_NOT_OFFERED` or the new cost when the price moved, is
+   * said in the run.
+   */
+  runFor: (pick: ArchivePick) => FundingWizardRequest['run'];
 }
 
 /** The stream list's badge. It shows `ARCHIVE_BADGE_TEXT` for the state, and nothing for a stream with no archive. */

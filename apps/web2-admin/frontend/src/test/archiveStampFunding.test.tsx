@@ -1,16 +1,21 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ArchiveStampPurchase, ArchiveStampsResponse } from '@streaming-monorepo/web2-admin-common';
+import {
+  ARCHIVE_PURCHASES_NOT_OFFERED,
+  type ArchiveStampPurchase,
+  type ArchiveStampsResponse,
+} from '@streaming-monorepo/web2-admin-common';
 
 import { PURCHASE_POLL_MS } from '../components/funding/ArchiveStamps';
+import { NOT_NEEDED } from '../components/funding/FundingWizard';
 import { FIRST_STAMP_SELECTION, type StampSelection } from '../components/funding/stamps';
 import { StampsTab } from '../components/funding/StampsTab';
 import type { FundingWizardRequest } from '../components/funding/wizard';
 import { PURCHASE_DONE } from '../components/funding/WizardRuns';
 import { FundingPage } from '../pages/FundingPage';
 import { makeArchivePurchase, makeArchiveStamps, makeStampView, THIRTY_DAYS_DEPTH_20, xbzz } from './fundingFixtures';
-import { jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
+import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
 import { drawRun } from './wizardRun';
 
 const FUNDING = '/api/funding';
@@ -92,7 +97,7 @@ describe('buying an archive stamp the catalogue node cannot pay for yet', () => 
     serve();
     const request = await wizardRequest();
 
-    expect(request.action).toBe('Buy');
+    expect(request.action).toBe('Buy an archive stamp');
     expect([...request.needs]).toEqual([['catalogue:bee', { fundPlur: xbzz('0.741'), noGas: false }]]);
     await waitForPageHandedBack();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -158,7 +163,7 @@ describe('buying an archive stamp the catalogue node cannot pay for yet', () => 
     expect(postsTo(fetchMock, PURCHASES)).toHaveLength(0);
   });
 
-  it('keeps Next off for any other problem, the wallet short as well', async () => {
+  it('keeps Start Wizard off for any other problem, the wallet short as well', async () => {
     serve();
     const onWizard = vi.fn<(request: FundingWizardRequest) => void>();
     renderWithProviders(<StampsAlone onWizard={onWizard} />);
@@ -166,7 +171,50 @@ describe('buying an archive stamp the catalogue node cannot pay for yet', () => 
     fireEvent.change(dialog.getByRole('textbox', { name: 'Days' }), { target: { value: '1' } });
 
     expect(dialog.getByText('The days are a whole number, 2 or more.')).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: /^Next/ })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeDisabled();
     expect(onWizard).not.toHaveBeenCalled();
+  });
+});
+
+describe('buying an archive stamp the catalogue node can pay for', () => {
+  it('opens the funding wizard at Run with nothing to fund, and buys the stamp there', async () => {
+    const fetchMock = serve({ stamps: () => withWallet(xbzz('100')) });
+    renderWithProviders(<FundingPage />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
+    const dialog = await pickDepth22();
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+
+    const wizard = within(await screen.findByRole('dialog', { name: 'Buy an archive stamp' }));
+    expect(await wizard.findByRole('heading', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
+    expect(wizard.getAllByText(NOT_NEEDED)).toHaveLength(3);
+    expect(wizard.queryByRole('table', { name: 'What the nodes need' })).not.toBeInTheDocument();
+    expect(postsTo(fetchMock, PURCHASES)).toHaveLength(0);
+
+    fireEvent.click(wizard.getByRole('button', { name: 'Buy for 5.218 xBZZ' }));
+    await waitFor(() => expect(postsTo(fetchMock, PURCHASES)).toHaveLength(1));
+    expect(await wizard.findByText('Being bought: depth 22, 5.218 xBZZ.')).toBeInTheDocument();
+  });
+
+  it("says the API's refusal in the wizard's confirm step, and reads the terms again", async () => {
+    const fetchMock = mockFetch([
+      { path: FUNDING, respond: () => jsonOk(makeStampView()) },
+      { path: ARCHIVE_STAMPS, respond: () => jsonOk(withWallet(xbzz('100'))) },
+      {
+        path: PURCHASES,
+        method: 'POST',
+        respond: () => jsonError(409, { error: 'archive_refused', message: ARCHIVE_PURCHASES_NOT_OFFERED }),
+      },
+    ]);
+    const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith(ARCHIVE_STAMPS)).length;
+    const request = await wizardRequest();
+    cleanup();
+    const run = drawRun(request);
+    const buy = await run.findByRole('button', { name: 'Buy for 5.218 xBZZ' });
+    const before = reads();
+    fireEvent.click(buy);
+
+    expect(await run.findByText(ARCHIVE_PURCHASES_NOT_OFFERED)).toBeInTheDocument();
+    expect(run.onStep).not.toHaveBeenCalled();
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 });

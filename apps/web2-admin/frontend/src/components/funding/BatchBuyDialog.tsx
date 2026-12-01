@@ -1,17 +1,5 @@
 import { useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Stack,
-  ToggleButton,
-  ToggleButtonGroup,
-  Typography,
-} from '@mui/material';
+import { Alert, Box, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import {
   BATCH_BUY_DEFAULT_DAYS,
   BATCH_BUY_MIN_DAYS,
@@ -25,7 +13,6 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import { formatTimeLeft, shortHex } from '../../format';
-import { ModalDialog } from '../ModalDialog';
 import { chunkCount, formatCapacity } from '../archive/archiveText';
 import { formatShort, formatUnits, roundUpUnits } from './amounts';
 import type { FundNeed } from './balance';
@@ -91,29 +78,23 @@ export interface BatchBuyDialogProps {
   offer: BuyOffer;
   /** Today's price, from the Funding view, or null when it was not read. */
   postage: FundingPostage | null;
-  /** True while the choice is being sent, when the dialog takes no second confirm. */
-  busy: boolean;
-  /** The API's sentence when it refused the choice, or null: the new cost when the price moved, what the wallet lacks. */
-  refusal: string | null;
-  /** The user confirmed this choice, after the confirm step that names its cost. The caller sends it. */
-  onConfirm: (choice: BatchBuyChoice) => void;
   /** The X at the top right, and Esc: the dialog has no Cancel of its own. */
   onClose: () => void;
-  /** Opens the funding wizard for the batch, while the node's wallet is all that keeps it from being bought. */
-  onWizard?: (request: FundingWizardRequest) => void;
+  /** Opens the funding wizard, which buys the batch as chosen here: Start Wizard. */
+  onWizard: (request: FundingWizardRequest) => void;
 }
 
-/** The confirm step's title. */
+/** The confirm step's title, as the funding wizard draws it. */
 export const BUY_CONFIRM_TITLE = 'Buy this batch?';
 
-/** The confirm step's button: the batch's exact cost. */
+/** The confirm step's button, in the funding wizard: the batch's exact cost. */
 export function buyConfirmLabel(quote: Pick<BatchBuyQuote, 'costPlur'>): string {
   return `Buy for ${xbzz(quote.costPlur)}`;
 }
 
 /**
- * The confirm step's content, as Buy new's dialog and the funding wizard draw it: the batch, its exact cost, what
- * follows the purchase, who pays, and the caller's refusal.
+ * The confirm step's content, as the funding wizard draws it: the batch, its exact cost, what follows the purchase, who
+ * pays, and the API's refusal.
  */
 export function BuyConfirmContent({
   offer,
@@ -150,7 +131,7 @@ export function BuyConfirmContent({
 }
 
 /** The dialog's content, mounted afresh each time it opens, so a second purchase starts from the recommendation. */
-function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onWizard }: BatchBuyDialogProps) {
+function BuyBody({ offer, postage, onClose, onWizard }: BatchBuyDialogProps) {
   const { node, purpose, replacesBatchId } = offer;
   const [least, most] = batchBuyDepthRange(purpose);
   const recommended = node.replacement ?? { depth: least, immutable: true };
@@ -159,7 +140,6 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onWizard }
   const [daysText, setDaysText] = useState(String(BATCH_BUY_DEFAULT_DAYS));
   const [depth, setDepth] = useState(startDepth);
   const [immutable, setImmutable] = useState(startImmutable);
-  const [confirming, setConfirming] = useState(false);
 
   const days = readDaysFrom(daysText, BATCH_BUY_MIN_DAYS);
   const quoteAt = (d: number) =>
@@ -177,45 +157,20 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onWizard }
   const changed = days !== BATCH_BUY_DEFAULT_DAYS || depth !== startDepth || immutable !== startImmutable;
   const title = purpose === 'catalogue' ? 'Buy a new catalogue batch' : `Buy a new batch for ${node.label}`;
 
-  if (confirming && choice && quote && days !== null) {
-    return (
-      <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
-        <DialogTitle>{BUY_CONFIRM_TITLE}</DialogTitle>
-        <DialogContent>
-          <BuyConfirmContent offer={offer} choice={choice} quote={quote} refusal={refusal} />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setConfirming(false)} disabled={busy}>
-            Back
-          </Button>
-          <Button
-            variant="contained"
-            disabled={busy}
-            startIcon={busy ? <CircularProgress size={16} /> : null}
-            onClick={() => onConfirm(choice)}
-          >
-            {buyConfirmLabel(quote)}
-          </Button>
-        </DialogActions>
-      </ModalDialog>
-    );
-  }
-
   const shortfall = quote?.shortfallPlur ?? null;
-  // The wizard takes the batch as chosen here, and buys it in its own modal once the node holds what it needs.
-  const wizard =
-    onWizard && choice
-      ? (needs: ReadonlyMap<string, FundNeed>) => {
-          const pick = { depth: choice.depth, immutable: choice.immutable, days: choice.days };
-          onWizard({
-            action: 'Buy',
-            needs,
-            run: (props) => <BatchBuyRun offer={offer} pick={pick} {...props} />,
-            onClosed: () => undefined,
-          });
-          onClose();
-        }
-      : undefined;
+  // The wizard takes the batch as chosen here, confirms it at the price it reads afresh and buys it in its own modal,
+  // once the node holds what it needs. The form opens it only with a choice made.
+  const wizard = (needs: ReadonlyMap<string, FundNeed>) => {
+    if (!choice) return;
+    const pick = { depth: choice.depth, immutable: choice.immutable, days: choice.days };
+    onWizard({
+      action: title,
+      needs,
+      run: (props) => <BatchBuyRun offer={offer} pick={pick} {...props} />,
+      onClosed: () => undefined,
+    });
+    onClose();
+  };
 
   return (
     <StampBuyForm
@@ -265,7 +220,6 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onWizard }
               exclusive
               size="small"
               value={immutable}
-              disabled={busy}
               aria-label="Kind"
               onChange={(_event, next: boolean | null) => {
                 if (next !== null) setImmutable(next);
@@ -296,11 +250,8 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onWizard }
           </Typography>
         ) : null
       }
-      busy={busy}
-      refusal={refusal}
-      onNext={() => setConfirming(true)}
       onClose={onClose}
-      {...(wizard ? { onWizard: wizard } : {})}
+      onWizard={wizard}
     />
   );
 }
@@ -310,12 +261,12 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onWizard }
  * recommendation, the depth and kind of the batch it replaces and {@link BATCH_BUY_DEFAULT_DAYS} days, with a way back
  * to it once changed. The calculator is the Stamps tab's days and the buy dialogs' depth rows, priced with the common
  * `batchBuyQuote`: each depth's size and cost for the days, then for the picked one its life at today's price, the
- * paying node's wallet and what it is short of. The common `batchBuyProblem` says why a choice cannot be bought; while
- * the wallet is all it refuses, the button reads Start Wizard: it closes the dialog and opens the funding wizard, which
- * funds the node, the xBZZ with the price margin, and buys the batch as chosen here in its own modal once the node
- * holds what it needs. A confirm step names the batch, the exact cost and what follows the purchase before
- * `onConfirm`, whose choice carries the cost, so the API refuses it when the price moved. The dialog sends nothing
- * itself, and shows the caller's `refusal`.
+ * paying node's wallet and what it is short of. The common `batchBuyProblem` says why a choice cannot be bought. Start
+ * Wizard closes the dialog and opens the funding wizard, named for the dialog's title, which funds the node when its
+ * wallet is all that keeps the batch from being bought, the xBZZ with the price margin, and otherwise opens at Run. There
+ * it confirms the batch at the price read afresh, naming the exact cost and what follows the purchase, buys it with the
+ * choice carrying that cost, so the API refuses it when the price moved, and follows the purchase. The dialog sends
+ * nothing itself.
  */
 export function BatchBuyDialog({ open, ...props }: BatchBuyDialogProps & { open: boolean }) {
   return open ? <BuyBody {...props} /> : null;

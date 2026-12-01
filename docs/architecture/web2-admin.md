@@ -230,8 +230,9 @@ places:
 - **The Stamps tab**, where the "Archive stamps" group has a "Buy archive stamp" button. The
   purchase goes to the admin's own purchase route, which asks the manager.
 - **The archive panel**, which offers the archive stamps that have room, or "Buy a new archive
-  stamp" sized to the selection. The confirm goes to the job, which owns that purchase and asks the
-  manager.
+  stamp" sized to the selection. The panel opens the funding wizard over itself, and the wizard's
+  confirm goes to the job, which owns that purchase and asks the manager. The wizard funds the
+  catalogue node, as the funding view names it, when the node's wallet is short.
 
 The dialog works like this:
 
@@ -244,14 +245,16 @@ The dialog works like this:
 3. **Cost.** Each chunk gets the price of every block of those days, and the batch costs that
    amount for each of its `2^depth` stamps, in xBZZ, plus gas in xDAI. The dialog shows the cost,
    the catalogue node's wallet balances, and what is missing when they fall short.
-4. **Confirm.** A confirm dialog without the password, as for a top-up, since the node pays. The
-   choice is the depth, the days and the cost the dialog showed. The API prices it again, and
-   refuses a cost that is another by then, so the cost the user confirmed is exactly what is spent.
-   The node's wallet is the most a purchase can spend, and only a password-confirmed transfer from
-   the brand wallet fills it.
+4. **Confirm.** Start Wizard opens the funding wizard ([funding.md](funding.md#the-funding-wizard)),
+   which funds a short catalogue node first and then shows the confirm step without the password,
+   as for a top-up, since the node pays. The choice is the depth, the days and the cost the wizard
+   priced from the terms it read again: the Stamps tab's or the job's proposal. The API prices it
+   again, and refuses a cost that is another by then, so the cost the user confirmed is exactly what
+   is spent. The node's wallet is the most a purchase can spend, and only a password-confirmed
+   transfer from the brand wallet fills it.
 5. **Buy, then wait.** The admin records the purchase and asks the manager. A new batch is usable
-   some minutes after its transaction, and the Stamps tab shows it as being bought, then waiting to
-   be usable.
+   some minutes after its transaction. The wizard shows it as being bought, then waiting to be
+   usable, and says it is done once it is usable or failed; the Stamps tab lists it too.
 
 | Case                                              | Outcome                                                                                                          |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -259,10 +262,10 @@ The dialog works like this:
 | The node does not answer                          | the purchase fails, and nothing was spent                                                                        |
 | The node does not buy the stamp                   | the purchase fails, in Bee's words from the manager's status route when it gives any                             |
 | The manager stops between asking and the answer   | the manager finds the batch on the node by the purchase's own label and settles it, or fails it after 30 minutes |
-| The price moved since the dialog priced the stamp | refused with the cost now, to confirm again                                                                      |
+| The price moved since the wizard priced the stamp | refused with the cost now, to confirm again                                                                      |
 | The batch does not become usable in 30 minutes    | an archive job waiting for it pauses with the reason                                                             |
 | Another operation is under way on the node        | refused in the manager's own sentence when it sends one, to try again once it has ended                          |
-| The manager offers no purchases                   | the dialog says so, as a manager older than archive stamps answers                                               |
+| The manager offers no purchases                   | the wizard says so, as a manager older than archive stamps answers                                               |
 
 ### The job
 
@@ -275,7 +278,7 @@ quality is started from the Archive page alone
 | State                      | What happens                                                                                                                                                                                                                                                             |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `measuring`                | reads each segment root's span and level, which gives the bytes and an upper bound of the chunks, and proves each segment's root is on Swarm before any postage is spent. A chunk deeper in a segment that cannot be read shows while copying, as the `unreadable` pause |
-| `awaiting_purchase`        | with "Buy a new archive stamp": the buy dialog comes to front with the sized stamp, its cost and what the wallet lacks, for the user's confirm                                                                                                                           |
+| `awaiting_purchase`        | with "Buy a new archive stamp": the buy dialog comes to front with the sized stamp, its cost and what the wallet lacks, and its funding wizard takes the user's confirm                                                                                                  |
 | `buying`, `waiting_usable` | the purchase runs, then the job waits until the batch is usable and the manager lists it as writable, which can come later, since the manager may list a new batch while Bee still has it pending. Thirty minutes after the purchase it pauses as `batch`, saying why    |
 | `copying`                  | chunks are read through the catalogue node and posted to it under the archive stamp                                                                                                                                                                                      |
 | `verifying`                | waits for Bee to report every posted chunk synced                                                                                                                                                                                                                        |

@@ -37,6 +37,14 @@ export const ARRIVAL_SLOW_MS = 2 * 60_000;
 /** The wizard's steps, as its stepper names them. The last is the operation's own progress, on its tab. */
 export const WIZARD_STEPS = ["What's needed", 'Send', 'Arrival', 'Run', 'Done'] as const;
 
+/** Said under each of the first three steps while there is nothing to fund, so the operation is asked for at once. */
+export const NOT_NEEDED = 'Not needed';
+
+/** The wizard's title: the operation alone when there is nothing to fund as it opens, else what it funds the nodes for. */
+export function wizardTitle(action: string, funds: boolean): string {
+  return funds ? `Fund the nodes for “${action}”` : action;
+}
+
 /** Said while the wizard waits for a send that was on its way when it opened. */
 export const EARLIER_SEND =
   'A send from the brand wallet is still on its way. The wizard waits for it before it sends.';
@@ -83,9 +91,13 @@ function working(stage: Stage): boolean {
   return stage.kind === 'sending' || stage.kind === 'arriving' || (stage.kind === 'run' && stage.step === 'progress');
 }
 
-/** The step the stepper marks: Run for the operation's confirm step and progress, every step done once it ended. */
-function activeStep(stage: Stage): number {
+/**
+ * The step the stepper marks: Run for the operation's confirm step and progress, every step done once it ended. With
+ * nothing to fund, Run from the start, while the wizard reads the view.
+ */
+function activeStep(stage: Stage, nothingToFund: boolean): number {
   if (stage.kind === 'run') return stage.step === 'done' ? WIZARD_STEPS.length : 3;
+  if (nothingToFund) return 3;
   return { needs: 0, sending: 1, arriving: 2 }[stage.kind];
 }
 
@@ -200,6 +212,10 @@ function requestIdOf(request: FundingWizardRequest): number {
  * what is happening, and the wizard holds itself open until the step ends or takes longer than usual. Closing it never
  * stops what was sent or asked for: the tab reads its view again (`onClosed`) and shows it, and opening it again starts
  * from what is still missing. Each request starts it afresh.
+ *
+ * Every funding operation is asked for through it, so a request may need nothing: the wizard then opens at Run once
+ * it has read the view, What's needed, Send and Arrival say {@link NOT_NEEDED}, and its title names the operation
+ * alone. A node found short at the fresh price still takes it back to Send.
  */
 export function FundingWizard({ request, onClose }: { request: FundingWizardRequest; onClose: () => void }) {
   return <Wizard key={requestIdOf(request)} request={request} onClose={onClose} />;
@@ -272,7 +288,9 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
   // It holds itself open while it works, until a step takes longer than usual: closing then stops nothing.
   const busy = working(stage);
   const holdOpen = busy && !slow && !takingLong;
-  const step = activeStep(stage);
+  // Nothing to fund and no send to follow: What's needed, Send and Arrival say they are not needed, and are not ticked.
+  const nothingToFund = needs.size === 0 && followed === null;
+  const step = activeStep(stage, nothingToFund);
 
   // The operation found a node short again at the price it read: back to Send with what that reading says it lacks.
   const onShort = useCallback((missing: ReadonlyMap<string, FundNeed>, reading: FundingView) => {
@@ -297,13 +315,16 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
       fullWidth
       aria-labelledby="funding-wizard-title"
     >
-      <DialogTitle id="funding-wizard-title">{`Fund the nodes for “${request.action}”`}</DialogTitle>
+      <DialogTitle id="funding-wizard-title">{wizardTitle(request.action, request.needs.size > 0)}</DialogTitle>
       <DialogContent>
         <Stack spacing={2}>
           <Stepper activeStep={step} alternativeLabel>
             {WIZARD_STEPS.map((label, index) => (
-              <Step key={label}>
+              <Step key={label} {...(nothingToFund && index < 3 ? { completed: false, disabled: true } : {})}>
                 <StepLabel
+                  {...(nothingToFund && index < 3
+                    ? { optional: <Typography variant="caption">{NOT_NEEDED}</Typography> }
+                    : {})}
                   icon={
                     busy && index === step ? (
                       <CircularProgress size={24} aria-label={`${label} under way`} />
@@ -363,7 +384,9 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
           {stage.kind === 'run' ? (
             <Stack spacing={2}>
               {stage.step === 'confirm' ? (
-                <Typography variant="body2">{`The nodes hold what “${request.action}” needs. ${RUN_FRESH}`}</Typography>
+                <Typography variant="body2">
+                  {nothingToFund ? RUN_FRESH : `The nodes hold what “${request.action}” needs. ${RUN_FRESH}`}
+                </Typography>
               ) : null}
               {stage.step === 'progress' ? <Typography variant="body2">{running(request.action)}</Typography> : null}
               {request.run({ onShort, onStep })}
