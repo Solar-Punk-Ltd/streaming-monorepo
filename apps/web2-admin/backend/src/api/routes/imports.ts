@@ -1,14 +1,24 @@
-import type { ImportActionRequest, ImportCurrentResponse } from '@streaming-monorepo/web2-admin-common';
-import { Request, RequestHandler, Response, Router } from 'express';
+import {
+  IMPORT_PART_MAX_BYTES,
+  type ImportActionRequest,
+  type ImportCurrentResponse,
+  type ImportOffsetAnswer,
+  type ImportPartAnswer,
+} from '@streaming-monorepo/web2-admin-common';
+import express, { Request, RequestHandler, Response, Router } from 'express';
 
+import { RequestShapeError } from '../../domain/errors/index.js';
+import { ImportOffsetError, type ImportReceiving } from '../../domain/import/ImportReceiving.js';
 import type { ImportService } from '../../domain/import/ImportService.js';
-import { importActionSchema, importIdParamSchema } from '../../schemas/import.js';
+import { importActionSchema, importIdParamSchema, partOffsetOf } from '../../schemas/import.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { actorOf } from '../middleware/requireAuth.js';
 import { validateBody, validateParams } from '../middleware/validate.js';
 
 export interface ImportRoutesDeps {
   importService: ImportService;
+  /** Receiving the file's parts. Absent, the parts route is not served. */
+  importReceiving?: ImportReceiving;
   requireAuth: RequestHandler;
 }
 
@@ -20,10 +30,16 @@ export interface ImportRoutesDeps {
  *   or closes the widget for the user who asks. 409 with the sentence when the import is in a state the action does
  *   not apply to, or the stamp cannot be written, and 404 when the import is gone.
  *
- * The options an import starts from are under the stream: `GET /api/streams/:id/import`.
+ * - `PUT /api/import/:id/file?offset=` takes one part of the file, `application/octet-stream`, up to
+ *   `IMPORT_PART_MAX_BYTES`, at the offset the server holds, and answers how many bytes it holds now. A part at another
+ *   offset is answered 409 `import_offset` with the offset the next part starts at, and a part for an import that is
+ *   paused or past receiving 409 `import_refused` `not_now`. The part that makes the file whole moves the import to
+ *   `checking`.
+ *
+ * The options an import starts from, and its start, are under the stream: `/api/streams/:id/import`.
  */
 export function createImportRouter(deps: ImportRoutesDeps): Router {
-  const { importService, requireAuth } = deps;
+  const { importService, importReceiving, requireAuth } = deps;
   const router = Router();
 
   router.use(requireAuth);
@@ -48,6 +64,31 @@ export function createImportRouter(deps: ImportRoutesDeps): Router {
       res.json(response);
     }),
   );
+
+  if (importReceiving) {
+    router.put(
+      '/:id/file',
+      validateParams(importIdParamSchema),
+      express.raw({ type: 'application/octet-stream', limit: IMPORT_PART_MAX_BYTES }),
+      asyncHandler(async (req: Request, res: Response) => {
+        const offset = partOffsetOf(req.query);
+        if (offset === null) throw new RequestShapeError(['offset must be a whole number of bytes']);
+        if (!Buffer.isBuffer(req.body)) {
+          throw new RequestShapeError(['a part is sent as application/octet-stream']);
+        }
+        try {
+          const answer: ImportPartAnswer = {
+            bytesReceived: await importReceiving.receivePart(String(req.params.id), offset, req.body),
+          };
+          res.json(answer);
+        } catch (error) {
+          if (!(error instanceof ImportOffsetError)) throw error;
+          const answer: ImportOffsetAnswer = { error: 'import_offset', bytesReceived: error.bytesReceived };
+          res.status(409).json(answer);
+        }
+      }),
+    );
+  }
 
   return router;
 }
