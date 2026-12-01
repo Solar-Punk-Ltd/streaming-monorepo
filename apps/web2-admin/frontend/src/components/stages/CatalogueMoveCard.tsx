@@ -166,9 +166,6 @@ export function CatalogueMoveCard({
                 </DialogContentText>
               </DialogContent>
               <DialogActions>
-                <Button onClick={() => setConfirming(false)} disabled={busy}>
-                  Cancel
-                </Button>
                 <Button onClick={() => void start(waiting.targetBatchId)} disabled={busy} variant="contained">
                   {failed ? 'Retry the move' : 'Move the catalogue'}
                 </Button>

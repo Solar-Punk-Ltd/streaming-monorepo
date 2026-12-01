@@ -419,9 +419,6 @@ function UseStampDialog({
         ) : null}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>
-          Cancel
-        </Button>
         <Button variant="contained" disabled={busy || choice === ''} onClick={() => onUse(choice)}>
           Use this stamp
         </Button>
@@ -924,7 +921,6 @@ export function ArchivePanel() {
         title="Cancel the archive?"
         message={CANCEL_ARCHIVE_PROMPT}
         confirmText="Cancel archive"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() =>
           void run(async () => {

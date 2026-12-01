@@ -105,7 +105,6 @@ export function ClearFileButton() {
         title="Clear the kept file?"
         message={CLEAR_EXPORT_PROMPT}
         confirmText="Clear"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() => void clear()}
         onCancel={() => setConfirm(false)}
@@ -386,7 +385,6 @@ export function ExportPanel() {
         title="Cancel the export?"
         message={CANCEL_EXPORT_PROMPT}
         confirmText="Cancel export"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() =>
           void run(async () => {
@@ -401,7 +399,6 @@ export function ExportPanel() {
         title="Clear the kept file?"
         message={CLEAR_EXPORT_PROMPT}
         confirmText="Clear"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() =>
           void run(async () => {

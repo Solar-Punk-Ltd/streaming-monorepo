@@ -12,7 +12,6 @@ import { errorMessage } from '../../errors';
 import { BuyStampDialog } from '../archive/BuyStampDialog';
 import { purchaseRefusal } from '../archive/archiveText';
 import { formatShort } from './amounts';
-import type { FundNeed } from './balance';
 import type { FundingWizardRequest } from './wizard';
 
 /** How often the tab reads the archive stamps again while a purchase is still running. */
@@ -108,22 +107,19 @@ export function useArchiveStamps(version: unknown, onPurchaseSettled: () => void
  * admin answered: when no stamp can be bought now it says why instead of opening the dialog, and a purchase the manager
  * does not offer is said in the dialog. A refused purchase reads the stamps again, so the dialog, still open with the
  * refusal, prices the stamp at the terms the admin answers now, such as a price of postage that moved. A purchase
- * started here is followed in the list until it is usable. With the catalogue node's id, a wallet short of the stamp
- * offers Fund it in the dialog, and Next opens the funding wizard while that is all that keeps it from being bought.
+ * started here is followed in the list until it is usable. With the catalogue node's id, the dialog's button reads
+ * Start Wizard and opens the funding wizard while a wallet short of the stamp is all that keeps it from being bought.
  */
 export function ArchiveStampsFooter({
   read,
   onBought,
   payerNodeId = null,
-  onFund,
   onWizard,
 }: {
   read: ArchiveStampsRead;
   onBought: () => void;
-  /** The catalogue node's id, which pays for the stamp: Fund it and the funding wizard fund it. */
+  /** The catalogue node's id, which pays for the stamp: the funding wizard funds it. */
   payerNodeId?: string | null;
-  /** Fund it in the buy dialog: opens the Balance tab with what the catalogue node lacks entered. */
-  onFund?: (needs: ReadonlyMap<string, FundNeed>) => void;
   /** Opens the funding wizard for the stamp chosen in the buy dialog, which then buys it. */
   onWizard?: (request: FundingWizardRequest) => void;
 }) {
@@ -206,7 +202,6 @@ export function ArchiveStampsFooter({
           onConfirm={(choice) => void confirm(choice)}
           onClose={() => setOpen(false)}
           payerNodeId={payerNodeId}
-          {...(onFund ? { onFund } : {})}
           {...(onWizard ? { onWizard, purchase: api.buyArchiveStamp } : {})}
         />
       ) : null}

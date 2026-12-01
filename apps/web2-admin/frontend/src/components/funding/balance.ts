@@ -100,10 +100,10 @@ export const GAS_WEI = NODE_GAS_FUND_WEI;
 export const GAS_XDAI = formatUnits(GAS_WEI, FUNDING_KIND_DECIMALS.xdai);
 
 /**
- * What a node needs for what is ticked on the Stamps or the Chequebooks tab, or for a batch Buy new buys: the xBZZ Fund
- * all or Fund it enters, in PLUR, or null when it lacks none, and whether it holds no xDAI for the gas. For a stamp
- * operation the xBZZ carries the price margin ({@link fundWithMargin}); for a chequebook deposit it is what the node
- * lacks, exactly. Either is rounded up to three decimals.
+ * What a node needs for what is ticked on the Stamps or the Chequebooks tab, or for a stamp a buy dialog buys: the xBZZ
+ * Fund all enters or the funding wizard sends, in PLUR, or null when it lacks none, and whether it holds no xDAI for
+ * the gas. For a stamp operation the xBZZ carries the price margin ({@link fundWithMargin}); for a chequebook deposit
+ * it is what the node lacks, exactly. Either is rounded up to three decimals.
  */
 export interface FundNeed {
   readonly fundPlur: string | null;
@@ -119,16 +119,16 @@ export function fundNeeds(ledgers: ReadonlyMap<string, FundNeed>): ReadonlyMap<s
 }
 
 /**
- * The margin Fund all and Fund it add for a stamp operation, in percent of the operation's cost: the price of postage
- * may rise while the xBZZ is on its way, and the node still holds enough. A chequebook deposit takes none.
+ * The margin Fund all and the funding wizard add for a stamp operation, in percent of the operation's cost: the price
+ * of postage may rise while the xBZZ is on its way, and the node still holds enough. A chequebook deposit takes none.
  */
 export const FUND_PRICE_MARGIN_PERCENT = 10;
 
 /**
- * The xBZZ Fund all or Fund it enters for a node short of it for a stamp operation: enough to bring the node to the
- * operation's cost plus {@link FUND_PRICE_MARGIN_PERCENT} of that cost, `cost × 1.10 − what it holds`, rounded up to
- * three decimals, in PLUR. `shortPlur` is what the node lacks for the cost itself, exactly, or null when it lacks none,
- * and then it needs nothing: the margin changes the amount, not when funding is asked for.
+ * The xBZZ Fund all enters, or the funding wizard sends, for a node short of it for a stamp operation: enough to bring
+ * the node to the operation's cost plus {@link FUND_PRICE_MARGIN_PERCENT} of that cost, `cost × 1.10 − what it holds`,
+ * rounded up to three decimals, in PLUR. `shortPlur` is what the node lacks for the cost itself, exactly, or null when
+ * it lacks none, and then it needs nothing: the margin changes the amount, not when funding is asked for.
  */
 export function fundWithMargin(costPlur: string, shortPlur: string | null): string | null {
   if (shortPlur === null) return null;
@@ -148,7 +148,7 @@ export function fundingOnly(problems: readonly string[], ledgers: ReadonlyMap<st
 }
 
 /**
- * The xBZZ fields Fund all or Fund it filled in with the price margin, by node id, each with the amount as it entered
+ * The xBZZ fields Fund all filled in with the price margin, by node id, each with the amount as it entered
  * it. `margin` says whether `needs` carry it, as a stamp operation's do; a fill without it, a chequebook deposit's,
  * takes its nodes off.
  */
@@ -166,7 +166,7 @@ export function marginFills(
   return next;
 }
 
-/** The nodes whose xBZZ field still holds the amount Fund all or Fund it entered with the price margin, by id. */
+/** The nodes whose xBZZ field still holds the amount Fund all entered with the price margin, by id. */
 export function marginNodes(drafts: Drafts, fills: ReadonlyMap<string, string>): string[] {
   return [...fills].filter(([nodeId, amount]) => drafts[nodeId]?.xbzz === amount).map(([nodeId]) => nodeId);
 }

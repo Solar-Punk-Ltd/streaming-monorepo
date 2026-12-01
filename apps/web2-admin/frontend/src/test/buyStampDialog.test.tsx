@@ -175,8 +175,8 @@ describe('the archive buy dialog', () => {
       ),
     ).toBeTruthy();
     expect((screen.getByRole('button', { name: /^Next/ }) as HTMLButtonElement).disabled).toBe(true);
-    // Without the catalogue node's id, as in the archive panel, nothing offers to fund it.
-    expect(screen.queryByRole('button', { name: 'Fund it' })).toBeNull();
+    // Without the catalogue node's id, as in the archive panel, nothing offers the funding wizard.
+    expect(screen.queryByRole('button', { name: 'Start Wizard' })).toBeNull();
   });
 
   it('refuses when the wallet holds no xDAI for the gas', () => {
@@ -217,9 +217,10 @@ describe('the archive buy dialog', () => {
     expect(radio(17).checked).toBe(true);
   });
 
-  it('closes on Cancel', () => {
+  it('closes on the X at its top right, and has no Cancel', () => {
     const { onClose } = renderDialog();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'close the dialog' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

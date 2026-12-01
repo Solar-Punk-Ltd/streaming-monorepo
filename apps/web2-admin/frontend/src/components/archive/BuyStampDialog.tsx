@@ -116,7 +116,6 @@ function BuyDialogBody({
   onConfirm,
   onClose,
   payerNodeId,
-  onFund,
   onWizard,
   purchase,
 }: Omit<BuyStampDialogProps, 'open'>) {
@@ -225,7 +224,6 @@ function BuyDialogBody({
       refusal={refusal}
       onNext={() => setConfirming(true)}
       onClose={onClose}
-      {...(onFund ? { onFund } : {})}
       {...(wizard ? { onWizard: wizard } : {})}
     />
   );
@@ -238,9 +236,9 @@ function BuyDialogBody({
  * on the shallowest. The days start at the default and are 2 or more. A confirm step names the depth and the exact
  * cost before `onConfirm`, whose choice carries the depth, the days, the label and that cost, so the API can refuse it
  * when the price moved. The dialog sends nothing itself, and shows the caller's `refusal`. Its first step is the
- * shared `StampBuyForm`: with the catalogue node's id, `onFund` and `onWizard`, as on the Stamps tab, a wallet short of
- * the stamp offers Fund it, and while the wallet is all that keeps it from being bought, Next closes the dialog and
- * opens the funding wizard, which buys the stamp as chosen here with `purchase` in its own modal.
+ * shared `StampBuyForm`: with the catalogue node's id and `onWizard`, as on the Stamps tab, while a wallet short of the
+ * stamp is all that keeps it from being bought, the button reads Start Wizard: it closes the dialog and opens the
+ * funding wizard, which buys the stamp as chosen here with `purchase` in its own modal.
  */
 export function BuyStampDialog({ open, ...rest }: BuyStampDialogProps) {
   return open ? <BuyDialogBody {...rest} /> : null;

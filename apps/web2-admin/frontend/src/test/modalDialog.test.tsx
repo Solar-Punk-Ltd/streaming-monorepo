@@ -1,11 +1,13 @@
 /**
  * The console's modal frame: a click beside it leaves it open, while the X at its top right and Esc close it, except
- * while it holds itself open.
+ * while it holds itself open. The modals on it have no Cancel of their own.
  */
 import { DialogContent, DialogTitle } from '@mui/material';
 import { fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { PasswordDialog } from '../components/funding/PasswordDialog';
 import { ModalDialog } from '../components/ModalDialog';
 import { clickBesideModal, renderWithProviders } from './helpers';
 
@@ -18,6 +20,13 @@ function openModal(onClose: () => void, closeDisabled = false) {
     </ModalDialog>,
   );
   return screen.getByRole('dialog', { name: 'A modal' });
+}
+
+/** A dialog's buttons by name, in order: the X by its label, then each button by its text. */
+function buttonNames(dialog: HTMLElement): string[] {
+  return within(dialog)
+    .getAllByRole('button')
+    .map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
 }
 
 describe('the modal frame', () => {
@@ -60,5 +69,49 @@ describe('the modal frame', () => {
     const dialog = openModal(vi.fn());
 
     expect(within(dialog).getByRole('heading', { name: 'A modal' })).toBeInTheDocument();
+  });
+});
+
+describe('the modals on the frame', () => {
+  it('a question shows only the button that does it, and its X answers no', () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    renderWithProviders(
+      <ConfirmDialog
+        open
+        title="Cancel the export?"
+        message="The export stops."
+        confirmText="Cancel export"
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Cancel the export?' });
+
+    expect(buttonNames(dialog)).toEqual(['close the dialog', 'Cancel export']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'close the dialog' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('the password asks with its one button, and its X answers no', () => {
+    const onCancel = vi.fn();
+    renderWithProviders(
+      <PasswordDialog
+        title="Send from the brand wallet"
+        confirmText="Send"
+        busy={false}
+        error={null}
+        onConfirm={async () => undefined}
+        onCancel={onCancel}
+      >
+        What it sends
+      </PasswordDialog>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Send from the brand wallet' });
+
+    expect(buttonNames(dialog)).toEqual(['close the dialog', 'Send']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'close the dialog' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

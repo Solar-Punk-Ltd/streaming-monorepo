@@ -192,12 +192,7 @@ export function StampDialog({
     <ModalDialog open onClose={onCancel} closeDisabled={confirm.busy} maxWidth="sm" fullWidth>
       <DialogTitle>{confirm.title}</DialogTitle>
       <DialogContent>{confirm.content}</DialogContent>
-      <DialogActions>
-        <Button onClick={onCancel} disabled={confirm.busy}>
-          Cancel
-        </Button>
-        {confirm.action}
-      </DialogActions>
+      <DialogActions>{confirm.action}</DialogActions>
     </ModalDialog>
   );
 }

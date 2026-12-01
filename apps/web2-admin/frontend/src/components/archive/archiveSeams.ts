@@ -8,7 +8,6 @@ import type {
   StreamArchiveSummary,
 } from '@streaming-monorepo/web2-admin-common';
 
-import type { FundNeed } from '../funding/balance';
 import type { FundingWizardRequest } from '../funding/wizard';
 
 /**
@@ -54,14 +53,13 @@ export interface BuyStampDialogProps {
   refusal: string | null;
   /** The user confirmed this choice, after the confirm step that names its cost. The caller sends it. */
   onConfirm: (choice: ArchiveBuyChoice) => void;
+  /** The X at the top right, and Esc: the dialog has no Cancel of its own. */
   onClose: () => void;
   /**
-   * The catalogue node's id, which pays: Fund it and the funding wizard fund it. Left out, as in the archive panel,
-   * which is not on the Funding page, neither is offered and a short wallet is only said.
+   * The catalogue node's id, which pays: the funding wizard funds it. Left out, as in the archive panel, which is not
+   * on the Funding page, the wizard is not offered and a short wallet is only said.
    */
   payerNodeId?: string | null;
-  /** Fund it: opens the Balance tab with what the catalogue node lacks entered, with the price margin on the xBZZ. */
-  onFund?: (needs: ReadonlyMap<string, FundNeed>) => void;
   /** Opens the funding wizard for the stamp, while the catalogue node's wallet is all that keeps it from being bought. */
   onWizard?: (request: FundingWizardRequest) => void;
   /** The purchase the wizard asks for once the node holds what it needs: on the Stamps tab, `api.buyArchiveStamp`. */

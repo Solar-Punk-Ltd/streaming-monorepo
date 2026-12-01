@@ -87,7 +87,7 @@ function SendBar({
  * the Stamps or the Chequebooks tab raises its nodes' fields in it to what they lack. A send clears it, and so does
  * Clear all, above the tables, which unticks every node and empties every amount typed; there is no Select all, since
  * typing an amount ticks its node. `focus` is the first field Fund all entered, which takes the focus as the tab is
- * drawn. While a node's xBZZ field holds the amount Fund all or Fund it entered for a stamp operation, a line above the
+ * drawn. While a node's xBZZ field holds the amount Fund all entered for a stamp operation, a line above the
  * tables names it and says that amount includes the price margin.
  */
 export function BalanceTab({
@@ -99,7 +99,7 @@ export function BalanceTab({
   drafts: Drafts;
   onDrafts: Dispatch<SetStateAction<Drafts>>;
   focus: NodeFocus | null;
-  /** The xBZZ amounts Fund all or Fund it entered with the price margin, by node id (`marginFills`). */
+  /** The xBZZ amounts Fund all entered with the price margin, by node id (`marginFills`). */
   margins?: ReadonlyMap<string, string>;
 }) {
   const snackbar = useSnackbar();
@@ -115,7 +115,7 @@ export function BalanceTab({
   const unconfirmed = useMemo(() => (view ? unconfirmedNodes(view) : []), [view]);
   const labels = useMemo(() => new Map(view ? allNodes(view).map((node) => [node.nodeId, node.label]) : []), [view]);
   const check = useMemo(() => (view ? checkSend(view, drafts) : null), [view, drafts]);
-  // The nodes whose xBZZ field holds what Fund all or Fund it entered with the price margin, by their labels.
+  // The nodes whose xBZZ field holds what Fund all entered with the price margin, by their labels.
   const withMargin = useMemo(
     () => marginNodes(drafts, margins).flatMap((nodeId) => (labels.has(nodeId) ? [labels.get(nodeId) ?? nodeId] : [])),
     [drafts, margins, labels],

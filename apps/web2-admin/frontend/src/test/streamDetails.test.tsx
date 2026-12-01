@@ -475,7 +475,7 @@ describe('StreamDetailsPage', () => {
     expect(dialog).toHaveTextContent('Publish it again to list it as this recording');
     expect(unpublishCalls(fetchMock)).toBe(0);
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'close the dialog' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -651,7 +651,7 @@ describe('StreamDetailsPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Finalize this stream?')).toBeInTheDocument();
     expect(dialog).toHaveTextContent(FINALIZE_TEXT);
-    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: 'close the dialog' })).toBeEnabled();
     expect(calls(fetchMock, 'POST', `/api/streams/${ID}/finish`)).toBe(0);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Finalize' }));
 

@@ -883,7 +883,7 @@ describe('the archive panel', () => {
     expect(posts(`/api/archive/${OTHER_JOB_ID}/confirm-purchase`)).toBe(0);
   });
 
-  it('asks before cancelling, and Keep it sends nothing', async () => {
+  it('asks before cancelling, and its X sends nothing', async () => {
     const fetchMock = mockFetch([
       ...jobRoutes(makeJob()),
       { path: `/api/archive/${JOB_ID}/actions`, method: 'POST', respond: () => jsonOk({ archive: null }) },
@@ -897,7 +897,9 @@ describe('the archive panel', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Cancel archive' }));
     const ask = await screen.findByRole('dialog', { name: 'Cancel the archive?' });
     expect(within(ask).getByText(CANCEL_ARCHIVE_PROMPT)).toBeInTheDocument();
-    fireEvent.click(within(ask).getByRole('button', { name: 'Keep it' }));
+    // The question has no Cancel or Keep it: its X at the top right leaves the archive as it is.
+    expect(within(ask).queryByRole('button', { name: 'Keep it' })).not.toBeInTheDocument();
+    fireEvent.click(within(ask).getByRole('button', { name: 'close the dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cancel the archive?' })).not.toBeInTheDocument());
     await waitForPageHandedBack();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);

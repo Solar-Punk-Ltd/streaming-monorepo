@@ -575,7 +575,6 @@ export function StampsTab({
                         read={archive}
                         onBought={load}
                         payerNodeId={view.catalogue?.nodeId ?? null}
-                        onFund={onFund}
                         onWizard={wizardForArchive}
                       />
                     ),
@@ -611,7 +610,6 @@ export function StampsTab({
           refusal={buyNew.refusal}
           onConfirm={(choice) => void buyNew.confirm(choice)}
           onClose={buyNew.close}
-          onFund={onFund}
           onWizard={wizardForBuy}
         />
       ) : null}

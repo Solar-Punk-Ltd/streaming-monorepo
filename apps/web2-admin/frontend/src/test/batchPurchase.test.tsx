@@ -308,7 +308,7 @@ describe('Buy new on the Stamps tab', () => {
     });
   });
 
-  it('refuses days under two, and a batch the wallet cannot pay for, with Fund it opening the Balance tab', async () => {
+  it('refuses days under two, and a batch the wallet cannot pay for, with Start Wizard in place of Next', async () => {
     serve();
     await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
@@ -326,16 +326,11 @@ describe('Buy new on the Stamps tab', () => {
     expect(
       dialog.getByText("The node's wallet is 0.219 xBZZ short of the batch's cost. Send it xBZZ on the Balance tab."),
     ).toBeInTheDocument();
-    // The wallet is all that keeps it from being bought: Next stays on, and opens the funding wizard.
-    expect(dialog.getByRole('button', { name: /^Next/ })).toBeEnabled();
-
-    fireEvent.click(dialog.getByRole('button', { name: 'Fund it' }));
-    expect(await screen.findByRole('tab', { name: 'Balance', selected: true })).toBeInTheDocument();
-    // The batch's cost plus 10% of it, less the 5 xBZZ the wallet holds, rounded up, with the line that says so.
-    expect(await screen.findByRole('textbox', { name: 'xBZZ to send to rung-720p' })).toHaveValue('0.741');
-    expect(
-      screen.getByText('The xBZZ filled in for rung-720p includes a 10% margin for price moves.'),
-    ).toBeInTheDocument();
+    // The wallet is all that keeps it from being bought: the button stays on, and opens the funding wizard.
+    expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeEnabled();
+    expect(dialog.queryByRole('button', { name: /^Next/ })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Fund it' })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
   });
 
   it('shows the refusal in the dialog and reads the view again, so it prices at the new price', async () => {
@@ -611,12 +606,12 @@ describe('the funding wizard, from Buy new', () => {
     return { onWizard, dialog: within(screen.getByRole('dialog')) };
   }
 
-  it('opens from Next while the wallet is all that keeps the batch from being bought, and comes back to the confirm', async () => {
+  it('opens from Start Wizard while the wallet is all that keeps the batch from being bought, and comes back to the confirm', async () => {
     serve();
     const { onWizard, dialog } = await openBuyNew();
     // Depth 22 for 30 days is 5.218 xBZZ, more than the 5 the wallet holds.
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
-    fireEvent.click(dialog.getByRole('button', { name: /^Next/ }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
 
     expect(onWizard).toHaveBeenCalledTimes(1);
     const request = onWizard.mock.calls[0]?.[0];
@@ -635,7 +630,7 @@ describe('the funding wizard, from Buy new', () => {
     const fetchMock = serve({ view: () => view, purchases: () => purchases });
     const { onWizard, dialog } = await openBuyNew();
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
-    fireEvent.click(dialog.getByRole('button', { name: /^Next/ }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
     const request = onWizard.mock.calls[0]![0];
 
     // The node now holds what the batch needs; the wizard prices it afresh.
@@ -668,7 +663,7 @@ describe('the funding wizard, from Buy new', () => {
     serve();
     const { onWizard, dialog } = await openBuyNew();
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
-    fireEvent.click(dialog.getByRole('button', { name: /^Next/ }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
     const request = onWizard.mock.calls[0]![0];
 
     cleanup();

@@ -263,7 +263,7 @@ export interface FreshPurchase<C> {
   problem: string | null;
   /** True when the paying wallet is all that keeps it from being bought. */
   walletOnly: boolean;
-  /** What the paying node needs at the fresh reading, as Fund it would enter it. */
+  /** What the paying node needs at the fresh reading, the xBZZ with the price margin, as the buy form works it out. */
   needs: ReadonlyMap<string, FundNeed>;
 }
 

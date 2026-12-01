@@ -64,9 +64,9 @@ operation runs, because each node pays from its own wallet and nothing leaves th
   that is not written any more takes top-ups only.
   **Buy archive stamp** opens the buy dialog: a depth with what it holds, the days it lasts and
   what it costs, then a confirm without the password, since the catalogue node pays. Its first step
-  is the same form as Buy new's: the catalogue node's wallet and what it is short of, in xBZZ, with
-  Fund it, and Next opens the funding wizard while the wallet is all that keeps the stamp from being
-  bought ([The funding wizard](#the-funding-wizard)). A stamp being
+  is the same form as Buy new's: the catalogue node's wallet and what it is short of, in xBZZ, and
+  Start Wizard in place of Next, which opens the funding wizard while the wallet is all that keeps
+  the stamp from being bought ([The funding wizard](#the-funding-wizard)). A stamp being
   bought shows in the group until it is usable. With a manager that offers no purchases the dialog
   says so. A stamp left on a node that is the catalogue node no
   longer is not topped up or diluted here unless that node is a stage's node, since its wallet is
@@ -119,22 +119,22 @@ Each node pays for its own stamp and chequebook operations, so the Stamps and Ch
 any node short of xBZZ or out of xDAI. One Fund all button, beside the tab's action button, fills in
 on the Balance tab what every short node needs, leaving every other amount as it was:
 
-- **For a stamp operation**, Fund all on the Stamps tab and Fund it in Buy new and in Buy an archive
-  stamp, renewing a batch or buying one too: enough xBZZ to bring the node to the operation's cost plus 10% of that cost,
+- **For a stamp operation**, Fund all on the Stamps tab and the funding wizard, buying a batch or an
+  archive stamp too: enough xBZZ to bring the node to the operation's cost plus 10% of that cost,
   `cost × 1.10 − what it holds`, rounded up to three decimals. The margin covers a price that rises
   while the xBZZ is on its way. The Balance tab says while a field holds such an amount.
 - **For a chequebook deposit**, Fund all on the Chequebooks tab: exactly the xBZZ the node lacks,
   rounded up to three decimals. A deposit's amount does not move with the price.
 - **For the gas**, 0.01 xDAI for a node with none.
 
-Fund all and Fund it appear only while a node lacks what the operation itself costs: the margin
-changes the amount, not when funding is asked for.
+Fund all and the funding wizard come only while a node lacks what the operation itself costs: the
+margin changes the amount, not when funding is asked for.
 
 ### The funding wizard
 
 An operation whose only problems are funding ones, a node short of xBZZ or holding no xDAI, keeps
-its button on: the Stamps tab's Top up or Dilute, the Chequebooks tab's Apply, and the Next of Buy
-new and of Buy an archive stamp.
+its button on: the Stamps tab's Top up or Dilute, the Chequebooks tab's Apply, and in Buy new and
+Buy an archive stamp the button that reads Start Wizard in place of Next.
 The button opens the funding wizard, a dialog that funds the short nodes from the brand wallet and
 then runs the operation, all in the one modal. Any other problem still turns the button off. The
 wizard takes five steps:
@@ -166,7 +166,8 @@ off and Esc does nothing. Once a step waits on you or ends, the X at its top rig
 A step that takes longer than usual lets it close too: the wait for the nodes after 2 minutes, a
 send or the operation after 10. A click beside the wizard never closes it. Closing it never stops a
 send or an operation: the tab reads its view again and shows each, and opening the wizard again
-picks up a send still on its way. Fund all and Fund it stay, for funding by hand on the Balance tab.
+picks up a send still on its way. Fund all stays on the Stamps and Chequebooks tabs, for funding by
+hand on the Balance tab.
 
 The Stamps and Chequebooks tabs take Select all and Clear, and a checkbox before each group's name
 ticks or clears that group. The Balance tab takes Clear all only.
@@ -190,9 +191,9 @@ an unencrypted batch without erasure coding, not its `2^depth` chunks), the payi
 and what the wallet is short of, in xBZZ rounded up to three decimals as Fund all rounds, such as
 "The node's wallet is 0.219 xBZZ short of the batch's cost.". The archive stamp's dialog shares this
 form and says the same of the catalogue node's wallet.
-A short wallet is filled on the Balance tab with Fund it, with the price margin, or through the
-funding wizard, which Next opens while the wallet is all that keeps the batch from being bought,
-and which then buys the batch as chosen in its own modal
+A short wallet is filled through the funding wizard, with the price margin: while the wallet is all
+that keeps the batch from being bought, the dialog's button reads Start Wizard in place of Next, and
+the wizard then buys the batch as chosen in its own modal
 ([The funding wizard](#the-funding-wizard)). A confirm comes before the purchase and no password,
 since the node pays from its own wallet. A price that moved between the dialog and the confirm
 refuses the purchase with the new cost.

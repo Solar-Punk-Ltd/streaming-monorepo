@@ -3,12 +3,15 @@ import type { ReactNode } from 'react';
 
 import { ModalDialog } from './ModalDialog';
 
+/**
+ * Asks before an action: its button does it, and the X at the top right, or Esc, leaves it undone. There is no Cancel,
+ * so a question such as "Cancel the export?" shows the one button that does it.
+ */
 export function ConfirmDialog({
   open,
   title,
   message,
   confirmText = 'Confirm',
-  cancelText = 'Cancel',
   busy = false,
   onConfirm,
   onCancel,
@@ -17,9 +20,9 @@ export function ConfirmDialog({
   title: string;
   message: ReactNode;
   confirmText?: string;
-  cancelText?: string;
   busy?: boolean;
   onConfirm: () => void;
+  /** The X at the top right, and Esc. */
   onCancel: () => void;
 }) {
   return (
@@ -29,9 +32,6 @@ export function ConfirmDialog({
         <DialogContentText component="div">{message}</DialogContentText>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onCancel} disabled={busy}>
-          {cancelText}
-        </Button>
         <Button onClick={onConfirm} color="error" disabled={busy}>
           {confirmText}
         </Button>

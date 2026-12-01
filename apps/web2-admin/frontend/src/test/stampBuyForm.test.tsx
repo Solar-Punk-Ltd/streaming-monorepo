@@ -132,27 +132,27 @@ describe('the shared stamp buy form', () => {
       'archive',
       "The catalogue node's wallet is 0.305 xBZZ short of the stamp's cost. Send it xBZZ on the Balance tab.",
     ],
-  ])('as %s: says the shortfall in xBZZ, Fund it with the margin, and Next opens the wizard', (setup, sentence) => {
-    const onFund = vi.fn<(needs: ReadonlyMap<string, FundNeed>) => void>();
+  ])('as %s: says the shortfall in xBZZ, and Start Wizard opens the wizard with the margin', (setup, sentence) => {
     const onWizard = vi.fn<(needs: ReadonlyMap<string, FundNeed>) => void>();
     const onNext = vi.fn();
     // 1 xBZZ against 1.305: short 0.305, and with the margin 1.305 × 1.1 − 1 = 0.4351, rounded up.
-    renderForm(setup, xbzz('1'), { onFund, onWizard, onNext });
+    renderForm(setup, xbzz('1'), { onWizard, onNext });
 
     expect(screen.getByText(sentence)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Fund it' }));
-    expect([...onFund.mock.calls[0]![0]]).toEqual([['n1', { fundPlur: xbzz('0.436'), noGas: false }]]);
+    // The wizard funds it: no Fund it beside the sentence, and Start Wizard in place of Next.
+    expect(screen.queryByRole('button', { name: 'Fund it' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Next/ })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next: 1.305 xBZZ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Wizard' }));
     expect([...onWizard.mock.calls[0]![0]]).toEqual([['n1', { fundPlur: xbzz('0.436'), noGas: false }]]);
     expect(onNext).not.toHaveBeenCalled();
   });
 
-  it('offers no Fund it and keeps Next off for a short wallet without the paying node, as the archive panel', () => {
-    renderForm('archive', xbzz('1'), { onFund: vi.fn(), onWizard: vi.fn() }, null);
+  it('offers no wizard and keeps Next off for a short wallet without the paying node, as the archive panel', () => {
+    renderForm('archive', xbzz('1'), { onWizard: vi.fn() }, null);
 
     expect(screen.getByText(/0\.305 xBZZ short of the stamp's cost/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Fund it' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start Wizard' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next: 1.305 xBZZ' })).toBeDisabled();
   });
 
@@ -174,5 +174,14 @@ describe('the shared stamp buy form', () => {
     expect(screen.getByText('The days are a whole number, 2 or more.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Next/ })).toBeDisabled();
     expect(problemFor).not.toHaveBeenCalled();
+  });
+
+  it('has no Cancel: the X at its top right closes it', () => {
+    const onClose = vi.fn();
+    renderForm('buy new', xbzz('5'), { onClose });
+
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'close the dialog' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

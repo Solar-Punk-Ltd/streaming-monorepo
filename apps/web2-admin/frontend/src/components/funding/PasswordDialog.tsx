@@ -54,9 +54,6 @@ export function PasswordDialog({
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={onCancel} disabled={busy}>
-            Cancel
-          </Button>
           <Button type="submit" variant="contained" disabled={busy || password === ''}>
             {confirmText}
           </Button>

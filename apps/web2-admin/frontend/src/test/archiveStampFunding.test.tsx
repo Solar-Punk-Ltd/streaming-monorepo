@@ -55,12 +55,12 @@ async function pickDepth22() {
   return dialog;
 }
 
-/** The wizard's request from Next in the archive stamp's dialog, on the Stamps tab alone. */
+/** The wizard's request from Start Wizard in the archive stamp's dialog, on the Stamps tab alone. */
 async function wizardRequest() {
   const onWizard = vi.fn<(request: FundingWizardRequest) => void>();
   renderWithProviders(<StampsAlone onWizard={onWizard} />);
   const dialog = await pickDepth22();
-  fireEvent.click(dialog.getByRole('button', { name: 'Next: 5.218 xBZZ' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
   expect(onWizard).toHaveBeenCalledTimes(1);
   return onWizard.mock.calls[0]![0];
 }
@@ -70,7 +70,7 @@ afterEach(() => {
 });
 
 describe('buying an archive stamp the catalogue node cannot pay for yet', () => {
-  it('says the shortfall in xBZZ, and Fund it opens the Balance tab with the cost plus the margin', async () => {
+  it('says the shortfall in xBZZ, and Start Wizard takes the place of Next and of Fund it', async () => {
     serve();
     renderWithProviders(<FundingPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
@@ -81,19 +81,14 @@ describe('buying an archive stamp the catalogue node cannot pay for yet', () => 
         "The catalogue node's wallet is 0.219 xBZZ short of the stamp's cost. Send it xBZZ on the Balance tab.",
       ),
     ).toBeInTheDocument();
-    // The wallet is all that keeps it from being bought: Next stays on.
-    expect(dialog.getByRole('button', { name: 'Next: 5.218 xBZZ' })).toBeEnabled();
-
-    fireEvent.click(dialog.getByRole('button', { name: 'Fund it' }));
-    expect(await screen.findByRole('tab', { name: 'Balance', selected: true })).toBeInTheDocument();
-    // The stamp's cost plus 10% of it, less the 5 xBZZ the wallet holds, rounded up, with the line that says so.
-    expect(await screen.findByRole('textbox', { name: 'xBZZ to send to catalogue-node' })).toHaveValue('0.741');
-    expect(
-      screen.getByText('The xBZZ filled in for catalogue-node includes a 10% margin for price moves.'),
-    ).toBeInTheDocument();
+    // The wallet is all that keeps it from being bought: the button stays on, and opens the funding wizard.
+    expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeEnabled();
+    expect(dialog.queryByRole('button', { name: /^Next/ })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Fund it' })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
   });
 
-  it('opens the funding wizard from Next with what the catalogue node needs, and closes its own dialog', async () => {
+  it('opens the funding wizard from Start Wizard with what the catalogue node needs, and closes its own dialog', async () => {
     serve();
     const request = await wizardRequest();
 

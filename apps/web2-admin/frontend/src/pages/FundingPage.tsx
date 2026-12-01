@@ -36,9 +36,9 @@ type FundingTab = 'balance' | 'stamps' | 'chequebooks' | 'autotopup';
  * or without xDAI ticked, and its fields raised to what it lacks, into what the Balance tab already holds: the xBZZ,
  * rounded up to three decimals, and 0.01 xDAI for one that holds none, never lower than what was typed there. The
  * first such field takes the focus; a tab picked by hand takes none. The xBZZ of a stamp operation, Fund all's on the
- * Stamps tab and Fund it's in Buy new, carries the price margin, which the Balance tab says while a field holds it; a
- * chequebook deposit's is exact. An operation whose only problems are funding ones opens the funding wizard from its
- * own button, and the page holds its request.
+ * Stamps tab, carries the price margin, which the Balance tab says while a field holds it; a chequebook deposit's is
+ * exact. An operation whose only problems are funding ones opens the funding wizard from its own button, Start Wizard
+ * in a buy dialog, and the page holds its request.
  */
 export function FundingPage() {
   const [tab, setTab] = useState<FundingTab>('balance');
