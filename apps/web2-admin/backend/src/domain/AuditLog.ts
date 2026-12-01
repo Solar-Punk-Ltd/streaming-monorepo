@@ -104,6 +104,16 @@ export type AuditAction =
   | 'funding.purchase.release'
   | 'funding.purchase.done'
   | 'funding.purchase.failed'
+  // A funding run's steps: started, its needs fixed afresh, a send and its operation asked for under the ids the run
+  // named first, cancelled, ended, dismissed; and the read that found its operation at its end.
+  | 'funding.run.start'
+  | 'funding.run.needs'
+  | 'funding.run.send'
+  | 'funding.run.operation'
+  | 'funding.run.cancel'
+  | 'funding.run.end'
+  | 'funding.run.dismiss'
+  | 'funding.run.finish'
   // The Notifications page: a channel saved, switched on or off, or removed, and a test notice sent on it.
   | 'notification.channel.save'
   | 'notification.channel.enabled'
