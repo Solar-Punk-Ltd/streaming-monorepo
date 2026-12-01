@@ -585,11 +585,12 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   `components/funding/fundingRunStart.ts`, `docs/architecture/funding-runs.md`), as every funding
   operation does: Buy new and Buy an archive stamp, and the archive panel's new stamp, too. It is on
   while nothing stands in the way, or only a node short of xBZZ or holding no xDAI; any other
-  problem turns it off, as does a start on its way. A ticked batch that an open run holds opens that
-  run's wizard instead, and a refused start, such as all five places being in use, is said in the
-  bar. A run that starts takes the ticks, and the tab reads its view again each time a run moves on.
-  The run's wizard opens over the page (`components/funding/FundingRunWizard.tsx`,
-  [Funding runs](#funding-runs)).
+  problem turns it off, as does a start on its way. A bulk of its kind still on its way, which the
+  tab follows above the tables, leaves it on: a run started then waits for its turn at Run. A ticked
+  batch that an open run holds opens that run's wizard instead, and a refused start, such as all
+  five places being in use, is said in the bar. A run that starts takes the ticks, and the tab reads
+  its view again each time a run moves on. The run's wizard opens over the page
+  (`components/funding/FundingRunWizard.tsx`, [Funding runs](#funding-runs)).
   It draws the run as the admin reads it: what each node needs and whether the brand wallet holds
   it, Send behind the password, Arrival until the admin reads each node holding its target, and then
   the operation in the same modal (`RunOperation` in `components/funding/RunOperations.tsx`): its

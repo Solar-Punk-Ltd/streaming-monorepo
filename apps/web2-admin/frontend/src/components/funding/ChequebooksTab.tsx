@@ -27,9 +27,6 @@ import { FundingFrame, useFundingView } from './FundingFrame';
 import { chequebookRunStart, useFundingRunStart, useRunChanges } from './fundingRunStart';
 import { SelectAllBar, withTicks } from './Ticks';
 
-/** Said while a chequebook bulk is still on its way, so a second one does not start before the first has settled. */
-export const WAIT_FOR_CHEQUEBOOKS = 'Wait for the chequebook operations above to finish.';
-
 /** Said when the manager reports no stage, so there is no chequebook to list. */
 export const NO_STAGES = 'The manager reports no stages yet.';
 
@@ -115,27 +112,26 @@ function Summary({ check }: { check: ChequebookCheck }) {
 /**
  * What Apply would do, why it cannot ask for it yet, and Start Wizard, which starts a funding run for the moves
  * (`onStart`). Start Wizard is on while nothing stands in the way, or only funding: a node short of xBZZ for its
- * deposit or holding no xDAI, which the run sends. Any other reason, a bulk still on its way among them, turns it off,
- * and so does a start on its way. A refused start is said under the reasons.
+ * deposit or holding no xDAI, which the run sends. Any other reason turns it off, and so does a start on its way. A
+ * chequebook bulk still on its way does not: a run started meanwhile waits for its turn at Run. A refused start is said
+ * under the reasons.
  */
 function ChequebookBar({
   check,
-  blocked,
   starting,
   refusal,
   onStart,
   onClearRefusal,
 }: {
   check: ChequebookCheck;
-  blocked: string | null;
   starting: boolean;
   refusal: string | null;
   onStart: () => void;
   onClearRefusal: () => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
-  const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
-  const can = blocked === null && (check.problems.length === 0 || fundingOnly(check.problems, check.ledgerOf));
+  const problems = [...new Set(check.problems)];
+  const can = check.problems.length === 0 || fundingOnly(check.problems, check.ledgerOf);
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
@@ -173,10 +169,11 @@ function ChequebookBar({
  * xDAI for the gas, which its row says in red, lacks; the run's wizard opens over the page, sends it from the brand
  * wallet, and asks for the moves and follows them. A ticked chequebook that an open run holds opens that run's wizard
  * instead, and a refused start, such as all five places being in use, is said in the bar. A run that starts takes the
- * ticks, and the tab reads its view again each time a run moves on. A gateway's chequebook is shown read-only. A new
- * chequebook bulk waits while one is on its way, the one the view says is open, which the tab follows after a reload
- * too. Select all, above the tables, ticks every chequebook that has a tick box, and Clear unticks them all; the tick
- * box in front of a group's name ticks or clears the group's.
+ * ticks, and the tab reads its view again each time a run moves on. A gateway's chequebook is shown read-only. A
+ * chequebook bulk on its way, the one the view says is open, is followed above the tables, after a reload too; Start
+ * Wizard stays on meanwhile, and a run started then waits for its turn at Run. Select all, above the tables, ticks
+ * every chequebook that has a tick box, and Clear unticks them all; the tick box in front of a group's name ticks or
+ * clears the group's.
  *
  * The target and the ticks, `selection`, are the Funding page's, so they stay while another tab is shown; a run that
  * starts takes the ticks and leaves the target. The tab reads the view again each time it is shown, and a tick left on
@@ -281,7 +278,6 @@ export function ChequebooksTab({
           {check ? (
             <ChequebookBar
               check={check}
-              blocked={followed && !followed.settled ? WAIT_FOR_CHEQUEBOOKS : null}
               starting={runStart.starting}
               refusal={runStart.refusal}
               onStart={() => void startWizard()}

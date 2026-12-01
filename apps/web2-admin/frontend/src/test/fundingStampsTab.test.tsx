@@ -47,6 +47,7 @@ const ARCHIVE_STAMPS = '/api/archive/stamps';
 const STAMPS = '/api/funding/stamp-operations';
 const TX_HASH = `0x${'ab'.repeat(32)}`;
 const BULK = '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f';
+/** What the tab said while it held Start Wizard for a stamp bulk on its way, which it does no more. */
 const WAIT = 'Wait for the stamp operations above to finish.';
 
 /**
@@ -819,7 +820,7 @@ describe('the selection, while the page stays open', () => {
 });
 
 describe('a stamp bulk still open', () => {
-  it('is followed after a reload, read at once, and holds a new one until it settles', async () => {
+  it('is followed after a reload, read at once, and leaves Start Wizard on: a run starts while it is on its way', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let open: string | null = BULK;
     let item = makeStampItem({ txHash: TX_HASH });
@@ -827,7 +828,7 @@ describe('a stamp bulk still open', () => {
       () => makeStampView({ openStampBulkId: open }),
       [{ path: STAMPS, respond: () => jsonOk({ items: [item] }) }],
     );
-    await openStamps();
+    const { runs } = await openStamps();
 
     const progress = within(await screen.findByRole('table', { name: 'Stamp operations sent' }));
     expect(await progress.findByText('Sent')).toBeInTheDocument();
@@ -837,15 +838,18 @@ describe('a stamp bulk still open', () => {
     expect(fetchMock.mock.calls.find(([url]) => String(url).startsWith(`${STAMPS}?`))?.[0]).toBe(
       `${STAMPS}?bulkId=${BULK}`,
     );
+    // Another top-up starts while the bulk is on its way: its run waits for its turn at Run, and says so there.
     tick('catalogue-node');
-    expect(startWizard()).toBeDisabled();
-    expect(screen.getByText(WAIT)).toBeInTheDocument();
+    expect(startWizard()).toBeEnabled();
+    expect(screen.queryByText(WAIT)).not.toBeInTheDocument();
+    expect((await startRun(runs))?.choice).toEqual(topUp({ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }));
 
+    // The tab still follows the bulk until it settles.
+    expect(progress.getByText('Sent')).toBeInTheDocument();
     item = { ...item, state: 'confirmed', settled: true };
     open = null;
     await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS));
     expect(await screen.findByText('Done: the stamp operation is confirmed.')).toBeInTheDocument();
-    await waitFor(() => expect(startWizard()).toBeEnabled());
   });
 
   it('says of an operation not known yet that a new one waits, and of one settled so, to check the batch', async () => {

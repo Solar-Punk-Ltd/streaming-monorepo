@@ -23,7 +23,7 @@ import {
   FIRST_CHEQUEBOOK_SELECTION,
   type ChequebookSelection,
 } from '../components/funding/chequebooks';
-import { ChequebooksTab, NO_STAGES, WAIT_FOR_CHEQUEBOOKS } from '../components/funding/ChequebooksTab';
+import { ChequebooksTab, NO_STAGES } from '../components/funding/ChequebooksTab';
 import { FundingPage } from '../pages/FundingPage';
 import {
   makeChequebook,
@@ -632,7 +632,7 @@ describe('the selection, while the page stays open', () => {
 });
 
 describe('a chequebook bulk still open', () => {
-  it('is followed after a reload, read at once, and holds a new one until it settles', async () => {
+  it('is followed after a reload, read at once, and leaves Start Wizard on: a run starts while it is on its way', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let open: string | null = BULK;
     let item = makeChequebookItem({ txHash: TX_HASH });
@@ -640,7 +640,7 @@ describe('a chequebook bulk still open', () => {
       () => makeChequebookView({ openChequebookBulkId: open }),
       [{ path: CHEQUEBOOKS, respond: () => jsonOk({ items: [item] }) }],
     );
-    await openChequebooks();
+    const { runs } = await openChequebooks();
 
     const progress = within(await screen.findByRole('table', { name: 'Chequebook operations sent' }));
     expect(await progress.findByText('Sent')).toBeInTheDocument();
@@ -650,16 +650,19 @@ describe('a chequebook bulk still open', () => {
     expect(fetchMock.mock.calls.find(([url]) => String(url).startsWith(`${CHEQUEBOOKS}?`))?.[0]).toBe(
       `${CHEQUEBOOKS}?bulkId=${BULK}`,
     );
+    // Other moves start while the bulk is on its way: their run waits for its turn at Run, and says so there.
     typeTarget('2');
     tick('stage-1-uploader');
-    expect(startWizard()).toBeDisabled();
-    expect(screen.getByText(WAIT_FOR_CHEQUEBOOKS)).toBeInTheDocument();
+    expect(startWizard()).toBeEnabled();
+    expect(screen.queryByText('Wait for the chequebook operations above to finish.')).not.toBeInTheDocument();
+    expect((await startRun(runs))?.choice).toEqual(moves('2', 'stage-1:bee'));
 
+    // The tab still follows the bulk until it settles.
+    expect(progress.getByText('Sent')).toBeInTheDocument();
     item = { ...item, state: 'confirmed', settled: true };
     open = null;
     await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS));
     expect(await screen.findByText('Done: the chequebook operation is confirmed.')).toBeInTheDocument();
-    await waitFor(() => expect(startWizard()).toBeEnabled());
   });
 
   it('says of an operation not known yet that a new one waits, and of one settled so, to check the chequebook', async () => {

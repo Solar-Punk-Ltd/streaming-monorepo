@@ -37,9 +37,6 @@ import {
 } from './stamps';
 import { SelectAllBar, withTicks } from './Ticks';
 
-/** Said while a stamp bulk is still on its way, so a second one does not start before the first has settled. */
-const WAIT_FOR_STAMPS = 'Wait for the stamp operations above to finish.';
-
 /** The caption under the controls, whichever the operation: the times after are a quote. */
 export const TODAYS_PRICE_CAPTION = "The time left after is at today's price.";
 
@@ -168,15 +165,15 @@ function Summary({
 /**
  * What the ticked batches come to, why the operation cannot be asked for yet, and Start Wizard, which starts a funding
  * run for it (`onStart`). Start Wizard is on while nothing stands in the way, or only funding: a node short of xBZZ or
- * holding no xDAI, which the run sends. Any other reason, an operation still on its way among them, turns it off, and
- * so does a start on its way. A refused start is said under the reasons.
+ * holding no xDAI, which the run sends. Any other reason turns it off, and so does a start on its way. A stamp bulk
+ * still on its way does not: a run started meanwhile waits for its turn at Run. A refused start is said under the
+ * reasons.
  */
 function StampBar({
   check,
   operation,
   days,
   steps,
-  blocked,
   starting,
   refusal,
   onStart,
@@ -186,15 +183,14 @@ function StampBar({
   operation: FundingStampOperationKind;
   days: string;
   steps: FundingDiluteSteps;
-  blocked: string | null;
   starting: boolean;
   refusal: string | null;
   onStart: () => void;
   onClearRefusal: () => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
-  const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
-  const can = blocked === null && (check.problems.length === 0 || fundingOnly(check.problems, check.ledgerOf));
+  const problems = [...new Set(check.problems)];
+  const can = check.problems.length === 0 || fundingOnly(check.problems, check.ledgerOf);
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
@@ -327,10 +323,11 @@ function useBuyNew(view: FundingView | null, load: () => void) {
  * the xBZZ with the price margin; the run's wizard opens over the page, sends it, and asks for the operation and
  * follows it. A ticked batch that an open run holds opens that run's wizard instead, and a refused start, such as all
  * five places being in use, is said in the bar. A run that starts takes the ticks, and the tab reads its view again
- * each time a run moves on. A new stamp bulk waits while one is on its way, the one the view says is open, which the
- * tab follows after a reload too. Switching the operation clears the ticks, since a dilution cannot be undone. Select
- * all, above the tables, ticks every batch that has a tick box, the catalogue's among them, and Clear unticks them all;
- * the tick box in front of a group's name ticks or clears the group's.
+ * each time a run moves on. A stamp bulk on its way, the one the view says is open, is followed above the tables, after
+ * a reload too; Start Wizard stays on meanwhile, and a run started then waits for its turn at Run. Switching the
+ * operation clears the ticks, since a dilution cannot be undone. Select all, above the tables, ticks every batch that
+ * has a tick box, the catalogue's among them, and Clear unticks them all; the tick box in front of a group's name ticks
+ * or clears the group's.
  *
  * Every row the tab tops up, and every marked row, has the Auto top-up switch under its batch, and a marked row says
  * its last automatic top-up, its next and what stopped the last; Auto top-up on and off, under the tables, mark or
@@ -507,7 +504,6 @@ export function StampsTab({
               operation={operation}
               days={days}
               steps={steps}
-              blocked={followed && !followed.settled ? WAIT_FOR_STAMPS : null}
               starting={runStart.starting}
               refusal={runStart.refusal}
               onStart={() => void startWizard()}
