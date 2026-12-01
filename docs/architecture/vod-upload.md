@@ -75,8 +75,9 @@ folder `EXPORT_DIR`.
 
 ## Receiving the file
 
-The browser sends the file in parts of 8 MiB at most, each with the offset it starts at
-(`PUT /api/import/:id/file?offset=`).
+The browser sends the file in parts of 4 MiB at most, each with the offset it starts at
+(`PUT /api/import/:id/file?offset=`). A part is one request body, and it stays under the 6 MB body
+the proxies in front of the API take.
 
 - **A part lands at the offset the server holds, and nowhere else.** A part at any other offset is
   answered 409 with the offset the next part starts at, and the browser carries on from there.

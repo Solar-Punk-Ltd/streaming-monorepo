@@ -3087,7 +3087,7 @@ function removeLostRecordings(check, streamIds) {
 const MOCK_IMPORT = process.env.MOCK_IMPORT ?? 'off';
 /** How long the mock takes over each part, so the panel's progress, rate and time left can be seen moving. */
 const IMPORT_PART_DELAY_MS = Number(process.env.MOCK_IMPORT_PART_MS ?? 300);
-const IMPORT_PART_MAX_BYTES = 8 * 1024 * 1024;
+const IMPORT_PART_MAX_BYTES = 4 * 1024 * 1024;
 /** What the mock's disk takes now. */
 const IMPORT_MAX_BYTES = 20_000_000_000;
 /** How long the check takes, each quality's preparing and writing, and the wait for every chunk to sync. */

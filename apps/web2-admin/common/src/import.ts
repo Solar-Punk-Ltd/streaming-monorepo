@@ -84,8 +84,11 @@ export function importActionPath(importId: string): string {
 
 // --- the file ----------------------------------------------------------------
 
-/** The most one part carries: 8 MiB. A part is any length from one byte up to it. */
-export const IMPORT_PART_MAX_BYTES = 8 * 1024 * 1024;
+/**
+ * The most one part carries: 4 MiB. A part is any length from one byte up to it. A part is one request body, and the
+ * proxies in front of the API take a body of 6 MB at most (`client_max_body_size 6m`), so a full part passes them.
+ */
+export const IMPORT_PART_MAX_BYTES = 4 * 1024 * 1024;
 
 /** The file a user picked, as the browser describes it. */
 export interface ImportFile {

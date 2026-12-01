@@ -432,7 +432,8 @@ describe('the upload panel', () => {
 
     await waitFor(() =>
       expect(api.parts).toEqual([
-        { offset: 0, size: 8 * MIB },
+        { offset: 0, size: 4 * MIB },
+        { offset: 4 * MIB, size: 4 * MIB },
         { offset: 8 * MIB, size: MIB },
       ]),
     );
