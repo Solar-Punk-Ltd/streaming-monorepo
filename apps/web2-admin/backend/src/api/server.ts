@@ -7,6 +7,7 @@ import {
   FUNDING_HISTORY_PATH,
   FUNDING_PATH,
   FUNDING_RUNS_PATH,
+  IMPORT_PATH,
   NOTIFICATIONS_PATH,
   VERSION_PATH,
   type VersionInfo,
@@ -25,6 +26,8 @@ import type { FundingHistoryService } from '../domain/funding/FundingHistoryServ
 import type { FundingRuns } from '../domain/funding/FundingRunService.js';
 import type { FundingService } from '../domain/funding/FundingService.js';
 import type { StampAutoTopUpService } from '../domain/funding/StampAutoTopUpService.js';
+import type { ImportReceiving } from '../domain/import/ImportReceiving.js';
+import type { ImportService } from '../domain/import/ImportService.js';
 import { IngestService } from '../domain/IngestService.js';
 import { LadderService } from '../domain/LadderService.js';
 import { Logger } from '../domain/Logger.js';
@@ -53,6 +56,7 @@ import { createFundingRouter } from './routes/funding.js';
 import { createFundingHistoryRouter } from './routes/fundingHistory.js';
 import { createFundingRunsRouter } from './routes/fundingRuns.js';
 import { createHealthRouter } from './routes/health.js';
+import { createImportRouter } from './routes/imports.js';
 import { createInternalRouter } from './routes/internal.js';
 import { createNotificationsRouter } from './routes/notifications.js';
 import { createRecordingsRouter, RECORDINGS_PATH } from './routes/recordings.js';
@@ -85,6 +89,13 @@ export interface ApiDeps {
    * it, and then `/api/archive` answers 404.
    */
   archiveService?: ArchiveService;
+  /**
+   * Uploading a video into an upload stream: the job that turns the file into a recording, sharing the export's place.
+   * Absent in the tests that are not about it, and then `/api/import` and a stream's `/import` answer 404.
+   */
+  importService?: ImportService;
+  /** The part of an upload that starts it and receives its file. Absent, the start and the parts are not served. */
+  importReceiving?: ImportReceiving;
   /**
    * Checking the recordings and removing the lost ones, from the Streams page. Absent in the tests that are not about
    * it, and then `/api/recordings` answers 404.
@@ -204,12 +215,24 @@ export function startApiServer(deps: ApiDeps, port: number, host: string): ApiSe
       streamFinishService: deps.streamFinishService,
       exportService: deps.exportService,
       archiveService: deps.archiveService,
+      importService: deps.importService,
+      importReceiving: deps.importReceiving,
       requireAuth,
     }),
   );
   app.use(EXPORT_PATH, createExportRouter({ exportService: deps.exportService, requireAuth }));
   if (deps.archiveService) {
     app.use(ARCHIVE_PATH, createArchiveRouter({ archiveService: deps.archiveService, requireAuth }));
+  }
+  if (deps.importService) {
+    app.use(
+      IMPORT_PATH,
+      createImportRouter({
+        importService: deps.importService,
+        importReceiving: deps.importReceiving,
+        requireAuth,
+      }),
+    );
   }
   if (deps.recordings) {
     app.use(RECORDINGS_PATH, createRecordingsRouter({ recordings: deps.recordings, requireAuth }));
