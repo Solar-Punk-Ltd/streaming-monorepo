@@ -164,6 +164,14 @@ const logger = Logger.getInstance();
 /** Who finishes a run when a read finds its operation at its end. */
 const FUNDING_RUN_READ: Actor = { kind: 'system', reason: 'funding run' };
 
+/**
+ * How long an operation's id named with no record under it is taken for a request still in flight, in ms. The run names
+ * the id before it asks, and every operation's service writes its record within seconds of being asked, the manager's
+ * answer waited for a moment at most. An id still without a record after this was left by an admin that stopped between
+ * the two writes: the read drops it, and the run may ask again, or be cancelled while nothing was sent.
+ */
+export const FUNDING_RUN_ASK_GRACE_MS = 5 * 60_000;
+
 /** Why a run cannot be read at all while the admin has no manager funding settings. */
 const NOT_SET_UP = 'Funding is not set up: the admin has no manager funding settings.';
 
@@ -359,6 +367,7 @@ interface Assessed {
   /** What the read records: the operation at its end, which finishes the run, or the funds arrived. */
   write:
     | { kind: 'finish'; state: Exclude<FundingRunState, 'open'>; failure: string | null }
+    | { kind: 'forget'; seq: number; recordId: string }
     | { kind: 'arrive' }
     | null;
 }
@@ -735,6 +744,12 @@ export class FundingRunService implements FundingRuns {
           failure: write.failure,
         });
       }
+    } else if (write.kind === 'forget') {
+      await this.store.dropEvent(runId, write.seq);
+      logger.warn(
+        `[Funding] the funding run ${runId} named the operation ${write.recordId}, which was never written; it may ask again`,
+      );
+      await this.audited(FUNDING_RUN_READ, 'funding.run.ask_dropped', runId, { recordId: write.recordId });
     } else {
       await this.store.markArrived(runId);
     }
@@ -831,6 +846,8 @@ export class FundingRunService implements FundingRuns {
     let write: Assessed['write'] = null;
     if (progress === 'done' || progress === 'failed') {
       write = { kind: 'finish', state: progress, failure: progress === 'failed' && record ? failureOf(record) : null };
+    } else if (asked && record === null && this.now() - asked.at.getTime() >= FUNDING_RUN_ASK_GRACE_MS) {
+      write = { kind: 'forget', seq: asked.seq, recordId: asked.recordId! };
     } else if (!arrived && record === null && row.needs.length > 0 && arrival.missing.length === 0 && !arrival.unread) {
       write = { kind: 'arrive' };
     }

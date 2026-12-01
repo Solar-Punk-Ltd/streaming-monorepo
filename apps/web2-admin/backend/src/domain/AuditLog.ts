@@ -114,6 +114,8 @@ export type AuditAction =
   | 'funding.run.end'
   | 'funding.run.dismiss'
   | 'funding.run.finish'
+  // The read that dropped the id of an operation never written, named longer ago than a request takes.
+  | 'funding.run.ask_dropped'
   // The Notifications page: a channel saved, switched on or off, or removed, and a test notice sent on it.
   | 'notification.channel.save'
   | 'notification.channel.enabled'

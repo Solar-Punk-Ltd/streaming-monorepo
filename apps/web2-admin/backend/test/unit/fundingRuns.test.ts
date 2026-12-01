@@ -13,7 +13,11 @@ import {
 
 import type { OperatorActor } from '../../src/domain/actor.js';
 import { FundingRunNotFoundError, FundingRunRefusedError } from '../../src/domain/errors/index.js';
-import { FUNDING_RUNS_READ_MS, FundingRunService } from '../../src/domain/funding/FundingRunService.js';
+import {
+  FUNDING_RUN_ASK_GRACE_MS,
+  FUNDING_RUNS_READ_MS,
+  FundingRunService,
+} from '../../src/domain/funding/FundingRunService.js';
 
 import { InMemoryAuditLog, TEST_OPERATOR } from './support/fakes.js';
 import { FakeFundingRunReadings, FakeFundingRunRequests, InMemoryFundingRunStore } from './support/fundingRunFakes.js';
@@ -352,6 +356,71 @@ describe('an id with no record', () => {
 
     const again = await read(run.id);
     assert.deepEqual([again.operation, again.step], [null, 'confirm']);
+  });
+
+  it('keeps an operation id with no record while its request may still be in flight', async () => {
+    const run = await service.start(TEST_OPERATOR, archiveStamp(false));
+    await store.nameRecord(run.id, 'asked', OTHER_SEND, TEST_OPERATOR);
+
+    clock += FUNDING_RUN_ASK_GRACE_MS - 1;
+    await service.get(TEST_OPERATOR, run.id);
+
+    assert.equal(store.kindsOf(run.id).includes('asked'), true);
+    await assert.rejects(service.act(TEST_OPERATOR, run.id, { action: 'cancel' }), refusedWith('not_now'));
+    assert.deepEqual(audit.withAction('funding.run.ask_dropped'), []);
+  });
+
+  it('drops an operation id left with no record past the grace, so the run may be cancelled or ask again', async () => {
+    const cancelled = await service.start(TEST_OPERATOR, archiveStamp(false));
+    const asking = await service.start(TEST_OPERATOR, TOP_UP);
+    await store.nameRecord(cancelled.id, 'asked', OTHER_SEND, TEST_OPERATOR);
+    settle((await service.send(TEST_OPERATOR, asking.id)).sends[0]!.bulkId);
+    holds(NODE, '1500');
+    await read(asking.id);
+    await store.nameRecord(asking.id, 'asked', '00000000-0000-4000-b000-000000000002', TEST_OPERATOR);
+
+    clock += FUNDING_RUN_ASK_GRACE_MS;
+    const listed = await service.list(TEST_OPERATOR);
+
+    assert.deepEqual(
+      listed.runs.map((one) => [one.id, one.step, one.actions]),
+      [
+        [cancelled.id, 'confirm', ['operation', 'needs', 'cancel']],
+        [asking.id, 'confirm', ['operation', 'needs', 'end']],
+      ],
+    );
+    // The runs are read side by side, so their entries come in either order.
+    assert.deepEqual(
+      audit
+        .withAction('funding.run.ask_dropped')
+        .map((entry) => [entry.actor, String(entry.details?.['runId'])])
+        .sort((a, b) => String(a[1]).localeCompare(String(b[1]))),
+      [
+        [{ kind: 'system', reason: 'funding run' }, cancelled.id],
+        [{ kind: 'system', reason: 'funding run' }, asking.id],
+      ],
+    );
+    await service.act(TEST_OPERATOR, cancelled.id, { action: 'cancel' });
+    const running = await service.operation(TEST_OPERATOR, asking.id, {
+      kind: 'stamps',
+      request: { items: [TOP_UP_ITEM] },
+    });
+    assert.equal(running.step, 'running');
+  });
+
+  it('never drops an operation id whose record was written, however long ago', async () => {
+    const run = await service.start(TEST_OPERATOR, archiveStamp(false));
+    await service.operation(TEST_OPERATOR, run.id, {
+      kind: 'archive_stamp',
+      request: { depth: 20, days: 30, label: null, costPlur: '1' },
+    });
+
+    clock += 10 * FUNDING_RUN_ASK_GRACE_MS;
+    const again = await service.get(TEST_OPERATOR, run.id);
+
+    assert.equal(again.step, 'running');
+    assert.equal(store.kindsOf(run.id).includes('asked'), true);
+    assert.deepEqual(audit.withAction('funding.run.ask_dropped'), []);
   });
 });
 
