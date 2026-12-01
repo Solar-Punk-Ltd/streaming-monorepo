@@ -745,6 +745,18 @@ describe('ArchiveService', () => {
     assert.equal(store.purchases.get(requestId)!.state, 'usable');
   });
 
+  it('records the purchase under the id it is given, from the Stamps tab and for an archive, as a funding run names it first', async () => {
+    recorded();
+    await service.start(TEST_OPERATOR, 'stream-1', { renditions: ['360p'], target: { buyNew: true } });
+    await service.settled();
+    const depth = smallestArchiveDepthFor(store.job!.chunks_total!)!;
+    await service.confirmPurchase(TEST_OPERATOR, store.job!.id, choice(depth), '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    await until(() => manager.requests.length === 1, 'the manager asked');
+
+    assert.equal(manager.requests[0]!.requestId, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    assert.equal(store.job!.purchase_id, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+  });
+
   it('waits while the manager lists the new stamp as pending and not writable, then copies once it is writable', async () => {
     recorded();
     await service.start(TEST_OPERATOR, 'stream-1', { renditions: ['360p'], target: { buyNew: true } });
@@ -1062,6 +1074,14 @@ describe('ArchiveService', () => {
         `a stamp ${holding.state === 'expired' ? 'that expired' : 'left on a node that is the catalogue node no longer'}`,
       );
     }
+  });
+
+  it('records a purchase of the Stamps tab under the id it is given, as a funding run names it first', async () => {
+    const purchase = await service.buy(TEST_OPERATOR, choice(17), '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    await service.settled();
+
+    assert.equal(purchase.id, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    assert.equal(manager.requests[0]?.requestId, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
   });
 
   it('asks the manager again, under the same id, for a purchase it never received', async () => {

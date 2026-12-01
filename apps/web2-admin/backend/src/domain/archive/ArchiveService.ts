@@ -815,9 +815,17 @@ export class ArchiveService {
     return this.current(actor.userId);
   }
 
-  /** Starts a purchase from the Stamps tab. Answers it as it starts; the manager is asked in the background. */
-  async buy(actor: OperatorActor, choice: ArchiveBuyChoice): Promise<ArchiveStampPurchase> {
-    const row = await this.newPurchase(actor, choice, null);
+  /**
+   * Starts a purchase from the Stamps tab. Answers it as it starts; the manager is asked in the background.
+   * `purchaseId` is the id it is recorded under, named first by the caller that keeps it, a funding run; a new one by
+   * default. A purchase refused before it is recorded leaves nothing under it.
+   */
+  async buy(
+    actor: OperatorActor,
+    choice: ArchiveBuyChoice,
+    purchaseId: string = randomUUID(),
+  ): Promise<ArchiveStampPurchase> {
+    const row = await this.newPurchase(actor, choice, null, purchaseId);
     return toPurchase(await this.relayAnswered(row.id));
   }
 
@@ -826,12 +834,14 @@ export class ArchiveService {
    * purchase recorded, the place taken and the manager asked. A `jobId` that is not the current archive's is refused
    * before anything is recorded: the archive the buy dialog was opened for is gone. A refusal the manager answers at
    * once puts the archive back to waiting for a confirm, and is answered here. Otherwise the job follows the purchase
-   * through `buying` and `waiting_usable` to `copying`.
+   * through `buying` and `waiting_usable` to `copying`. `purchaseId` is the id the purchase is recorded under, as for
+   * {@link buy}.
    */
   async confirmPurchase(
     actor: OperatorActor,
     jobId: string,
     choice: ArchiveBuyChoice,
+    purchaseId: string = randomUUID(),
   ): Promise<ArchiveJobSummary | null> {
     const view = await this.store.viewJob(actor.userId);
     if (view && view.id !== jobId) {
@@ -845,7 +855,7 @@ export class ArchiveService {
           : 'There is no archive waiting for a stamp to be bought.',
       );
     }
-    const row = await this.newPurchase(actor, choice, archiveChunksWithMargin(view.chunks_total));
+    const row = await this.newPurchase(actor, choice, archiveChunksWithMargin(view.chunks_total), purchaseId);
     const moved = await this.store.transitionTakingPlace(view.id, ['awaiting_purchase'], {
       state: 'buying',
       purchaseId: row.id,
@@ -1976,6 +1986,7 @@ export class ArchiveService {
     actor: OperatorActor,
     choice: ArchiveBuyChoice,
     chunksNeeded: number | null,
+    id: string,
   ): Promise<ArchivePurchaseRow> {
     const buy = await this.buyTerms();
     if (!buy.terms) throw new ArchiveRefusedError('purchase_refused', buy.problem ?? 'No stamp can be bought now.');
@@ -2001,7 +2012,7 @@ export class ArchiveService {
       throw new ArchiveRefusedError('purchase_refused', 'A stamp label is 64 characters at most.');
     }
     const row = await this.store.createPurchase({
-      id: randomUUID(),
+      id,
       depth: choice.depth,
       days: choice.days,
       amountPerChunkPlur: priced!,

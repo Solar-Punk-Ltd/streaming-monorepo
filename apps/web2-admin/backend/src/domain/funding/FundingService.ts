@@ -443,8 +443,15 @@ export class FundingService {
    * A relay the manager refuses for good fails its item, and the items after it are not relayed and fail too, since
    * their nonces would wait behind one never used. A relay that fails for any other reason leaves its item and the
    * ones after it `queued`, for `bulk` to relay again.
+   *
+   * `bulkId` is the id the send is journalled under, named first by the caller that keeps it, a funding run; a new one
+   * by default. A send refused before it is journalled leaves nothing under it.
    */
-  async send(actor: FundingRequester, items: readonly FundingTransferItemRequest[]): Promise<FundingTransfersAnswer> {
+  async send(
+    actor: FundingRequester,
+    items: readonly FundingTransferItemRequest[],
+    bulkId: string = this.newId(),
+  ): Promise<FundingTransfersAnswer> {
     const seen = new Set<string>();
     for (const item of items) {
       const key = `${item.kind}:${item.nodeId}`;
@@ -485,7 +492,6 @@ export class FundingService {
       const account = await this.readAccount(manager, from);
       checkCeilings(account, targets);
       checkBalance(account, targets);
-      const bulkId = this.newId();
       const journal: NewFundingTransfer[] = [];
       for (const [index, target] of targets.entries()) {
         const nonce = account.nonce + index;
@@ -510,9 +516,8 @@ export class FundingService {
       return bulkId;
     });
     if (!locked.locked) throw new FundingBusyError();
-    const bulkId = locked.result;
 
-    const journalled = await this.transfers.listBulk(bulkId);
+    const journalled = await this.transfers.listBulk(locked.result);
     logger.info(
       `[Funding] ${describeActor(actor)} signed ${journalled.length} transfer(s) from the brand wallet ${from} (send ${bulkId}): ${journalled
         .map(

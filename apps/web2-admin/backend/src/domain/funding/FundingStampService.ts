@@ -443,10 +443,14 @@ export class FundingStampService {
    * every item under the stamp lock, and answers at once with the bulk id and every item `queued`. The items are
    * relayed in turn behind the answer, in this process; a read of the bulk follows them. The refusals, nothing
    * journalled, are the module's.
+   *
+   * `bulkId` is the id the bulk is journalled under, named first by the caller that keeps it, a funding run; a new one
+   * by default. A request refused before it is journalled leaves nothing under it.
    */
   async request(
     actor: FundingRequester,
     items: readonly StampOperationItemRequest[],
+    bulkId: string = this.newId(),
   ): Promise<FundingStampOperationsAnswer> {
     const wanted = items.map((item) => ({ ...item, batchId: item.batchId.toLowerCase() }));
     checkStampShape(wanted);
@@ -470,7 +474,6 @@ export class FundingStampService {
       ]);
       await this.within(Promise.all([...earlier].map((bulkId) => this.refreshBulk(manager, bulkId))));
       if (await this.journal.hasUnsettled(new Date(this.now()))) throw new FundingBusyError('stamp bulk');
-      const bulkId = this.newId();
       const journal: NewFundingStampOperation[] = targets.map((target, position) => ({
         requestId: this.newId(),
         bulkId,
@@ -491,9 +494,8 @@ export class FundingStampService {
       return bulkId;
     });
     if (!locked.locked) throw new FundingBusyError('stamp bulk');
-    const bulkId = locked.result;
 
-    const journalled = await this.journal.listBulk(bulkId);
+    const journalled = await this.journal.listBulk(locked.result);
     logger.info(
       `[Funding] ${describeActor(actor)} asked for ${plural(journalled.length, 'stamp operation')} (stamp bulk ${bulkId}): ${journalled
         .map(describeItem)

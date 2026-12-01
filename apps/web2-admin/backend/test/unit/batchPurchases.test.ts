@@ -132,6 +132,14 @@ function managerSays(purchase: BatchPurchase, over: Parameters<typeof purchaseSt
 }
 
 describe('BatchPurchaseService: a start', () => {
+  it('writes the purchase under the id it is given, as a funding run names it first', async () => {
+    const started = await service.start(TEST_OPERATOR, rung(), '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+
+    assert.equal(started.id, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    assert.ok(store.rows.get('0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f'), 'written under that id');
+    assert.equal(manager.requests[0]?.requestId, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+  });
+
   it('writes the purchase before it asks the manager, with the fields its row holds, priced at the price read now', async () => {
     const started = await service.start(TEST_OPERATOR, rung());
 
