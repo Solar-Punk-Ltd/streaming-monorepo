@@ -1,11 +1,13 @@
 import {
   IMPORT_ACTIVE_STATES,
+  IMPORT_PART_MAX_BYTES,
   type ImportActionRequest,
   type ImportSummary,
 } from '@streaming-monorepo/web2-admin-common';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { actOnImport, createUploadStream, fetchCurrentImport, startImport } from '../../api';
+import { actOnImport, createUploadStream, fetchCurrentImport, fetchImportOptions, startImport } from '../../api';
+import { ApiError } from '../../http';
 import { RateMeter, sendFile } from './sender';
 import { fileMismatch, fileOf, importNeedsDecision } from './uploadText';
 
@@ -127,6 +129,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const abort = useRef<AbortController | null>(null);
   const meter = useRef(new RateMeter());
   const surfaced = useRef<string | null>(null);
+  // The part size the server takes, as its options last said; the contract's constant until they are read.
+  const partBytes = useRef(IMPORT_PART_MAX_BYTES);
 
   const look = useCallback(async (background: boolean) => {
     try {
@@ -170,6 +174,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         importId,
         file: picked,
         from,
+        partBytes: partBytes.current,
         signal: controller.signal,
         onProgress: (bytesReceived) => {
           meter.current.add(Date.now(), bytesReceived);
@@ -181,7 +186,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         abort.current = null;
         setSending(null);
       }
-      if (stop && stop.kind !== 'aborted') setSendError(stop.message);
+      // Paused, cancelled or replaced elsewhere is no error: the import read again says where it stands.
+      if (stop && 'message' in stop) setSendError(stop.message);
       await refresh();
     },
     [refresh],
@@ -236,10 +242,16 @@ export function ImportProvider({ children }: { children: ReactNode }) {
 
   const begin = useCallback(
     async (streamId: string, choice: UploadChoice) => {
+      // The stream's own options, read at the start: why it takes none now, the qualities it offers, and the part
+      // size its server takes. A new upload stream's form offered the ladder before the stream existed.
+      const options = await fetchImportOptions(streamId);
+      if (options.refusal) throw new ApiError(options.refusal.message, 'import_refused', 409);
+      partBytes.current = options.partMaxBytes;
+      const offered = options.qualities.map((quality) => quality.name);
       const started = await startImport(streamId, {
         file: fileOf(choice.file),
         batchId: choice.batchId,
-        qualities: choice.qualities,
+        qualities: offered.filter((name) => choice.qualities.includes(name)),
       });
       setCurrent(started);
       setPanel({ open: true, view: 'follow', streamId: null });

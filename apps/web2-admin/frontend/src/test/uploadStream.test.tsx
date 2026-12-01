@@ -60,7 +60,7 @@ function installApi(stream: Stream, answers: { put?: Response; publish?: Respons
           current: null,
           maxBytes: null,
           partMaxBytes: IMPORT_PART_MAX_BYTES,
-          qualities: [{ name: 'source', label: 'The file’s own quality', required: true }],
+          qualities: [{ name: 'source', label: 'Source', required: true }],
           replacesExport: false,
         });
       }

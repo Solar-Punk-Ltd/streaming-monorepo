@@ -4,6 +4,7 @@ import {
   IMPORT_SOURCE_QUALITY,
   importChunksEstimate,
   importPauseNeedsDecision,
+  importRungsUnder,
   sameImportFile,
   type ArchiveJobSummary,
   type ExportSummary,
@@ -28,13 +29,16 @@ export function isProcessing(state: ImportState): boolean {
 
 /**
  * What a start can name before the file is known, as `GET /api/streams/:id/import` offers it: the file's own quality,
- * always written, and every rung of the ladder, tallest first. The check drops a rung that is not under the file's.
- * The panel offers these for a new upload stream, whose options can be read only once it exists.
+ * always written, and every rung under the tallest, tallest first. The check drops a rung that is not under the
+ * file's. The panel offers these for a new upload stream, whose options can be read only once it exists.
  */
-export const DEFAULT_IMPORT_QUALITIES: readonly ImportQualityOption[] = [
-  { name: IMPORT_SOURCE_QUALITY, label: 'The file’s own quality', required: true },
-  ...[...IMPORT_LADDER].reverse().map((rung) => ({ name: rung.name, label: rung.name, required: false })),
-];
+export const DEFAULT_IMPORT_QUALITIES: readonly ImportQualityOption[] = (() => {
+  const tallest = IMPORT_LADDER[IMPORT_LADDER.length - 1];
+  return [
+    { name: IMPORT_SOURCE_QUALITY, label: 'Source', required: true },
+    ...importRungsUnder(tallest.width, tallest.height).map((name) => ({ name, label: name, required: false })),
+  ];
+})();
 
 /** Today in the browser's own calendar, as a date field holds it: `2026-11-30`. */
 export function todayValue(now = new Date()): string {
@@ -93,7 +97,7 @@ export function importNeedsDecision(current: ImportSummary): boolean {
 
 /** A quality as the panel names it: the rung's name, or the file's own quality before the check named it. */
 export function qualityName(quality: ImportQuality): string {
-  return quality.label ?? (quality.name === IMPORT_SOURCE_QUALITY ? 'The file’s own quality' : quality.name);
+  return quality.label ?? (quality.name === IMPORT_SOURCE_QUALITY ? 'Source' : quality.name);
 }
 
 /** The quality being prepared or written now, or null. */

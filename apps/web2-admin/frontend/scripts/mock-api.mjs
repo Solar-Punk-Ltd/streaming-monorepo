@@ -100,6 +100,7 @@
 
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const PORT = Number(process.env.MOCK_API_PORT ?? 9877);
 const COOKIE = 'web2_admin_session';
@@ -3087,7 +3088,20 @@ function removeLostRecordings(check, streamIds) {
 const MOCK_IMPORT = process.env.MOCK_IMPORT ?? 'off';
 /** How long the mock takes over each part, so the panel's progress, rate and time left can be seen moving. */
 const IMPORT_PART_DELAY_MS = Number(process.env.MOCK_IMPORT_PART_MS ?? 300);
-const IMPORT_PART_MAX_BYTES = 4 * 1024 * 1024;
+/**
+ * The most one part carries: the contract's `IMPORT_PART_MAX_BYTES`, read from `common/src/import.ts` so the mock
+ * takes what the API takes, 4 MiB when it cannot be read.
+ */
+const IMPORT_PART_MAX_BYTES = (() => {
+  try {
+    const source = readFileSync(new URL('../../common/src/import.ts', import.meta.url), 'utf8');
+    const match = /IMPORT_PART_MAX_BYTES = (\d+) \* 1024 \* 1024;/.exec(source);
+    if (match) return Number(match[1]) * 1024 * 1024;
+  } catch {
+    // Outside the repository the default stands.
+  }
+  return 4 * 1024 * 1024;
+})();
 /** What the mock's disk takes now. */
 const IMPORT_MAX_BYTES = 20_000_000_000;
 /** How long the check takes, each quality's preparing and writing, and the wait for every chunk to sync. */
@@ -3104,9 +3118,12 @@ const IMPORT_LADDER = [
   { name: '720p', width: 1280, height: 720, kbps: 2800 },
   { name: '1080p', width: 1920, height: 1080, kbps: 5000 },
 ];
+/** As the API's options: the file's own quality, and every rung under the tallest, tallest first. */
 const IMPORT_QUALITY_OPTIONS = [
-  { name: 'source', label: 'The file’s own quality', required: true },
-  ...[...IMPORT_LADDER].reverse().map((rung) => ({ name: rung.name, label: rung.name, required: false })),
+  { name: 'source', label: 'Source', required: true },
+  ...IMPORT_LADDER.slice(0, -1)
+    .reverse()
+    .map((rung) => ({ name: rung.name, label: rung.name, required: false })),
 ];
 const IMPORT_PAUSE_MESSAGES = {
   file: 'The file is no video the admin can take: ffprobe found no picture track in it.',
@@ -3306,7 +3323,7 @@ function importActions(job, user) {
     case 'paused':
       if (job.pauseReason === 'file') return ['replace_file', 'cancel'];
       if (job.pauseReason === 'batch') return ['use_stamp', 'resume', 'cancel'];
-      return job.pausedIn === 'receiving' ? ['resume', 'replace_file', 'cancel'] : ['resume', 'cancel'];
+      return ['resume', 'cancel'];
     case 'done':
       return job.dismissedBy.has(user.id) ? [] : ['dismiss'];
   }
@@ -3357,12 +3374,67 @@ function importSummary(job, user, now = Date.now()) {
 }
 
 /** The refusal an export, an archive or another import gets while an import holds the place, or null. */
+/** What the API says an import in each state is doing, and what an action would do, in its refusals. */
+const IMPORT_STATE_WORDS = {
+  receiving: 'is receiving its file',
+  checking: 'is checking its file',
+  preparing: 'is cutting its video',
+  writing: 'is writing to Swarm',
+  verifying: 'waits for Swarm to confirm it',
+  paused: 'is paused',
+  done: 'is done',
+};
+const IMPORT_ACTION_WORDS = {
+  pause: 'be paused',
+  resume: 'be resumed',
+  replace_file: 'take another file',
+  use_stamp: 'move to another stamp',
+  cancel: 'be cancelled',
+  dismiss: 'be closed',
+};
+
+function importBusyMessage(job) {
+  const title = streams.get(job.streamId)?.title ?? 'a stream';
+  return `The upload of "${title}" ${IMPORT_STATE_WORDS[job.state]}, started by ${job.startedBy}. One upload, export or archive runs at a time.`;
+}
+
 function importPlaceRefusal() {
   if (!importHoldsPlace(mockImport)) return null;
-  return {
-    problem: 'busy',
-    message: `The upload of "${mockImport.file.fileName}" is not finished, started by ${mockImport.startedBy}. One job runs at a time: an upload, an export or an archive.`,
-  };
+  return { problem: 'busy', message: importBusyMessage(mockImport) };
+}
+
+function importRefused(res, problem, message) {
+  return send(res, 409, { error: 'import_refused', problem, message });
+}
+
+function importNotFound(res, id) {
+  return send(res, 404, { error: 'import_not_found', id });
+}
+
+function validationError(res, errors) {
+  return send(res, 400, { error: 'validation_error', errors });
+}
+
+/** The API's check of an `ImportFile`, as its schema words it, or the problems. */
+function importFileProblems(file) {
+  if (!file || typeof file !== 'object') return ['file is required'];
+  const problems = [];
+  if (typeof file.fileName !== 'string' || file.fileName === '') problems.push('file.fileName is required');
+  else if (file.fileName.length > 255) problems.push('file.fileName must be at most 255 characters');
+  if (!Number.isInteger(file.sizeBytes) || file.sizeBytes < 1) problems.push('file.sizeBytes must be positive');
+  if (file.lastModified !== null && typeof file.lastModified !== 'number') {
+    problems.push('file.lastModified must be a number or null');
+  }
+  return problems;
+}
+
+const BATCH_ID = /^(0x)?[0-9a-fA-F]{64}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function formatImportBytes(bytes) {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.round(bytes / 1e3)} kB`;
 }
 
 /** Why no import into this stream can start now, or null: a stream that takes none, or a busy place. */
@@ -3370,13 +3442,13 @@ function importRefusal(row) {
   if (!row.upload) {
     return {
       problem: 'not_upload_stream',
-      message: 'Only an upload stream takes a video file. "Upload a video" on the Streams page makes one.',
+      message: 'Only an upload stream takes an uploaded video; this stream is broadcast on a stage.',
     };
   }
   if (row.manifestIndex !== null) {
     return {
       problem: 'has_recording',
-      message: 'This stream holds its video already. Another video is another stream.',
+      message: 'This stream holds its recording already. Another video is another stream.',
     };
   }
   const held = importPlaceRefusal();
@@ -3481,34 +3553,42 @@ async function handleImport(req, res, path, method, url, user) {
     return send(res, 200, { import: importSummary(mockImport, user) }, { 'cache-control': 'no-store' });
   }
   const route = /^\/api\/import\/([^/]+)\/(file|actions)$/.exec(path);
-  const job = mockImport;
-  if (!route || !job || job.id !== route[1]) {
-    // Drained, so a part sent to an import that is gone does not leave its bytes on the socket.
+  if (!route) {
     await readBody(req);
-    return send(res, 404, { error: 'import_not_found', path });
+    return send(res, 404, { error: 'not_found', path });
   }
+  const id = route[1];
+  if (!UUID.test(id)) {
+    await readBody(req);
+    return validationError(res, ['id must be a UUID']);
+  }
+  const job = mockImport;
 
+  // One part, as the API takes it: the body's limit, the offset, the part's length, the import, its state, the
+  // offset it holds, and the file's size.
   if (route[2] === 'file' && method === 'PUT') {
-    const offset = Number(url.searchParams.get('offset'));
     const body = await readBody(req);
-    if (job.state !== 'receiving') {
-      return send(res, 409, {
-        error: 'import_refused',
-        problem: 'not_now',
-        message: 'The upload is not taking its file now.',
-      });
-    }
-    if (!Number.isInteger(offset) || offset !== job.bytesReceived) {
+    if (body.length > IMPORT_PART_MAX_BYTES) return send(res, 413, { error: 'payload_too_large' });
+    const raw = url.searchParams.get('offset');
+    if (raw === null || !/^\d{1,15}$/.test(raw))
+      return validationError(res, ['offset must be a whole number of bytes']);
+    const offset = Number(raw);
+    if (body.length === 0) return validationError(res, [`A part carries from 1 to ${IMPORT_PART_MAX_BYTES} bytes.`]);
+    if (!job || job.id !== id) return importNotFound(res, id);
+    const notReceiving = () =>
+      importRefused(res, 'not_now', 'The upload is not receiving its file now, so it takes no part.');
+    if (job.state !== 'receiving') return notReceiving();
+    if (offset !== job.bytesReceived)
       return send(res, 409, { error: 'import_offset', bytesReceived: job.bytesReceived });
-    }
-    if (body.length === 0 || body.length > IMPORT_PART_MAX_BYTES || offset + body.length > job.file.sizeBytes) {
-      return send(res, 413, { error: 'import_part_size', message: 'That part is not one the server takes.' });
+    if (offset + body.length > job.file.sizeBytes) {
+      return validationError(res, [`The part runs past the file's ${job.file.sizeBytes} bytes.`]);
     }
     await new Promise((resolve) => setTimeout(resolve, IMPORT_PART_DELAY_MS));
     // Cancelled, paused or sent twice while the part was on its way: none of it is kept.
-    if (mockImport !== job || job.state !== 'receiving' || job.bytesReceived !== offset) {
+    if (mockImport !== job) return importNotFound(res, id);
+    if (job.state !== 'receiving') return notReceiving();
+    if (job.bytesReceived !== offset)
       return send(res, 409, { error: 'import_offset', bytesReceived: job.bytesReceived });
-    }
     const now = Date.now();
     job.bytesReceived += body.length;
     job.lastPartAt = new Date(now).toISOString();
@@ -3526,12 +3606,26 @@ async function handleImport(req, res, path, method, url, user) {
   if (route[2] === 'actions' && method === 'POST') {
     const request = await readJson(req);
     const { action } = request;
+    // The API's schema first: the action, the file `replace_file` takes and the stamp `use_stamp` takes.
+    const shape = [];
+    if (!Object.hasOwn(IMPORT_ACTION_WORDS, action)) {
+      shape.push(`action must be one of ${Object.keys(IMPORT_ACTION_WORDS).join(', ')}`);
+    }
+    if (action === 'replace_file') {
+      shape.push(...(request.file ? importFileProblems(request.file) : ['file is required with replace_file']));
+    }
+    if (action === 'use_stamp') {
+      if (typeof request.batchId !== 'string') shape.push('batchId is required with use_stamp');
+      else if (!BATCH_ID.test(request.batchId)) shape.push('batchId must be 64 hex digits');
+    }
+    if (shape.length > 0) return validationError(res, shape);
+    if (!job || job.id !== id) return importNotFound(res, id);
     if (!importActions(job, user).includes(action)) {
-      return send(res, 409, {
-        error: 'import_refused',
-        problem: 'not_now',
-        message: `The upload cannot ${action} now.`,
-      });
+      return importRefused(
+        res,
+        'not_now',
+        `The upload ${IMPORT_STATE_WORDS[job.state]}, so it cannot ${IMPORT_ACTION_WORDS[action]} now.`,
+      );
     }
     const now = Date.now();
     const cleared = { pauseReason: null, pauseMessage: null, pausedAt: null, pausedIn: null };
@@ -3544,13 +3638,7 @@ async function handleImport(req, res, path, method, url, user) {
       Object.assign(job, { state: to, since: now, parts: [], ...cleared });
     }
     if (action === 'replace_file') {
-      const file = request.file ?? {};
-      if (!(Number.isInteger(file.sizeBytes) && file.sizeBytes > 0) || typeof file.fileName !== 'string') {
-        return send(res, 400, {
-          error: 'validation_error',
-          errors: ['file.fileName and file.sizeBytes are required.'],
-        });
-      }
+      const { file } = request;
       Object.assign(job, {
         file: { fileName: file.fileName, sizeBytes: file.sizeBytes, lastModified: file.lastModified ?? null },
         state: 'receiving',
@@ -3565,27 +3653,26 @@ async function handleImport(req, res, path, method, url, user) {
       });
     }
     if (action === 'use_stamp') {
-      if (!importStampWritable(request.batchId)) {
-        return send(res, 409, {
-          error: 'import_refused',
-          problem: 'not_now',
-          message: 'That stamp cannot be written.',
-        });
+      const batchId = request.batchId.replace(/^0x/i, '').toLowerCase();
+      if (batchId === job.batchId) {
+        return importRefused(
+          res,
+          'no_stamp',
+          'The upload writes onto that stamp already. Try again to carry on with it, or choose another.',
+        );
       }
-      // The whole recording goes onto the new stamp, every quality from its first segment.
-      Object.assign(job, {
-        batchId: request.batchId,
-        workMs: IMPORT_CHECK_MS,
-        state: 'preparing',
-        since: now,
-        ...cleared,
-      });
+      if (!importStampWritable(batchId)) {
+        return importRefused(res, 'no_stamp', 'The manager lists no such archive stamp. Choose another stamp.');
+      }
+      // The whole recording goes onto the new stamp, from the check, every quality from its first segment.
+      Object.assign(job, { batchId, workMs: 0, state: 'checking', since: now, stopAt: null, ...cleared });
     }
     if (action === 'dismiss') job.dismissedBy.add(user.id);
     if (action === 'cancel') mockImport = null;
     return send(res, 200, { import: importSummary(mockImport, user) });
   }
-  return send(res, 405, { error: 'method_not_allowed' });
+  await readBody(req);
+  return send(res, 404, { error: 'not_found', path });
 }
 
 const server = createServer((req, res) => {
@@ -4287,37 +4374,40 @@ async function handle(req, res) {
     return send(res, 200, importOptions(row, user), { 'cache-control': 'no-store' });
   }
 
+  // The start, in the API's order: the body's shape, why none can start now, the qualities, the stamp, the size.
   if (sub === '/import' && method === 'POST') {
     settleImport();
     settleExport();
     settleArchiveJob();
-    const refusal = importRefusal(row);
-    if (refusal) return send(res, 409, { error: 'import_refused', ...refusal });
     const body = await readJson(req);
-    const file = body.file ?? {};
-    if (!(Number.isInteger(file.sizeBytes) && file.sizeBytes > 0) || typeof file.fileName !== 'string') {
-      return send(res, 400, { error: 'validation_error', errors: ['file.fileName and file.sizeBytes are required.'] });
-    }
-    if (!Array.isArray(body.qualities) || !body.qualities.includes('source')) {
-      return send(res, 400, { error: 'validation_error', errors: ['qualities must name source.'] });
-    }
+    const shape = importFileProblems(body.file);
+    if (typeof body.batchId !== 'string') shape.push('batchId is required');
+    else if (!BATCH_ID.test(body.batchId)) shape.push('batchId must be 64 hex digits');
+    if (!Array.isArray(body.qualities)) shape.push('qualities is required');
+    else if (body.qualities.length === 0) shape.push('qualities must name the file’s own quality');
+    if (shape.length > 0) return validationError(res, shape);
+    const refusal = importRefusal(row);
+    if (refusal) return importRefused(res, refusal.problem, refusal.message);
+    const offered = IMPORT_QUALITY_OPTIONS.map((quality) => quality.name);
+    const problems = [];
+    if (!body.qualities.includes('source')) problems.push('qualities must include source');
+    if (new Set(body.qualities).size !== body.qualities.length) problems.push('qualities must name each quality once');
+    const unknown = body.qualities.filter((name) => !offered.includes(name));
+    if (unknown.length > 0) problems.push(`qualities names what the upload does not offer: ${unknown.join(', ')}`);
+    if (problems.length > 0) return validationError(res, problems);
     if (!importStampWritable(body.batchId)) {
-      return send(res, 409, {
-        error: 'import_refused',
-        problem: 'no_stamp',
-        message: 'That archive stamp cannot be written. Pick another one.',
-      });
+      return importRefused(res, 'no_stamp', 'The manager lists no such archive stamp. Choose another stamp.');
     }
-    if (file.sizeBytes > IMPORT_MAX_BYTES) {
-      return send(res, 409, {
-        error: 'import_refused',
-        problem: 'too_large',
-        message: 'The server has no room for a file this large now.',
-      });
+    if (body.file.sizeBytes > IMPORT_MAX_BYTES) {
+      return importRefused(
+        res,
+        'too_large',
+        `The file is ${formatImportBytes(body.file.sizeBytes)}, and the server takes ${formatImportBytes(IMPORT_MAX_BYTES)} now.`,
+      );
     }
     // The upload takes the place the kept export file is in: starting deletes the file.
     if (mockExport && mockExport.state === 'done') mockExport = null;
-    mockImport = newImport(row, body, user);
+    mockImport = newImport(row, { ...body, batchId: body.batchId.replace(/^0x/i, '').toLowerCase() }, user);
     return send(res, 201, importSummary(mockImport, user));
   }
 

@@ -29,6 +29,7 @@ const BUSY = 'The export of "Opening keynote" (720p) is under way, started by ot
 function installApi({ refuseStart }: { refuseStart: boolean }) {
   const streams: Stream[] = [makeStream({ title: 'Opening keynote', status: 'vod', manifestIndex: 3 })];
   const writes: string[] = [];
+  const reads: string[] = [];
   const started: ImportStartRequest[] = [];
   let current: ImportSummary | null = null;
   vi.stubGlobal(
@@ -38,6 +39,7 @@ function installApi({ refuseStart }: { refuseStart: boolean }) {
       const path = url.pathname;
       const method = (init?.method ?? 'GET').toUpperCase();
       if (method !== 'GET') writes.push(`${method} ${path}`);
+      else reads.push(path);
       const created = streams.find((stream) => stream.id === NEW_ID);
 
       // A copy: the page must read the list again to see a stream made after its first read.
@@ -56,7 +58,13 @@ function installApi({ refuseStart }: { refuseStart: boolean }) {
           current,
           maxBytes: null,
           partMaxBytes: IMPORT_PART_MAX_BYTES,
-          qualities: [{ name: 'source', label: 'The file’s own quality', required: true }],
+          // As the API offers them: the file's own quality and every rung under the tallest.
+          qualities: [
+            { name: 'source', label: 'Source', required: true },
+            { name: '720p', label: '720p', required: false },
+            { name: '480p', label: '480p', required: false },
+            { name: '360p', label: '360p', required: false },
+          ],
           replacesExport: false,
         };
         return jsonOk(options);
@@ -108,7 +116,7 @@ function installApi({ refuseStart }: { refuseStart: boolean }) {
       return jsonError(404, { error: 'not_found' });
     }),
   );
-  return { writes, started };
+  return { writes, reads, started };
 }
 
 function renderConsole() {
@@ -148,9 +156,11 @@ describe('"Upload a video" on the Streams page', () => {
 
     await waitFor(() => expect(api.writes).toContain(`PUT /api/import/${IMPORT_ID}/file`));
     expect(api.writes.slice(0, 2)).toEqual(['POST /api/streams/upload', `POST /api/streams/${NEW_ID}/import`]);
+    // The stream's own options were read between the two, at the start.
+    expect(api.reads).toContain(`/api/streams/${NEW_ID}/import`);
     expect(api.started[0]).toMatchObject({
       batchId: STAMP.batchId,
-      qualities: ['source', '1080p', '720p', '480p', '360p'],
+      qualities: ['source', '720p', '480p', '360p'],
     });
     expect(await screen.findByRole('dialog', { name: '“Workshop clip”' })).toBeInTheDocument();
   });
