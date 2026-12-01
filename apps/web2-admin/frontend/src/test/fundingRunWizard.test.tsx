@@ -16,7 +16,11 @@ import type {
 import { ArchiveProvider } from '../components/archive/ArchiveProvider';
 import {
   ACTION_LABELS,
+  CANCEL_RUN_PROMPT,
+  CANCEL_RUN_TITLE,
   CLOSE_ANY_TIME,
+  END_RUN_PROMPT,
+  END_RUN_TITLE,
   FundingRunWizard,
   NODE_UNREAD,
   NOT_NEEDED,
@@ -177,6 +181,16 @@ function drawWizard(run: FundingRun, over: Partial<FundingRunsContextValue> = {}
 /** The step the stepper marks as the one under way. */
 const activeStepLabel = () => document.querySelector('.MuiStepLabel-label.Mui-active')?.textContent ?? null;
 
+/** The question an action asks before it is done, by its title. */
+async function question(title: string): Promise<Wizard> {
+  const heading = await screen.findByText(title);
+  return within(heading.closest('[role="dialog"]') as HTMLElement);
+}
+
+/** The names of the buttons within, in order. */
+const buttonNames = (scope: Wizard) =>
+  scope.getAllByRole('button').map((button: HTMLElement) => button.getAttribute('aria-label') ?? button.textContent);
+
 /** The labels of the run's own actions offered, in order. */
 const actionButtons = (wizard: Wizard) =>
   Object.values(ACTION_LABELS).filter((label) => wizard.queryByRole('button', { name: label }) !== null);
@@ -259,7 +273,28 @@ describe('The funding run wizard: the steps', () => {
     await waitForPageHandedBack();
 
     fireEvent.click(wizard.getByRole('button', { name: 'End run' }));
+    const confirm = await question(END_RUN_TITLE);
+    expect(confirm.getByText(END_RUN_PROMPT)).toBeInTheDocument();
+    fireEvent.click(confirm.getByRole('button', { name: 'End run' }));
     await waitFor(() => expect(context.act).toHaveBeenCalledWith(RUN_ID, 'end'));
+  });
+
+  it('asks before End run, with End run and the X alone, and ends nothing when the X is pressed', async () => {
+    serve();
+    const run = makeRun({ step: 'arriving', sends: [sendOf(true)], actions: ['end'] });
+    const { wizard, context, onClose } = drawWizard(run);
+
+    fireEvent.click(wizard.getByRole('button', { name: 'End run' }));
+    const confirm = await question(END_RUN_TITLE);
+    expect(confirm.getByText(END_RUN_PROMPT)).toBeInTheDocument();
+    expect(buttonNames(confirm)).toEqual(['close the dialog', 'End run']);
+
+    fireEvent.click(confirm.getByRole('button', { name: 'close the dialog' }));
+    await waitFor(() => expect(screen.queryByText(END_RUN_TITLE)).not.toBeInTheDocument());
+    await waitForPageHandedBack();
+    expect(context.act).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(wizard.getByRole('button', { name: 'End run' })).toBeEnabled();
   });
 
   it('opens at Run with nothing to fund: the operation alone as its title, and the first three steps not needed', async () => {
@@ -317,7 +352,24 @@ describe('The funding run wizard: the steps', () => {
     expect(actionButtons(wizard)).toEqual(['Dismiss']);
   });
 
-  it('cancels the run and closes, and says an action the admin refuses', async () => {
+  it('asks before Cancel run, with Cancel run and the X alone, and cancels nothing when the X is pressed', async () => {
+    serve();
+    const { wizard, context, onClose } = drawWizard(makeRun());
+
+    fireEvent.click(wizard.getByRole('button', { name: 'Cancel run' }));
+    const confirm = await question(CANCEL_RUN_TITLE);
+    expect(confirm.getByText(CANCEL_RUN_PROMPT)).toBeInTheDocument();
+    expect(buttonNames(confirm)).toEqual(['close the dialog', 'Cancel run']);
+
+    fireEvent.click(confirm.getByRole('button', { name: 'close the dialog' }));
+    await waitFor(() => expect(screen.queryByText(CANCEL_RUN_TITLE)).not.toBeInTheDocument());
+    await waitForPageHandedBack();
+    expect(context.act).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(wizard.getByRole('button', { name: 'Cancel run' })).toBeEnabled();
+  });
+
+  it('cancels the run once confirmed and closes, and says an action the admin refuses', async () => {
     serve();
     const act = vi
       .fn<FundingRunsContextValue['act']>()
@@ -326,10 +378,13 @@ describe('The funding run wizard: the steps', () => {
     const { wizard, onClose } = drawWizard(makeRun(), { act });
 
     fireEvent.click(wizard.getByRole('button', { name: 'Cancel run' }));
+    fireEvent.click((await question(CANCEL_RUN_TITLE)).getByRole('button', { name: 'Cancel run' }));
     expect(await wizard.findByText('The run moved on: it cannot be cancelled now.')).toBeInTheDocument();
+    await waitForPageHandedBack();
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.click(wizard.getByRole('button', { name: 'Cancel run' }));
+    fireEvent.click((await question(CANCEL_RUN_TITLE)).getByRole('button', { name: 'Cancel run' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(act).toHaveBeenLastCalledWith(RUN_ID, 'cancel');
   });

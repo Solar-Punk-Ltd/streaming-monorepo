@@ -30,6 +30,7 @@ import {
 
 import { errorMessage } from '../../errors';
 import { ApiError } from '../../http';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { ModalDialog } from '../ModalDialog';
 import { formatUnits } from './amounts';
 import { checkSend, fundAll, GAS_WEI, TOKENS, type FundNeed, type SendCheck } from './balance';
@@ -97,6 +98,22 @@ export const ACTION_LABELS: Readonly<Record<FundingRunActionRequest['action'], s
   cancel: 'Cancel run',
   end: 'End run',
   dismiss: 'Dismiss',
+};
+
+/** What Cancel run asks before it cancels: its title and what it says. */
+export const CANCEL_RUN_TITLE = 'Cancel this run?';
+export const CANCEL_RUN_PROMPT =
+  'Nothing was sent and nothing was asked for, so the run just goes: it leaves the Funding list for everyone.';
+
+/** What End run asks before it ends the run: its title and what it says. */
+export const END_RUN_TITLE = 'End this run?';
+export const END_RUN_PROMPT =
+  'The run ends as failed, and its operation is not asked for. What was sent stays on the nodes.';
+
+/** The actions that ask first, with the question each asks. */
+const ASKS_FIRST: Readonly<Partial<Record<FundingRunActionRequest['action'], { title: string; prompt: string }>>> = {
+  cancel: { title: CANCEL_RUN_TITLE, prompt: CANCEL_RUN_PROMPT },
+  end: { title: END_RUN_TITLE, prompt: END_RUN_PROMPT },
 };
 
 /** The actions that take the run off the list, so its wizard closes once one is done. */
@@ -330,13 +347,14 @@ function RunSendDialog({
  * - Done shows the results, and whether the run is done or failed.
  *
  * While the run works on its own, the step under way is a spinner and a line says what is happening. Cancel run, End
- * run and Dismiss are offered as the run's actions offer them. The wizard closes at any moment with the X or Esc, which
+ * run and Dismiss are offered as the run's actions offer them; Cancel run and End run ask first. The wizard closes at any moment with the X or Esc, which
  * stops nothing.
  */
 export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): ReactNode {
   const { fixNeeds, ask, act } = useFundingRuns();
   const [sending, setSending] = useState<readonly FundingRunNeedRequest[] | null>(null);
   const [acting, setActing] = useState<FundingRunActionRequest['action'] | null>(null);
+  const [asking, setAsking] = useState<FundingRunActionRequest['action'] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const labels = useMemo(() => new Map(run.needs.map((need) => [need.nodeId, need.nodeLabel])), [run.needs]);
@@ -374,8 +392,10 @@ export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): React
       setError(errorMessage(e, 'The run could not be changed.'));
     } finally {
       setActing(null);
+      setAsking(null);
     }
   };
+  const question = asking === null ? undefined : ASKS_FIRST[asking];
   const actions = run.actions.filter(
     (action): action is FundingRunActionRequest['action'] =>
       action === 'cancel' || action === 'end' || action === 'dismiss',
@@ -475,12 +495,24 @@ export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): React
             key={action}
             disabled={acting !== null}
             startIcon={acting === action ? <CircularProgress size={16} /> : null}
-            onClick={() => void take(action)}
+            onClick={() => (ASKS_FIRST[action] ? setAsking(action) : void take(action))}
           >
             {ACTION_LABELS[action]}
           </Button>
         ))}
       </DialogActions>
+
+      {asking !== null && question ? (
+        <ConfirmDialog
+          open
+          title={question.title}
+          message={question.prompt}
+          confirmText={ACTION_LABELS[asking]}
+          busy={acting !== null}
+          onConfirm={() => void take(asking)}
+          onCancel={() => setAsking(null)}
+        />
+      ) : null}
 
       {sending ? <RunSendDialog runId={runId} needs={sending} labels={labels} onDone={() => setSending(null)} /> : null}
     </ModalDialog>
