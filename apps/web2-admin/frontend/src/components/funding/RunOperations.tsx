@@ -349,9 +349,7 @@ function BatchPurchaseConfirm({ choice, onShort, ask }: ConfirmProps<BatchPurcha
           },
         })
       }
-      progress={null}
       onShort={(needs) => onShort(needRequests(needs))}
-      onStep={() => undefined}
     />
   );
 }
@@ -408,10 +406,8 @@ function ArchiveStampConfirm({ run, choice, onShort, ask }: ConfirmProps<Archive
       fresh={fresh}
       unpriced={archive.stamps?.buyUnavailable ?? NO_STAMP_PRICE}
       purchase={(bought) => ask({ kind: 'archive_stamp', request: bought })}
-      progress={null}
       waiting={operationWait(run)}
       onShort={(needs) => onShort(needRequests(needs))}
-      onStep={() => undefined}
     />
   );
 }
@@ -482,10 +478,8 @@ function ArchiveJobConfirm({ run, choice, onShort, ask }: ConfirmProps<ArchiveJo
         await ask({ kind: 'archive_job', request: bought });
         void refresh();
       }}
-      progress={null}
       waiting={operationWait(run)}
       onShort={(needs) => onShort(needRequests(needs))}
-      onStep={() => undefined}
     />
   );
 }
