@@ -355,6 +355,8 @@ export class InMemoryImportStore implements ImportStore {
       posts: 0,
       chunks_posted: 0,
       chunks_synced: 0,
+      bandwidth: null,
+      avg_bandwidth: null,
       manifest_index: null,
       bucket_sum_before: null,
     });
