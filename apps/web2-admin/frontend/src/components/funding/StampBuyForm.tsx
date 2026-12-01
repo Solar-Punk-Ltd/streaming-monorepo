@@ -4,6 +4,7 @@ import {
   XBZZ_DECIMALS,
   XDAI_DECIMALS,
   walletShortfallPlur,
+  type FundingRunStartRequest,
   type StampBuyWallet,
 } from '@streaming-monorepo/web2-admin-common';
 
@@ -12,6 +13,7 @@ import { formatShort } from './amounts';
 import { fundWithMargin, type FundNeed } from './balance';
 import { DaysPicker, readDaysFrom } from './DaysPicker';
 import { DepthRows, type DepthRow } from './DepthRows';
+import { useFundingRunStart } from './fundingRunStart';
 import { dayCount } from './stamps';
 
 /** Why the days typed cannot be priced. */
@@ -96,31 +98,35 @@ export interface StampBuyFormProps {
   label?: StampBuyLabel;
   /** What the dialog says under the wallet line. */
   afterWallet?: ReactNode;
-  /** The X at the top right, and Esc: the form has no Cancel of its own. */
+  /** The X at the top right, and Esc: the form has no Cancel of its own. Called too once Start Wizard opened a run. */
   onClose: () => void;
   /**
-   * Start Wizard: opens the funding wizard, which buys the stamp, with what the payer needs, the xBZZ with the price
-   * margin, or nothing when its wallet holds what the stamp needs.
+   * What Start Wizard starts a funding run with: the stamp as chosen, titled as the dialog, with what the payer needs,
+   * the xBZZ with the price margin, or nothing when its wallet holds what the stamp needs. Null while no stamp is
+   * chosen.
    */
-  onWizard: (needs: ReadonlyMap<string, FundNeed>) => void;
+  startOf: (needs: ReadonlyMap<string, FundNeed>) => FundingRunStartRequest | null;
 }
 
 const UNREAD_WALLET: StampBuyWallet = { walletXbzzPlur: null, walletXdaiWei: null };
 
-/** The form's one button, which opens the funding wizard. */
+/** The form's one button, which starts the funding run that buys the stamp. */
 export const START_WIZARD = 'Start Wizard';
 
 /**
  * A stamp's buy dialog, Buy new's and the archive stamp's: the days, a row per depth with what it holds and costs, the
- * paying node's wallet, why the stamp cannot be bought, and Start Wizard, which opens the funding wizard: the wizard
- * confirms the stamp at the price it reads afresh, buys it and follows the purchase. Start Wizard is on while every
- * check passes, when the wizard has nothing to fund and opens at Run, and while the payer's wallet, short of xBZZ or
- * without xDAI, is all that keeps the stamp from being bought, when the wizard funds what the payer needs, the xBZZ with
- * the price margin; that needs the payer's node id. It is off otherwise. What differs between the dialogs comes as
- * settings and slots.
+ * paying node's wallet, why the stamp cannot be bought, and Start Wizard, which starts a funding run (`startOf`) and
+ * closes the dialog once the run's wizard is open: the wizard confirms the stamp at the price it reads afresh, buys it
+ * and follows the purchase. Start Wizard is on while every check passes, when the run has nothing to fund and starts at
+ * Run, and while the payer's wallet, short of xBZZ or without xDAI, is all that keeps the stamp from being bought, when
+ * the run funds what the payer needs, the xBZZ with the price margin; that needs the payer's node id. It is off
+ * otherwise, and while a start is on its way. A run that holds what the stamp is for opens in place of a new one, and a
+ * refused start, such as all five places being in use, is said in the dialog, which stays open. What differs between
+ * the dialogs comes as settings and slots.
  */
 export function StampBuyForm(props: StampBuyFormProps) {
   const { title, payer, days, rows, depth, costPlur, onClose } = props;
+  const runStart = useFundingRunStart();
   const read = readDaysFrom(days.text, days.least);
   const wallet: StampBuyWallet = { walletXbzzPlur: payer.xbzzPlur, walletXdaiWei: payer.xdaiWei };
   const problem = read === null ? buyDaysProblem(days.least) : props.problemFor(wallet);
@@ -138,6 +144,12 @@ export function StampBuyForm(props: StampBuyFormProps) {
   // Nothing to fund when every check passes; what the payer needs when its wallet is all that stands in the way.
   const wizardNeeds: ReadonlyMap<string, FundNeed> | null =
     props.chosen && problem === null ? new Map() : fundingOnly ? needs : null;
+
+  const startWizard = async () => {
+    const request = wizardNeeds ? props.startOf(wizardNeeds) : null;
+    if (request === null) return;
+    if ((await runStart.start(request)) !== 'refused') onClose();
+  };
 
   return (
     <ModalDialog open onClose={onClose} maxWidth="sm" fullWidth>
@@ -195,15 +207,18 @@ export function StampBuyForm(props: StampBuyFormProps) {
           <Typography variant="body2">{buyWalletLine(payer.walletOf, payer.xbzzPlur, payer.xdaiWei)}</Typography>
           {props.afterWallet}
           {problem ? <Alert severity="warning">{problem}</Alert> : null}
+          {runStart.refusal ? (
+            <Alert severity="warning" onClose={runStart.clearRefusal}>
+              {runStart.refusal}
+            </Alert>
+          ) : null}
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button
           variant="contained"
-          disabled={wizardNeeds === null}
-          onClick={() => {
-            if (wizardNeeds) props.onWizard(wizardNeeds);
-          }}
+          disabled={wizardNeeds === null || runStart.starting}
+          onClick={() => void startWizard()}
         >
           {START_WIZARD}
         </Button>

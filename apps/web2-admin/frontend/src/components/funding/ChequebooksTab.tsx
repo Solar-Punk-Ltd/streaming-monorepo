@@ -3,13 +3,12 @@ import { Alert, Box, Button, InputAdornment, Paper, Stack, TextField, Typography
 import { XBZZ_DECIMALS, type FundingChequebookItem, type FundingView } from '@streaming-monorepo/web2-admin-common';
 
 import { acceptsAmountTyping, formatShort, formatUnits } from './amounts';
-import { fundingOnly, fundNeeds, type FundNeed } from './balance';
+import { fundingOnly } from './balance';
 import { followBulk, type FollowedBulk } from './BulkProgress';
 import { ChequebookProgress } from './ChequebookProgress';
 import { ChequebookTable } from './ChequebookTable';
 import {
   chequebookGroups,
-  chequebookMoveCount,
   checkChequebooks,
   depositCount,
   MINUS,
@@ -25,9 +24,8 @@ import {
   type ChequebookTotal,
 } from './chequebooks';
 import { FundingFrame, useFundingView } from './FundingFrame';
+import { chequebookRunStart, useFundingRunStart, useRunChanges } from './fundingRunStart';
 import { SelectAllBar, withTicks } from './Ticks';
-import type { FundingWizardRequest } from './wizard';
-import { ChequebookRun } from './WizardRuns';
 
 /** Said while a chequebook bulk is still on its way, so a second one does not start before the first has settled. */
 export const WAIT_FOR_CHEQUEBOOKS = 'Wait for the chequebook operations above to finish.';
@@ -115,24 +113,28 @@ function Summary({ check }: { check: ChequebookCheck }) {
 }
 
 /**
- * What Apply would do, why it cannot ask for it yet, and Start Wizard, which opens the funding wizard for the moves,
- * named by their count, such as "Apply 2 chequebook moves": with what each node short of xBZZ for its deposit or
- * holding no xDAI for the gas needs, exactly, or with nothing when no node lacks anything. Start Wizard is on while
- * nothing stands in the way, or only such funding; any other reason, a bulk still on its way among them, turns it off.
+ * What Apply would do, why it cannot ask for it yet, and Start Wizard, which starts a funding run for the moves
+ * (`onStart`). Start Wizard is on while nothing stands in the way, or only funding: a node short of xBZZ for its
+ * deposit or holding no xDAI, which the run sends. Any other reason, a bulk still on its way among them, turns it off,
+ * and so does a start on its way. A refused start is said under the reasons.
  */
 function ChequebookBar({
   check,
   blocked,
-  onWizard,
+  starting,
+  refusal,
+  onStart,
+  onClearRefusal,
 }: {
   check: ChequebookCheck;
   blocked: string | null;
-  onWizard: (action: string, needs: ReadonlyMap<string, FundNeed>) => void;
+  starting: boolean;
+  refusal: string | null;
+  onStart: () => void;
+  onClearRefusal: () => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
   const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
-  // A ticked chequebook at the target is left as it is, so only the ones that move are counted.
-  const action = `Apply ${chequebookMoveCount(check.deposits.count + check.withdrawals.count)}`;
   const can = blocked === null && (check.problems.length === 0 || fundingOnly(check.problems, check.ledgerOf));
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
@@ -145,8 +147,13 @@ function ChequebookBar({
             {problem}
           </Typography>
         ))}
+        {refusal ? (
+          <Alert severity="warning" onClose={onClearRefusal}>
+            {refusal}
+          </Alert>
+        ) : null}
         <Stack direction="row">
-          <Button variant="contained" disabled={!can} onClick={() => onWizard(action, fundNeeds(check.ledgerOf))}>
+          <Button variant="contained" disabled={!can || starting} onClick={onStart}>
             Start Wizard
           </Button>
         </Stack>
@@ -161,28 +168,26 @@ function ChequebookBar({
  * copied onto an archive stamp, then each stage's chequebooks under its name. Type the
  * target, tick chequebooks, and each ticked one shows its move: a deposit of the difference from its node's wallet when
  * it is under the target, a withdrawal of the difference into its node's wallet when it is over it, and no change at
- * it. Start Wizard, under the tables, opens the funding wizard (`onWizard`) for the moves as ticked, named by their
- * count, such as "Apply 2 chequebook moves": it sends each node short of xBZZ for its deposit, or of xDAI for the gas,
- * which its row says in red, exactly what it lacks from the brand wallet, then reads the view again, asks for what that
- * reading shows in its confirm step, and follows each operation until it comes to its end; with nothing to send, it
- * opens at that confirm step. Its send clears the ticks, and its closing reads the view again. A gateway's chequebook
- * is shown read-only. A new chequebook bulk waits while one is on its way, the one the view says is open, which the tab
- * follows after a reload too. Select all, above the tables, ticks every chequebook that has a tick box, and Clear
- * unticks them all; the tick box in front of a group's name ticks or clears the group's.
+ * it. Start Wizard, under the tables, starts a funding run for the moves as ticked (`fundingRunStart.ts`), named by
+ * their count, such as "Apply 2 chequebook moves", with exactly what each node short of xBZZ for its deposit, or of
+ * xDAI for the gas, which its row says in red, lacks; the run's wizard opens over the page, sends it from the brand
+ * wallet, and asks for the moves and follows them. A ticked chequebook that an open run holds opens that run's wizard
+ * instead, and a refused start, such as all five places being in use, is said in the bar. A run that starts takes the
+ * ticks, and the tab reads its view again each time a run moves on. A gateway's chequebook is shown read-only. A new
+ * chequebook bulk waits while one is on its way, the one the view says is open, which the tab follows after a reload
+ * too. Select all, above the tables, ticks every chequebook that has a tick box, and Clear unticks them all; the tick
+ * box in front of a group's name ticks or clears the group's.
  *
- * The target and the ticks, `selection`, are the Funding page's, so they stay while another tab is shown; the
- * operations sent clear the ticks and keep the target. The tab reads the view again each time it is shown, and a tick
- * left on a chequebook that has lost its tick box since is neither counted nor asked for.
+ * The target and the ticks, `selection`, are the Funding page's, so they stay while another tab is shown; a run that
+ * starts takes the ticks and leaves the target. The tab reads the view again each time it is shown, and a tick left on
+ * a chequebook that has lost its tick box since is neither counted nor asked for.
  */
 export function ChequebooksTab({
   selection,
   onSelection,
-  onWizard,
 }: {
   selection: ChequebookSelection;
   onSelection: Dispatch<SetStateAction<ChequebookSelection>>;
-  /** Opens the funding wizard for the moves. */
-  onWizard: (request: FundingWizardRequest) => void;
 }) {
   const { target, ticked } = selection;
   const [followed, setFollowed] = useState<FollowedBulk<FundingChequebookItem> | null>(null);
@@ -193,6 +198,9 @@ export function ChequebooksTab({
   );
   const read = useFundingView(onRead);
   const { view, load } = read;
+  // A run that moved on may have moved the chequebooks the tab lists, or funded their nodes.
+  useRunChanges(load);
+  const runStart = useFundingRunStart();
 
   const groups = useMemo(() => (view ? chequebookGroups(view) : []), [view]);
   const movable = useMemo(() => [...new Set(groups.flatMap((group) => movableChequebooks(group)))], [groups]);
@@ -221,16 +229,14 @@ export function ChequebooksTab({
   const setTarget = (next: string) => onSelection((current) => ({ ...current, target: next }));
 
   /**
-   * Opens the funding wizard for the moves as ticked now, which it then asks for and follows in its own modal. Its
-   * send clears the ticks, and its closing reads the view again, which finds what it asked for.
+   * Starts a funding run for the moves as ticked now, or opens the run that holds a ticked chequebook. A run that
+   * starts takes the ticks: it moves the chequebooks as they were ticked, whatever is ticked here after.
    */
-  const openWizard = (action: string, needs: ReadonlyMap<string, FundNeed>) =>
-    onWizard({
-      action,
-      needs,
-      run: (props) => <ChequebookRun selection={selection} onSent={clearTicks} {...props} />,
-      onClosed: load,
-    });
+  const startWizard = async () => {
+    const request = check ? chequebookRunStart(check) : null;
+    if (request === null) return;
+    if ((await runStart.start(request)) === 'started') clearTicks();
+  };
 
   return (
     <Stack spacing={3}>
@@ -276,7 +282,10 @@ export function ChequebooksTab({
             <ChequebookBar
               check={check}
               blocked={followed && !followed.settled ? WAIT_FOR_CHEQUEBOOKS : null}
-              onWizard={openWizard}
+              starting={runStart.starting}
+              refusal={runStart.refusal}
+              onStart={() => void startWizard()}
+              onClearRefusal={runStart.clearRefusal}
             />
           ) : null}
         </>

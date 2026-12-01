@@ -7,11 +7,9 @@ import { BalanceTab } from '../components/funding/BalanceTab';
 import type { Drafts } from '../components/funding/balance';
 import { FIRST_CHEQUEBOOK_SELECTION, type ChequebookSelection } from '../components/funding/chequebooks';
 import { ChequebooksTab } from '../components/funding/ChequebooksTab';
-import { FundingWizard } from '../components/funding/FundingWizard';
 import { HistoryTab } from '../components/funding/HistoryTab';
 import { FIRST_STAMP_SELECTION, type StampSelection } from '../components/funding/stamps';
 import { StampsTab } from '../components/funding/StampsTab';
-import type { FundingWizardRequest } from '../components/funding/wizard';
 
 type FundingTab = 'balance' | 'stamps' | 'chequebooks' | 'autotopup' | 'history';
 
@@ -27,10 +25,10 @@ type FundingTab = 'balance' | 'stamps' | 'chequebooks' | 'autotopup' | 'history'
  * numbers as typed. Switching tabs keeps them; a reload or leaving the page does not. Each tab still reads the view
  * afresh when it is shown, and clears its own ticks, with the Balance tab's amounts, once what they ask for is sent.
  *
- * Every operation of the Stamps and the Chequebooks tabs runs through the funding wizard, which the page holds the
- * request of and draws as a modal over the tab that opened it: Start Wizard opens it, it sends each node what the
- * operation still needs from the brand wallet, and it then asks for the operation and follows it to its end. With
- * nothing to send, it opens at the operation's confirm step.
+ * Every operation of the Stamps and the Chequebooks tabs runs through the funding wizard as a funding run on the admin
+ * server: Start Wizard starts it, and its wizard, which the header holds on every page, sends each node what the
+ * operation still needs from the brand wallet, then asks for the operation and follows it to its end. With nothing to
+ * send, it starts at the operation's confirm step. `docs/architecture/funding-runs.md`.
  */
 export function FundingPage() {
   const [tab, setTab] = useState<FundingTab>('balance');
@@ -38,7 +36,6 @@ export function FundingPage() {
   const [stamps, setStamps] = useState<StampSelection>(FIRST_STAMP_SELECTION);
   const [chequebooks, setChequebooks] = useState<ChequebookSelection>(FIRST_CHEQUEBOOK_SELECTION);
   const [autoTopUp, setAutoTopUp] = useState<AutoTopUpDraft>(FIRST_AUTO_TOPUP_DRAFT);
-  const [wizard, setWizard] = useState<FundingWizardRequest | null>(null);
 
   return (
     <Stack spacing={3}>
@@ -53,13 +50,10 @@ export function FundingPage() {
         <Tab value="history" label="History" />
       </Tabs>
       {tab === 'balance' ? <BalanceTab drafts={drafts} onDrafts={setDrafts} /> : null}
-      {tab === 'stamps' ? <StampsTab selection={stamps} onSelection={setStamps} onWizard={setWizard} /> : null}
-      {tab === 'chequebooks' ? (
-        <ChequebooksTab selection={chequebooks} onSelection={setChequebooks} onWizard={setWizard} />
-      ) : null}
+      {tab === 'stamps' ? <StampsTab selection={stamps} onSelection={setStamps} /> : null}
+      {tab === 'chequebooks' ? <ChequebooksTab selection={chequebooks} onSelection={setChequebooks} /> : null}
       {tab === 'autotopup' ? <AutoTopUpTab draft={autoTopUp} onDraft={setAutoTopUp} /> : null}
       {tab === 'history' ? <HistoryTab /> : null}
-      {wizard ? <FundingWizard request={wizard} onClose={() => setWizard(null)} /> : null}
     </Stack>
   );
 }

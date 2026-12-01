@@ -13,12 +13,13 @@ import * as api from '../../api';
 import { formatShort, formatUnits } from './amounts';
 import { ArchiveStampsFooter, useArchiveStamps } from './ArchiveStamps';
 import { autoTopUpUnread, AutoTopUpBar, useAutoTopUpMarks } from './AutoTopUpMarks';
-import { fundingOnly, type FundNeed } from './balance';
+import { fundingOnly } from './balance';
 import { BatchBuyDialog } from './BatchBuyDialog';
 import { buyOfferOf, latestPurchases, purchasesReadFailed, useBatchPurchases, type BuyOffer } from './batchPurchases';
 import { BatchTable, type BuyControls } from './BatchTable';
 import { followBulk, type FollowedBulk } from './BulkProgress';
 import { FundingFrame, useFundingView } from './FundingFrame';
+import { stampRunStart, useFundingRunStart, useRunChanges } from './fundingRunStart';
 import { StampProgress } from './StampProgress';
 import { DaysPicker } from './DaysPicker';
 import {
@@ -29,15 +30,12 @@ import {
   DAYS_MIN,
   readDays,
   reportsBatches,
-  stampFundNeeds,
   stepCount,
   tickableBatches,
   type StampCheck,
   type StampSelection,
 } from './stamps';
 import { SelectAllBar, withTicks } from './Ticks';
-import type { FundingWizardRequest } from './wizard';
-import { ArchiveBuyRun, StampRun } from './WizardRuns';
 
 /** Said while a stamp bulk is still on its way, so a second one does not start before the first has settled. */
 const WAIT_FOR_STAMPS = 'Wait for the stamp operations above to finish.';
@@ -168,10 +166,10 @@ function Summary({
 }
 
 /**
- * What the ticked batches come to, why the operation cannot be asked for yet, and Start Wizard, which opens the funding
- * wizard for it as `action`, such as "Top up 3 batches": with what each node short of xBZZ or holding no xDAI needs,
- * the xBZZ with the price margin, or with nothing when no node lacks anything. Start Wizard is on while nothing stands
- * in the way, or only such funding; any other reason, an operation still on its way among them, turns it off.
+ * What the ticked batches come to, why the operation cannot be asked for yet, and Start Wizard, which starts a funding
+ * run for it (`onStart`). Start Wizard is on while nothing stands in the way, or only funding: a node short of xBZZ or
+ * holding no xDAI, which the run sends. Any other reason, an operation still on its way among them, turns it off, and
+ * so does a start on its way. A refused start is said under the reasons.
  */
 function StampBar({
   check,
@@ -179,19 +177,23 @@ function StampBar({
   days,
   steps,
   blocked,
-  onWizard,
+  starting,
+  refusal,
+  onStart,
+  onClearRefusal,
 }: {
   check: StampCheck;
   operation: FundingStampOperationKind;
   days: string;
   steps: FundingDiluteSteps;
   blocked: string | null;
-  onWizard: (action: string, needs: ReadonlyMap<string, FundNeed>) => void;
+  starting: boolean;
+  refusal: string | null;
+  onStart: () => void;
+  onClearRefusal: () => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
   const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
-  const verb = operation === 'topup' ? 'Top up' : 'Dilute';
-  const action = `${verb} ${batchCount(check.lines.length)}`;
   const can = blocked === null && (check.problems.length === 0 || fundingOnly(check.problems, check.ledgerOf));
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
@@ -204,8 +206,13 @@ function StampBar({
             {problem}
           </Typography>
         ))}
+        {refusal ? (
+          <Alert severity="warning" onClose={onClearRefusal}>
+            {refusal}
+          </Alert>
+        ) : null}
         <Stack direction="row">
-          <Button variant="contained" disabled={!can} onClick={() => onWizard(action, stampFundNeeds(check.ledgerOf))}>
+          <Button variant="contained" disabled={!can || starting} onClick={onStart}>
             Start Wizard
           </Button>
         </Stack>
@@ -217,8 +224,8 @@ function StampBar({
 /**
  * Buy new on the Stamps tab: the purchases, read with the view and again while one is under way; whether the catalogue
  * move is switched off, read from `GET /api/catalogue-stamp` with the view, since a catalogue purchase is put to use by
- * that move; the dialog's offer; and the controls the tables take. The dialog buys nothing itself: Start Wizard opens
- * the funding wizard, which buys the batch. A purchase that ends reads the view again, so its row shows the new batch.
+ * that move; the dialog's offer; and the controls the tables take. The dialog buys nothing itself: Start Wizard starts
+ * a funding run, whose wizard buys the batch. A purchase that ends reads the view again, so its row shows the new batch.
  * The dialog's offer is built from each reading, so it prices the batch at the price the manager reads now and names
  * the batch the row shows now; once the row offers no purchase, it closes and the tab says why.
  */
@@ -315,14 +322,15 @@ function useBuyNew(view: FundingView | null, load: () => void) {
  * the node that holds it, the catalogue node for every stamp bought here, so that node's one wallet pays for them and
  * for the catalogue batch, and its rows' wallet after counts them all. Tick batches and choose the days or the steps,
  * which apply to every ticked one. A ticked batch shows what it costs and leaves, and its node's xBZZ after, or in red
- * what it lacks for its top-ups. Start Wizard, under the tables, opens the funding wizard (`onWizard`) for the
- * operation as ticked: it sends each node short of xBZZ, or with no xDAI for the gas, what it needs from the brand
- * wallet, the xBZZ with the price margin, then reads the view again, asks for what that reading shows in its confirm
- * step, and follows each operation until it comes to its end; with nothing to send, it opens at that confirm step. Its
- * send clears the ticks, and its closing reads the view again. A new stamp bulk waits while one is on its way, the one
- * the view says is open, which the tab follows after a reload too. Switching the operation clears the ticks, since a
- * dilution cannot be undone. Select all, above the tables, ticks every batch that has a tick box, the catalogue's among
- * them, and Clear unticks them all; the tick box in front of a group's name ticks or clears the group's.
+ * what it lacks for its top-ups. Start Wizard, under the tables, starts a funding run for the operation as ticked
+ * (`fundingRunStart.ts`), with what each node short of xBZZ, or with no xDAI for the gas, needs from the brand wallet,
+ * the xBZZ with the price margin; the run's wizard opens over the page, sends it, and asks for the operation and
+ * follows it. A ticked batch that an open run holds opens that run's wizard instead, and a refused start, such as all
+ * five places being in use, is said in the bar. A run that starts takes the ticks, and the tab reads its view again
+ * each time a run moves on. A new stamp bulk waits while one is on its way, the one the view says is open, which the
+ * tab follows after a reload too. Switching the operation clears the ticks, since a dilution cannot be undone. Select
+ * all, above the tables, ticks every batch that has a tick box, the catalogue's among them, and Clear unticks them all;
+ * the tick box in front of a group's name ticks or clears the group's.
  *
  * Every row the tab tops up, and every marked row, has the Auto top-up switch under its batch, and a marked row says
  * its last automatic top-up, its next and what stopped the last; Auto top-up on and off, under the tables, mark or
@@ -333,18 +341,15 @@ function useBuyNew(view: FundingView | null, load: () => void) {
  * or through the catalogue's move. `docs/architecture/funding.md`, "Buying a new batch".
  *
  * The operation, the days, the steps and the ticks, `selection`, are the Funding page's, so they stay while another
- * tab is shown; the operations sent clear the ticks. The tab reads the view again each time it is shown, and a tick
- * left on a batch that has lost its tick box since is neither counted nor asked for.
+ * tab is shown; a run that starts takes the ticks. The tab reads the view again each time it is shown, and a tick left
+ * on a batch that has lost its tick box since is neither counted nor asked for.
  */
 export function StampsTab({
   selection,
   onSelection,
-  onWizard,
 }: {
   selection: StampSelection;
   onSelection: Dispatch<SetStateAction<StampSelection>>;
-  /** Opens the funding wizard, for an operation or a purchase. */
-  onWizard: (request: FundingWizardRequest) => void;
 }) {
   const { operation, days, steps, ticked } = selection;
   const [followed, setFollowed] = useState<FollowedBulk<FundingStampItem> | null>(null);
@@ -355,6 +360,9 @@ export function StampsTab({
   );
   const read = useFundingView(onRead);
   const { view, load } = read;
+  // A run that moved on may have topped up, diluted or bought what the tab lists.
+  useRunChanges(load);
+  const runStart = useFundingRunStart();
 
   // Read with the view, so a purchase that has turned into a batch is listed with what the admin knows of it.
   const archive = useArchiveStamps(view, load);
@@ -400,37 +408,14 @@ export function StampsTab({
   const setSteps = (next: FundingDiluteSteps) => onSelection((current) => ({ ...current, steps: next }));
 
   /**
-   * Opens the funding wizard for the operation as ticked now, which it then asks for and follows in its own modal. Its
-   * send clears the ticks, and its closing reads the view again, which finds what it asked for.
+   * Starts a funding run for the operation as ticked now, or opens the run that holds a ticked batch. A run that starts
+   * takes the ticks: it asks for the batches as they were ticked, whatever is ticked here after.
    */
-  const openWizard = (action: string, needs: ReadonlyMap<string, FundNeed>) =>
-    onWizard({
-      action,
-      needs,
-      run: (props) => <StampRun selection={selection} onSent={clearTicks} {...props} />,
-      onClosed: load,
-    });
-
-  /** Buy new's wizard, which the dialog makes: the purchase it asks for shows on the row once the view is read again. */
-  const wizardForBuy = (request: FundingWizardRequest) =>
-    onWizard({
-      ...request,
-      onClosed: () => {
-        request.onClosed();
-        load();
-      },
-    });
-
-  /** The archive stamp's wizard, which its buy dialog makes: the purchase shows under the group once read again. */
-  const wizardForArchive = (request: FundingWizardRequest) =>
-    onWizard({
-      ...request,
-      onClosed: () => {
-        request.onClosed();
-        load();
-        archive.reload();
-      },
-    });
+  const startWizard = async () => {
+    const request = check ? stampRunStart(check, selection) : null;
+    if (request === null) return;
+    if ((await runStart.start(request)) === 'started') clearTicks();
+  };
 
   return (
     <Stack spacing={3}>
@@ -510,16 +495,7 @@ export function StampsTab({
               {...(group.kind === 'archive'
                 ? {
                     warningDays: archive.stamps?.ttlWarningDays ?? null,
-                    footer: (
-                      <ArchiveStampsFooter
-                        read={archive}
-                        payerNodeId={view.catalogue?.nodeId ?? null}
-                        onWizard={wizardForArchive}
-                        runFor={(pick) => (props) => (
-                          <ArchiveBuyRun pick={pick} purchase={api.buyArchiveStamp} {...props} />
-                        )}
-                      />
-                    ),
+                    footer: <ArchiveStampsFooter read={archive} payerNodeId={view.catalogue?.nodeId ?? null} />,
                   }
                 : { buy: buyNew.controls })}
               auto={marks.controls}
@@ -532,7 +508,10 @@ export function StampsTab({
               days={days}
               steps={steps}
               blocked={followed && !followed.settled ? WAIT_FOR_STAMPS : null}
-              onWizard={openWizard}
+              starting={runStart.starting}
+              refusal={runStart.refusal}
+              onStart={() => void startWizard()}
+              onClearRefusal={runStart.clearRefusal}
             />
           ) : null}
           {marks.controls ? (
@@ -542,13 +521,7 @@ export function StampsTab({
       ) : null}
 
       {buyNew.offer ? (
-        <BatchBuyDialog
-          open
-          offer={buyNew.offer}
-          postage={view?.postage ?? null}
-          onClose={buyNew.close}
-          onWizard={wizardForBuy}
-        />
+        <BatchBuyDialog open offer={buyNew.offer} postage={view?.postage ?? null} onClose={buyNew.close} />
       ) : null}
     </Stack>
   );

@@ -13,6 +13,7 @@ import {
 import { formatShort, formatUnits } from '../funding/amounts';
 import type { FundNeed } from '../funding/balance';
 import { readDaysFrom } from '../funding/DaysPicker';
+import { archiveStampRunStart } from '../funding/fundingRunStart';
 import { dayCount } from '../funding/stamps';
 import { buyDaysCaption, buyDaysProblem, StampBuyForm } from '../funding/StampBuyForm';
 import type { BuyStampDialogProps } from './archiveSeams';
@@ -54,7 +55,7 @@ function xbzz(plur: string): string {
   return `${formatShort(plur, XBZZ_DECIMALS)} xBZZ`;
 }
 
-/** The dialog's title, and the funding wizard's action for the stamp. */
+/** The dialog's title, and the title of the funding run that buys the stamp. */
 export const BUY_ARCHIVE_STAMP = 'Buy an archive stamp';
 
 /** The confirm step's title, as the funding wizard draws it. */
@@ -104,8 +105,7 @@ function BuyDialogBody({
   chunkCount: measured,
   onClose,
   payerNodeId,
-  onWizard,
-  runFor,
+  jobId,
 }: Omit<BuyStampDialogProps, 'open'>) {
   const chunks = measured ?? null;
   const [daysText, setDaysText] = useState(String(terms.defaultDays));
@@ -131,18 +131,17 @@ function BuyDialogBody({
     return null;
   };
 
-  // The wizard takes the stamp as chosen here, and buys it in its own modal, as the host's `runFor` runs it, once the
-  // catalogue node holds what it needs. The form opens it only with a choice made.
-  const wizard = (needs: ReadonlyMap<string, FundNeed>) => {
-    if (!choice) return;
-    onWizard({
-      action: BUY_ARCHIVE_STAMP,
-      needs,
-      run: runFor({ depth: choice.depth, days: choice.days, label: choice.label }),
-      onClosed: () => undefined,
-    });
-    onClose();
-  };
+  // The run takes the stamp as chosen here, for the archive the dialog was opened for if any, and its wizard buys it once
+  // the catalogue node holds what it needs. The form starts it only with a choice made.
+  const startOf = (needs: ReadonlyMap<string, FundNeed>) =>
+    choice
+      ? archiveStampRunStart(
+          BUY_ARCHIVE_STAMP,
+          { depth: choice.depth, days: choice.days, label: choice.label },
+          needs,
+          jobId ?? null,
+        )
+      : null;
 
   return (
     <StampBuyForm
@@ -182,7 +181,7 @@ function BuyDialogBody({
         helperText: 'Shown beside the stamp on the Stamps tab and the Archive page.',
       }}
       onClose={onClose}
-      onWizard={wizard}
+      startOf={startOf}
     />
   );
 }
@@ -192,11 +191,11 @@ function BuyDialogBody({
  * takes. A row per depth, each with what it holds and costs for the days typed: with a recording's `chunkCount`, from
  * the smallest that holds it with the 5% margin, which it starts on, to the deepest; without one, every depth, starting
  * on the shallowest. The days start at the default and are 2 or more. It is the shared `StampBuyForm`: Start Wizard
- * closes the dialog and opens the funding wizard (`onWizard`), which funds the catalogue node when its wallet, short of
- * the stamp, is all that keeps it from being bought, and otherwise opens at Run. There the stamp as chosen here runs as
- * the host's `runFor` says: a confirm step that names the depth and the exact cost at the price read afresh, the
- * purchase, whose choice carries that cost so the API can refuse it when the price moved, and its progress. The dialog
- * sends nothing itself.
+ * starts a funding run, "Buy an archive stamp", for the archive `jobId` when the archive panel names one, and closes the
+ * dialog once the run's wizard is open. The run funds the catalogue node when its wallet, short of the stamp, is all
+ * that keeps it from being bought, and otherwise starts at Run: a confirm step that names the depth and the exact cost
+ * at the price read afresh, the purchase, whose choice carries that cost so the API can refuse it when the price moved,
+ * and its progress. The dialog sends nothing to the manager itself.
  */
 export function BuyStampDialog({ open, ...rest }: BuyStampDialogProps) {
   return open ? <BuyDialogBody {...rest} /> : null;

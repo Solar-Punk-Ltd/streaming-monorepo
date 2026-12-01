@@ -19,10 +19,9 @@ import type { FundNeed } from './balance';
 import type { BuyOffer } from './batchPurchases';
 import { readDaysFrom } from './DaysPicker';
 import type { DepthRow } from './DepthRows';
+import { batchPurchaseRunStart } from './fundingRunStart';
 import { dayCount } from './stamps';
 import { buyDaysCaption, buyDaysProblem, StampBuyForm } from './StampBuyForm';
-import type { FundingWizardRequest } from './wizard';
-import { BatchBuyRun } from './WizardRuns';
 
 /** Why the days typed cannot be priced. */
 export const BUY_DAYS_PROBLEM = buyDaysProblem(BATCH_BUY_MIN_DAYS);
@@ -78,10 +77,8 @@ export interface BatchBuyDialogProps {
   offer: BuyOffer;
   /** Today's price, from the Funding view, or null when it was not read. */
   postage: FundingPostage | null;
-  /** The X at the top right, and Esc: the dialog has no Cancel of its own. */
+  /** The X at the top right, and Esc: the dialog has no Cancel of its own. Called too once Start Wizard opened a run. */
   onClose: () => void;
-  /** Opens the funding wizard, which buys the batch as chosen here: Start Wizard. */
-  onWizard: (request: FundingWizardRequest) => void;
 }
 
 /** The confirm step's title, as the funding wizard draws it. */
@@ -131,7 +128,7 @@ export function BuyConfirmContent({
 }
 
 /** The dialog's content, mounted afresh each time it opens, so a second purchase starts from the recommendation. */
-function BuyBody({ offer, postage, onClose, onWizard }: BatchBuyDialogProps) {
+function BuyBody({ offer, postage, onClose }: BatchBuyDialogProps) {
   const { node, purpose, replacesBatchId } = offer;
   const [least, most] = batchBuyDepthRange(purpose);
   const recommended = node.replacement ?? { depth: least, immutable: true };
@@ -158,19 +155,17 @@ function BuyBody({ offer, postage, onClose, onWizard }: BatchBuyDialogProps) {
   const title = purpose === 'catalogue' ? 'Buy a new catalogue batch' : `Buy a new batch for ${node.label}`;
 
   const shortfall = quote?.shortfallPlur ?? null;
-  // The wizard takes the batch as chosen here, confirms it at the price it reads afresh and buys it in its own modal,
-  // once the node holds what it needs. The form opens it only with a choice made.
-  const wizard = (needs: ReadonlyMap<string, FundNeed>) => {
-    if (!choice) return;
-    const pick = { depth: choice.depth, immutable: choice.immutable, days: choice.days };
-    onWizard({
-      action: title,
-      needs,
-      run: (props) => <BatchBuyRun offer={offer} pick={pick} {...props} />,
-      onClosed: () => undefined,
-    });
-    onClose();
-  };
+  // The run takes the batch as chosen here, and its wizard confirms it at the price it reads afresh and buys it, once
+  // the node holds what it needs. The form starts it only with a choice made.
+  const startOf = (needs: ReadonlyMap<string, FundNeed>) =>
+    choice
+      ? batchPurchaseRunStart(
+          title,
+          offer,
+          { depth: choice.depth, immutable: choice.immutable, days: choice.days },
+          needs,
+        )
+      : null;
 
   return (
     <StampBuyForm
@@ -251,7 +246,7 @@ function BuyBody({ offer, postage, onClose, onWizard }: BatchBuyDialogProps) {
         ) : null
       }
       onClose={onClose}
-      onWizard={wizard}
+      startOf={startOf}
     />
   );
 }
@@ -262,11 +257,12 @@ function BuyBody({ offer, postage, onClose, onWizard }: BatchBuyDialogProps) {
  * to it once changed. The calculator is the Stamps tab's days and the buy dialogs' depth rows, priced with the common
  * `batchBuyQuote`: each depth's size and cost for the days, then for the picked one its life at today's price, the
  * paying node's wallet and what it is short of. The common `batchBuyProblem` says why a choice cannot be bought. Start
- * Wizard closes the dialog and opens the funding wizard, named for the dialog's title, which funds the node when its
- * wallet is all that keeps the batch from being bought, the xBZZ with the price margin, and otherwise opens at Run. There
- * it confirms the batch at the price read afresh, naming the exact cost and what follows the purchase, buys it with the
- * choice carrying that cost, so the API refuses it when the price moved, and follows the purchase. The dialog sends
- * nothing itself.
+ * Wizard starts a funding run, titled as the dialog, and closes the dialog once the run's wizard is open. The run funds
+ * the node when its wallet is all that keeps the batch from being bought, the xBZZ with the price margin, and otherwise
+ * starts at Run. There its wizard confirms the batch at the price read afresh, naming the exact cost and what follows
+ * the purchase, buys it with the choice carrying that cost, so the API refuses it when the price moved, and follows the
+ * purchase. The run holds the row, so Start Wizard on a row an open run buys for opens that run. The dialog sends
+ * nothing to the manager itself.
  */
 export function BatchBuyDialog({ open, ...props }: BatchBuyDialogProps & { open: boolean }) {
   return open ? <BuyBody {...props} /> : null;

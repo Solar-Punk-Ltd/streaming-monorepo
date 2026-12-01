@@ -506,9 +506,12 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   `stampWalletProblem`).
   A rung's batch is mutable or immutable; the catalogue's is immutable. The dialog's one button,
   Start Wizard, is on while every check passes or the wallet is all that keeps the batch from being
-  bought. It closes the dialog and opens the funding wizard, named for the dialog, which sends the
-  batch's cost plus 10% of it, less what the wallet holds, when the node is short, and otherwise
-  opens at Run. There it buys the batch as chosen (`BatchBuyRun` in
+  bought. It starts a funding run named for the dialog, which holds the row
+  (`components/funding/fundingRunStart.ts`), and closes the dialog once the run's wizard is open. On
+  a row an open run buys for, it opens that run's wizard instead, and a refused start, such as all
+  five places being in use, is said in the dialog, which stays open. The run sends the batch's cost
+  plus 10% of it, less what the wallet holds, when the node is short, and otherwise starts at Run.
+  There it buys the batch as chosen (`BatchBuyRun` in
   `components/funding/WizardRuns.tsx`): a confirm step, priced again, that names the batch, the exact
   cost and what follows, with no password, since the node pays; then the purchase's lines, and Done.
   A refusal shows in the wizard, and the view is read again; the wizard's offer is built from that
@@ -545,18 +548,18 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   days, the depth rows, the paying node's wallet, why the stamp cannot be bought, and Start Wizard,
   with what differs between the two as settings. A catalogue node short of the stamp's cost is told
   in xBZZ. Start Wizard is on while every check passes or the wallet is all that keeps the stamp
-  from being bought; it closes the dialog and opens the funding wizard, which sends the stamp's cost
-  plus 10% of it, less what the wallet holds, when the node is short, and otherwise opens at Run.
-  There it buys the stamp as chosen, as the dialog's host says in `runFor`: here `ArchiveBuyRun` in
-  `components/funding/WizardRuns.tsx`, a confirm step with the exact cost, priced again at the terms
-  read then, then the purchase's line until it is usable or failed, and Done. The choice goes to
-  `POST /api/archive/stamp-purchases` with its depth, days, label and that cost. There is no
-  password: the node pays. A purchase still running is listed under the group as being bought, then
-  waiting to be usable, read again every 10 seconds, and the batches are read again once it is
-  done. When no stamp can be priced the button says why. The wizard shows the API's refusal, such as
-  a manager that offers no purchases, or the new cost when the price moved. After a refusal the
-  stamps are read again, so the wizard prices the stamp at the new terms, and the next confirm sends
-  the new cost.
+  from being bought; it starts a funding run, "Buy an archive stamp", which holds nothing here, and
+  closes the dialog once the run's wizard is open, or says a refused start in the dialog. The run
+  sends the stamp's cost plus 10% of it, less what the wallet holds, when the node is short, and
+  otherwise starts at Run. There it buys the stamp as chosen: a confirm step with the exact cost,
+  priced again at the terms read then, then the purchase's line until it is usable or failed, and
+  Done. The choice goes to `POST /api/archive/stamp-purchases` with its depth, days, label and that
+  cost. There is no password: the node pays. A purchase still running is listed under the group as
+  being bought, then waiting to be usable, read again every 10 seconds, and the batches are read
+  again once it is done. When no stamp can be priced the button says why. The wizard shows the API's
+  refusal, such as a manager that offers no purchases, or the new cost when the price moved. After a
+  refusal the stamps are read again, so the wizard prices the stamp at the new terms, and the next
+  confirm sends the new cost.
 - **Auto top-up** is a switch under the batch of every row that has a tick box for Top up, and of
   every marked row, so a batch that cannot be topped up any more can be unmarked. It marks or
   unmarks that one batch at once, with no password (`components/funding/AutoTopUpMarks.tsx`). A
@@ -577,11 +580,15 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   it to its operations' cost plus 10% of that cost (`FUND_PRICE_MARGIN_PERCENT` in
   `components/funding/balance.ts`, `stampFundNeeds` in `stamps.ts`), rounded up to three decimals,
   and 0.01 xDAI to one with none.
-- Start Wizard, under the tables, opens the funding wizard (`docs/architecture/funding.md`, "The
-  funding wizard") for the operation, such as "Top up 3 batches", as every funding operation does:
-  Buy new and Buy an archive stamp, and the archive panel's new stamp, too. It is on while nothing
-  stands in the way, or only a node short of xBZZ or holding no xDAI; any other problem, a bulk
-  still on its way among them, turns it off.
+- Start Wizard, under the tables, starts a funding run for the operation, such as "Top up 3
+  batches", with the ticked batches and what each node needs (`stampRunStart` in
+  `components/funding/fundingRunStart.ts`, `docs/architecture/funding-runs.md`), as every funding
+  operation does: Buy new and Buy an archive stamp, and the archive panel's new stamp, too. It is on
+  while nothing stands in the way, or only a node short of xBZZ or holding no xDAI; any other
+  problem, a bulk still on its way among them, turns it off, as does a start on its way. A ticked
+  batch that an open run holds opens that run's wizard instead, and a refused start, such as all
+  five places being in use, is said in the bar. A run that starts takes the ticks, and the tab reads
+  its view again each time a run moves on. The run's wizard opens over the page.
   It says what each node needs and whether the brand wallet holds it, sends it behind the password,
   reads the nodes every 10 seconds until each holds its target, and then runs the operation in the
   same modal. With nothing to fund it opens at Run once it has read the view: What's needed, Send
@@ -593,7 +600,7 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   line says what is happening, and it holds itself open (`closeDisabled` of
   `components/ModalDialog.tsx`) until the step ends or takes longer than usual (`ARRIVAL_SLOW_MS`,
   `RUN_SLOW_MS`). Otherwise the X at its top right and Esc close it, and a click beside it never
-  does. Closing it stops nothing, and the tab reads its view again.
+  does. Closing it stops nothing.
 - The confirm step reads the view again and lists each batch with its days and cost, or its new
   depth. Each top-up carries the price the page quoted, and the API refuses it if postage costs more
   by then, so a top-up never costs more than the confirm step said.
@@ -608,10 +615,11 @@ the funding wizard.
   xDAI. A gateway's is shown read-only.
 - The target is in xBZZ, at least 1. Each ticked row then shows its move: a deposit from the node's
   wallet when it is under the target, a withdrawal into the node's wallet when it is over, or no
-  change. Start Wizard opens the funding wizard as on the Stamps tab, for the moves by their count,
-  such as "Apply 2 chequebook moves", a chequebook at the target not counted. It sends exactly what
-  a deposit lacks, with no margin (`fundNeeds` in `components/funding/balance.ts`), and runs the
-  moves in its modal through `useChequebookConfirm` and `ChequebookProgress` (`ChequebookRun`).
+  change. Start Wizard starts a funding run as on the Stamps tab (`chequebookRunStart`), with the
+  target and every ticked chequebook, named for the moves by their count, such as "Apply 2
+  chequebook moves", a chequebook at the target not counted. The run sends exactly what a deposit
+  lacks, with no margin (`fundNeeds` in `components/funding/balance.ts`), and its wizard runs the
+  moves through `useChequebookConfirm` and `ChequebookProgress` (`ChequebookRun`).
 - The confirm step lists each move with every digit, and says each move is worked out again from the
   balance read when it is sent and never moves more than listed. A busy node keeps paying its
   peers, so its balance lands near the target, not on it.
@@ -819,13 +827,15 @@ and every signed-in user sees it
 - **A new stamp.** Once the recording is measured, the panel shows the stamp it proposes, its depth,
   days and cost, and what the catalogue node's wallet lacks, with Choose the stamp, which opens the
   buy dialog (`ArchiveJobBuyDialog` in `components/archive/ArchiveJobBuyRun.tsx`), with the catalogue
-  node read from the funding view. Its Start Wizard opens the funding wizard over the panel, which
-  funds a short catalogue node and then runs `ArchiveJobBuyRun`: a confirm step priced afresh from
-  the archive's proposal, read again as it opens, whose confirm goes to the archive that dialog was
-  opened for (`confirmPurchase`), which buys the stamp, waits until it is usable, then copies onto
-  it. The wizard follows the purchase until the stamp is usable or the purchase failed. A cost that
-  moved since the wizard priced the stamp is refused, and the wizard says the cost now. Once that
-  archive no longer waits for a stamp, the wizard says so and confirms nothing.
+  node read from the funding view. Its Start Wizard starts that archive's funding run, which holds
+  the archive, or opens the open run that holds it, and closes the dialog once the run's wizard is
+  open. The run funds a short catalogue node, and its wizard then confirms the stamp: a confirm step
+  priced afresh from the archive's proposal, read again as it opens, whose confirm goes to the
+  archive that dialog was opened for (`confirmPurchase`), which buys the stamp, waits until it is
+  usable, then copies onto it. The wizard follows the purchase until the stamp is usable or the
+  purchase failed. A cost that moved since the wizard priced the stamp is refused, and the wizard
+  says the cost now. Once that archive no longer waits for a stamp, the wizard says so and confirms
+  nothing.
 - **The indicators.** The export's and the archive's sit side by side in the header, which stays at
   the top of every page, the one that holds the place first, so a paused archive shows after a
   running export. The archive's shows its stream, its qualities and where it stands, with a thin

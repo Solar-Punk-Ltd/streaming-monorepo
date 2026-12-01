@@ -41,9 +41,7 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { ModalDialog } from '../ModalDialog';
 import { useSnackbar } from '../Snackbar';
 import { formatBytes, formatUtc, isPlainClick, STREAM_PAGE_LINK_LABEL } from '../export/exportText';
-import { FundingWizard } from '../funding/FundingWizard';
 import { dayCount } from '../funding/stamps';
-import type { FundingWizardRequest } from '../funding/wizard';
 import {
   archiveActionLabel,
   archiveItemLine,
@@ -490,7 +488,7 @@ function CostLine({ job }: { job: ArchiveJobSummary }) {
  * their choices, and the confirm of the new stamp it waits to buy.
  */
 export function ArchivePanel() {
-  const { current, panel, closePanel, refresh, start, act } = useArchive();
+  const { current, panel, closePanel, start, act } = useArchive();
   const mode = panel.mode;
   const snackbar = useSnackbar();
   const [view, setView] = useState<'choose' | 'follow'>('follow');
@@ -501,11 +499,10 @@ export function ArchivePanel() {
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [pickStamp, setPickStamp] = useState(false);
-  // The archive the buy dialog was opened for, null while it is closed. The wizard it opens confirms that archive's
-  // stamp, never the one current at the click: another user may have cancelled it and started a new one meanwhile.
+  // The archive the buy dialog was opened for, null while it is closed. The funding run it starts confirms that
+  // archive's stamp, never the one current at the click: another user may have cancelled it and started a new one
+  // meanwhile.
   const [buyFor, setBuyFor] = useState<string | null>(null);
-  // The funding wizard the buy dialog opened, which funds the catalogue node when it lacks the stamp, and buys it.
-  const [wizard, setWizard] = useState<FundingWizardRequest | null>(null);
   const unfinished = current !== null && current.state !== 'done';
   // Read when the panel opens: only an opening decides the view, and an archive that starts meanwhile is followed.
   const unfinishedNow = useRef(unfinished);
@@ -890,22 +887,8 @@ export function ArchivePanel() {
         />
       ) : null}
       {proposal && buyFor !== null ? (
-        <ArchiveJobBuyDialog
-          jobId={buyFor}
-          proposal={proposal}
-          onClose={() => setBuyFor(null)}
-          onWizard={(request) =>
-            setWizard({
-              ...request,
-              onClosed: () => {
-                request.onClosed();
-                void refresh();
-              },
-            })
-          }
-        />
+        <ArchiveJobBuyDialog jobId={buyFor} proposal={proposal} onClose={() => setBuyFor(null)} />
       ) : null}
-      {wizard ? <FundingWizard request={wizard} onClose={() => setWizard(null)} /> : null}
       <ConfirmDialog
         open={confirmCancel}
         title="Cancel the archive?"

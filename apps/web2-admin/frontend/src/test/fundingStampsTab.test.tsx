@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FundingStampItem, FundingView } from '@streaming-monorepo/web2-admin-common';
+import {
+  FUNDING_RUNS_FULL,
+  type FundingRun,
+  type FundingRunBatch,
+  type FundingRunChoice,
+  type FundingView,
+} from '@streaming-monorepo/web2-admin-common';
 
-import { EARLIER_STAMP_OPERATIONS_SETTLING } from '../api';
-import { EXPLORER_TX_URL } from '../components/funding/balance';
 import { BULK_POLL_LIMIT_MS, BULK_POLL_MS } from '../components/funding/BulkProgress';
-import { DILUTE_NOTE, TOP_UP_NOTE } from '../components/funding/StampDialog';
-import { READ_BACK_NOTE, STAMP_DROPPED_NOTE, STAMP_NOT_KNOWN_YET_NOTE } from '../components/funding/StampProgress';
+import { STAMP_DROPPED_NOTE, STAMP_NOT_KNOWN_YET_NOTE } from '../components/funding/StampProgress';
 import {
   DAYS_PROBLEM,
   EXPIRED_TEXT,
@@ -17,26 +20,28 @@ import {
   type StampSelection,
 } from '../components/funding/stamps';
 import { NO_BATCHES_REPORTED, StampsTab, TODAYS_PRICE_CAPTION } from '../components/funding/StampsTab';
-import type { FundingWizardRequest } from '../components/funding/wizard';
 import { FundingPage } from '../pages/FundingPage';
 import {
   BATCH,
+  DAY,
   makeArchiveStamps,
   makeBatch,
   makeNode,
   makeStampItem,
   makeStampView,
   makeView,
-  POSTAGE,
-  THIRTY_DAYS_DEPTH_20,
   xbzz,
 } from './fundingFixtures';
-import { jsonError, jsonOk, mockFetch, renderWithProviders, type Route } from './helpers';
-import { drawRun, fundedStage } from './wizardRun';
-import { RUN_DONE } from '../components/funding/WizardRuns';
+import {
+  fakeFundingRuns,
+  makeRun,
+  OPEN_RUN_ID,
+  renderWithRuns,
+  startedWith,
+  type FakeFundingRuns,
+} from './fundingRunsFake';
+import { jsonOk, mockFetch, type Route } from './helpers';
 
-/** The price of postage the view shows, which every top-up is asked for with. */
-const PRICE = POSTAGE.pricePerChunkPerBlockPlur;
 const FUNDING = '/api/funding';
 const ARCHIVE_STAMPS = '/api/archive/stamps';
 const STAMPS = '/api/funding/stamp-operations';
@@ -62,22 +67,21 @@ function serve(view: () => FundingView | Response, extra: Route[] = []) {
   ]);
 }
 
-const bodyOf = (fetchMock: ReturnType<typeof mockFetch>, path: string) => {
-  const call = fetchMock.mock.calls.find(([url, init]) => String(url) === path && init?.method === 'POST');
-  return JSON.parse(String(call?.[1]?.body)) as unknown;
-};
-
 /** How many times the page read a stamp bulk, and how many times the view. */
 const pollsOf = (fetchMock: ReturnType<typeof mockFetch>) =>
   fetchMock.mock.calls.filter(([url]) => String(url).startsWith(`${STAMPS}?`)).length;
 const viewsOf = (fetchMock: ReturnType<typeof mockFetch>) =>
   fetchMock.mock.calls.filter(([url]) => String(url) === FUNDING).length;
 
-/** The Funding page on its Stamps tab, once its batches are drawn. */
-async function openStamps() {
-  renderWithProviders(<FundingPage />);
+/**
+ * The Funding page on its Stamps tab, under the funding runs `runs`, once its batches are drawn. Answers the runs, and
+ * `moveOn`, which tells the page a run moved on.
+ */
+async function openStamps(runs: FakeFundingRuns = fakeFundingRuns()) {
+  const { moveOn } = renderWithRuns(<FundingPage />, runs);
   fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
   await screen.findByRole('heading', { name: 'Catalogue batch' });
+  return { runs, moveOn };
 }
 
 const table = (name: string) => within(screen.getByRole('table', { name }));
@@ -98,17 +102,20 @@ const startWizard = () => screen.getByRole('button', { name: 'Start Wizard' });
 const counted = (start: string) =>
   screen.getByText((_content, element) => element?.tagName === 'P' && (element.textContent ?? '').startsWith(start));
 
-/**
- * Opens the funding wizard with Start Wizard for an operation whose nodes lack nothing, so it opens at the operation's
- * confirm step, `title`, read afresh; answers the wizard once that step's own button, `verb`, is free.
- */
-async function openRun(verb: string, title: string) {
+/** Presses Start Wizard, and answers what the funding run was started with. */
+async function startRun(runs: FakeFundingRuns) {
   fireEvent.click(startWizard());
-  const wizard = within(await screen.findByRole('dialog'));
-  expect(await wizard.findByRole('heading', { name: title })).toBeInTheDocument();
-  await waitFor(() => expect(wizard.getByRole('button', { name: verb })).toBeEnabled());
-  return wizard;
+  await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+  return startedWith(runs);
 }
+
+/** A top-up of `batches` for 30 days, as the run's choice names them: each with the node that pays for it. */
+const topUp = (...batches: FundingRunBatch[]): FundingRunChoice => ({
+  kind: 'stamps',
+  operation: 'topup',
+  days: 30,
+  batches,
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -235,15 +242,8 @@ describe("a batch whose node's wallet was not read", () => {
 
   it('neither counts nor asks for a tick left on it from before its wallet went unread', async () => {
     let view = makeStampView();
-    const sent = makeStampItem();
-    const fetchMock = serve(
-      () => view,
-      [
-        { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
-        { path: STAMPS, respond: () => jsonOk({ items: [sent] }) },
-      ],
-    );
-    await openStamps();
+    serve(() => view);
+    const { runs } = await openStamps();
     tick('catalogue-node');
     tick('pool-360p');
     expect(counted('To top up: 2 batches')).toBeInTheDocument();
@@ -260,22 +260,9 @@ describe("a batch whose node's wallet was not read", () => {
     expect(screen.queryByText('The wallet of pool-360p could not be read.')).not.toBeInTheDocument();
     expect(startWizard()).toBeEnabled();
 
-    const wizard = await openRun('Top up', 'Top up 1 batch?');
-    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, STAMPS)).toEqual({
-        items: [
-          {
-            kind: 'topup',
-            nodeId: 'catalogue:bee',
-            batchId: BATCH.catalogue,
-            expectedDepth: 20,
-            days: 30,
-            pricePerChunkPerBlockPlur: PRICE,
-          },
-        ],
-      }),
-    );
+    const request = await startRun(runs);
+    expect(request?.choice).toEqual(topUp({ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }));
+    expect(request?.title).toBe('Top up 1 batch');
   });
 });
 
@@ -419,15 +406,8 @@ describe("a group's tick box", () => {
     const view = makeStampView();
     view.stages[0]?.nodes.push(shared);
     view.stages[1]?.nodes.push(shared);
-    const sent = makeStampItem({ nodeId: 'pool:720p', nodeLabel: 'shared-720p', batchId: pooled });
-    const fetchMock = serve(
-      () => view,
-      [
-        { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
-        { path: STAMPS, respond: () => jsonOk({ items: [sent] }) },
-      ],
-    );
-    await openStamps();
+    serve(() => view);
+    const { runs } = await openStamps();
 
     fireEvent.click(group('Top up every batch of Second stage'));
     const boxes = screen.getAllByRole('checkbox', { name: 'Top up the batch of shared-720p' });
@@ -436,29 +416,10 @@ describe("a group's tick box", () => {
     // The main stage has the shared batch ticked and its uploader's not.
     expect(group('Top up every batch of Main stage')).toBePartiallyChecked();
 
-    const wizard = await openRun('Top up', 'Top up 2 batches?');
-    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, STAMPS)).toEqual({
-        items: [
-          {
-            kind: 'topup',
-            nodeId: 'pool:720p',
-            batchId: pooled,
-            expectedDepth: 20,
-            days: 30,
-            pricePerChunkPerBlockPlur: PRICE,
-          },
-          {
-            kind: 'topup',
-            nodeId: 'stage-2:360p',
-            batchId: BATCH.rung,
-            expectedDepth: 20,
-            days: 30,
-            pricePerChunkPerBlockPlur: PRICE,
-          },
-        ],
-      }),
+    const request = await startRun(runs);
+    expect(request?.title).toBe('Top up 2 batches');
+    expect(request?.choice).toEqual(
+      topUp({ nodeId: 'pool:720p', batchId: pooled }, { nodeId: 'stage-2:360p', batchId: BATCH.rung }),
     );
   });
 
@@ -614,9 +575,10 @@ describe('topping up', () => {
     expect(lines(batchCell)).toBeGreaterThan(lines(cell));
   });
 
-  it('keeps what was typed on the Balance tab while an operation of the Stamps tab is funded through the wizard', async () => {
+  it('keeps what was typed on the Balance tab while an operation of the Stamps tab starts a funding run', async () => {
     serve(() => makeStampView());
-    renderWithProviders(<FundingPage />);
+    const runs = fakeFundingRuns();
+    renderWithRuns(<FundingPage />, runs);
     await screen.findByRole('heading', { name: 'Brand wallet' });
     fireEvent.change(screen.getByRole('textbox', { name: 'xBZZ to send to stage-1-uploader' }), {
       target: { value: '0.1' },
@@ -626,12 +588,10 @@ describe('topping up', () => {
     tick('stage-1-uploader');
     expect(screen.getByText('stage-1-uploader is short of 0.219 xBZZ for its top-ups.')).toBeInTheDocument();
 
-    // Start Wizard opens the wizard over the tab, which stays shown; nothing goes to the Balance tab.
-    fireEvent.click(startWizard());
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Stamps', selected: true, hidden: true })).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'close the dialog' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // Start Wizard starts a run, whose wizard the header draws; the tab stays shown, and nothing goes to the Balance tab.
+    await startRun(runs);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Stamps', selected: true })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Balance' }));
     const field = await screen.findByRole('textbox', { name: 'xBZZ to send to stage-1-uploader' });
@@ -667,37 +627,17 @@ describe('topping up', () => {
     const view = makeStampView();
     view.stages[0]?.nodes.push(shared);
     view.stages[1]?.nodes.push(shared);
-    const sent = makeStampItem({ nodeId: 'pool:720p', nodeLabel: 'shared-720p', batchId: pooled });
-    const fetchMock = serve(
-      () => view,
-      [
-        { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
-        { path: STAMPS, respond: () => jsonOk({ items: [sent] }) },
-      ],
-    );
-    await openStamps();
+    serve(() => view);
+    const { runs } = await openStamps();
 
     const boxes = () => screen.getAllByRole('checkbox', { name: 'Top up the batch of shared-720p' });
     expect(boxes()).toHaveLength(2);
     fireEvent.click(boxes()[1] as HTMLElement);
     expect(boxes().map((box) => (box as HTMLInputElement).checked)).toEqual([true, true]);
 
-    const wizard = await openRun('Top up', 'Top up 1 batch?');
-    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, STAMPS)).toEqual({
-        items: [
-          {
-            kind: 'topup',
-            nodeId: 'pool:720p',
-            batchId: pooled,
-            expectedDepth: 20,
-            days: 30,
-            pricePerChunkPerBlockPlur: PRICE,
-          },
-        ],
-      }),
-    );
+    const request = await startRun(runs);
+    expect(request?.title).toBe('Top up 1 batch');
+    expect(request?.choice).toEqual(topUp({ nodeId: 'pool:720p', batchId: pooled }));
   });
 });
 
@@ -743,238 +683,75 @@ describe('diluting', () => {
     const view = makeStampView();
     if (view.catalogue) view.catalogue = { ...view.catalogue, xbzzPlur: '0' };
     serve(() => view);
-    const onWizard = await openStampsAlone();
+    const { runs } = await openStamps();
     fireEvent.click(screen.getByRole('button', { name: 'Dilute' }));
 
     tick('catalogue-node', 'Dilute');
     expect(screen.queryByText(/catalogue-node is short/)).not.toBeInTheDocument();
-    fireEvent.click(startWizard());
-    expect(onWizard).toHaveBeenCalledTimes(1);
-    expect(onWizard.mock.calls[0]?.[0].action).toBe('Dilute 1 batch');
-    expect(onWizard.mock.calls[0]?.[0].needs.size).toBe(0);
+    const request = await startRun(runs);
+    expect(request?.title).toBe('Dilute 1 batch');
+    expect(request?.needs).toEqual([]);
   });
 
-  it('asks for dilutions in the wizard, in a step that says they cost only gas, with no password', async () => {
-    const sent = makeStampItem({ kind: 'dilute', days: null, steps: 2, costPlur: null });
-    const fetchMock = serve(
-      () => makeStampView(),
-      [
-        { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
-        { path: STAMPS, respond: () => jsonOk({ items: [sent] }) },
-      ],
-    );
-    await openStamps();
+  it('starts a run for the dilutions with the steps chosen, which apply to every ticked batch', async () => {
+    // The second stage's rung has 40 days left, so two steps leave it 10.
+    const view = makeStampView();
+    const [rung] = view.stages[1]?.nodes ?? [];
+    if (view.stages[1] && rung?.batch) {
+      view.stages[1].nodes = [{ ...rung, batch: { ...rung.batch, ttlSeconds: 40 * DAY } }];
+    }
+    serve(() => view);
+    const { runs } = await openStamps();
 
     fireEvent.click(screen.getByRole('button', { name: 'Dilute' }));
     fireEvent.click(screen.getByRole('button', { name: '2 steps' }));
     tick('catalogue-node', 'Dilute');
-    const wizard = await openRun('Dilute', 'Dilute 1 batch?');
-    const asked = within(wizard.getByRole('table', { name: 'Dilutions to ask for' }));
-    expect(asked.getByText('catalogue-node')).toBeInTheDocument();
-    expect(asked.getByText('Depth 20 to 22')).toBeInTheDocument();
-    expect(asked.getByText('10 days left after')).toBeInTheDocument();
-    expect(wizard.getByText(DILUTE_NOTE)).toBeInTheDocument();
-    expect(wizard.queryByLabelText('Your password')).not.toBeInTheDocument();
+    tick('pool-360p', 'Dilute');
+    expect(screen.getByText('To dilute: 2 batches, 2 steps deeper each.')).toBeInTheDocument();
 
-    fireEvent.click(wizard.getByRole('button', { name: 'Dilute' }));
-    const progress = within(await wizard.findByRole('table', { name: 'Stamp operations sent' }));
-    expect(progress.getByText('Dilute 2 steps')).toBeInTheDocument();
-    expect(bodyOf(fetchMock, STAMPS)).toEqual({
-      items: [{ kind: 'dilute', nodeId: 'catalogue:bee', batchId: BATCH.catalogue, expectedDepth: 20, steps: 2 }],
+    expect(await startRun(runs)).toEqual({
+      choice: {
+        kind: 'stamps',
+        operation: 'dilute',
+        steps: 2,
+        batches: [
+          { nodeId: 'catalogue:bee', batchId: BATCH.catalogue },
+          { nodeId: 'stage-2:360p', batchId: BATCH.rung },
+        ],
+      },
+      title: 'Dilute 2 batches',
+      needs: [],
     });
   });
 });
 
-describe('asking for a stamp bulk', () => {
-  it('confirms the top-ups in the wizard with each cost and no password, then follows each until it is confirmed', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let confirmed = false;
-    const items = (): FundingStampItem[] => [
-      makeStampItem({
-        txHash: confirmed ? TX_HASH : null,
-        state: confirmed ? 'confirmed' : 'submitted',
-        settled: confirmed,
-      }),
-      makeStampItem({
-        requestId: 'stamp-request-2',
-        nodeId: 'stage-2:360p',
-        nodeLabel: 'pool-360p',
-        batchId: BATCH.rung,
-        state: confirmed ? 'confirmed' : 'queued',
-        settled: confirmed,
-      }),
-    ];
-    const fetchMock = serve(
-      () => makeStampView(),
-      [
-        { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: items() }, 202) },
-        { path: STAMPS, respond: () => jsonOk({ items: items() }) },
-      ],
-    );
-    await openStamps();
+describe('starting a run for a stamp bulk', () => {
+  it('starts a run with each ticked batch and the days, takes the ticks, and reads the view again as a run moves on', async () => {
+    const fetchMock = serve(() => makeStampView());
+    const { runs, moveOn } = await openStamps();
 
     tick('catalogue-node');
     tick('pool-360p');
-    const wizard = await openRun('Top up', 'Top up 2 batches?');
-    const asked = within(wizard.getByRole('table', { name: 'Top-ups to ask for' }));
-    expect(asked.getByText('catalogue-node')).toBeInTheDocument();
-    expect(asked.getByText('pool-360p')).toBeInTheDocument();
-    expect(asked.getAllByText('30 days')).toHaveLength(2);
-    expect(asked.getAllByText('1.30459631616 xBZZ')).toHaveLength(2);
-    expect(wizard.getByText('In all: 2.60919263232 xBZZ.')).toBeInTheDocument();
-    expect(wizard.getByText(TOP_UP_NOTE)).toBeInTheDocument();
-    expect(wizard.queryByLabelText('Your password')).not.toBeInTheDocument();
-
-    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
-    expect(await wizard.findByRole('heading', { name: 'Stamp operations' })).toBeInTheDocument();
-    expect(bodyOf(fetchMock, STAMPS)).toEqual({
-      items: [
-        {
-          kind: 'topup',
-          nodeId: 'catalogue:bee',
-          batchId: BATCH.catalogue,
-          expectedDepth: 20,
-          days: 30,
-          pricePerChunkPerBlockPlur: PRICE,
-        },
-        {
-          kind: 'topup',
-          nodeId: 'stage-2:360p',
-          batchId: BATCH.rung,
-          expectedDepth: 20,
-          days: 30,
-          pricePerChunkPerBlockPlur: PRICE,
-        },
-      ],
+    expect(await startRun(runs)).toEqual({
+      choice: topUp(
+        { nodeId: 'catalogue:bee', batchId: BATCH.catalogue },
+        { nodeId: 'stage-2:360p', batchId: BATCH.rung },
+      ),
+      title: 'Top up 2 batches',
+      needs: [],
     });
-    // Sent: the tab's ticks under the wizard are cleared, and the wizard follows the operations.
-    expect(
-      screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node', hidden: true }),
-    ).not.toBeChecked();
-    const progress = within(wizard.getByRole('table', { name: 'Stamp operations sent' }));
-    expect(progress.getAllByText('Top up 30 days, 1.30459631616 xBZZ')).toHaveLength(2);
-    expect(progress.getByText('Sent')).toBeInTheDocument();
-    expect(progress.getByText('Queued')).toBeInTheDocument();
-    expect(wizard.getByText('0 of 2 done. This page reads them again every few seconds.')).toBeInTheDocument();
-    expect(wizard.getByText(READ_BACK_NOTE)).toBeInTheDocument();
-
-    confirmed = true;
-    await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS));
-    expect(await wizard.findByText('Done: all 2 stamp operations are confirmed.')).toBeInTheDocument();
-    expect(wizard.getByText(RUN_DONE)).toBeInTheDocument();
-    expect(progress.getByRole('link', { name: /0xabababab/ })).toHaveAttribute('href', `${EXPLORER_TX_URL}${TX_HASH}`);
-    const ended = pollsOf(fetchMock);
-    await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS * 3));
-    expect(pollsOf(fetchMock)).toBe(ended);
-
-    // Closed, the wizard has the tab read its view again, which shows no bulk open: a new operation may go.
-    const views = viewsOf(fetchMock);
-    fireEvent.click(wizard.getByRole('button', { name: 'close the dialog' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await waitFor(() => expect(viewsOf(fetchMock)).toBeGreaterThan(views));
-    tick('catalogue-node');
-    expect(startWizard()).toBeEnabled();
-    expect(screen.queryByText(WAIT)).not.toBeInTheDocument();
-  });
-
-  it('says in the wizard why it was refused, an earlier bulk still settling in its own words, and reads the view again', async () => {
-    let answer = jsonError(409, { error: 'conflict', message: 'busy' });
-    const fetchMock = serve(() => makeStampView(), [{ path: STAMPS, method: 'POST', respond: () => answer }]);
-    await openStamps();
-
-    tick('catalogue-node');
-    const views = viewsOf(fetchMock);
-    const wizard = await openRun('Top up', 'Top up 1 batch?');
-    // The wizard reads the view as it opens, and the operation reads it again for its confirm step.
-    expect(viewsOf(fetchMock)).toBe(views + 2);
-    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
-    expect(await wizard.findByText(EARLIER_STAMP_OPERATIONS_SETTLING)).toBeInTheDocument();
-    await waitFor(() => expect(viewsOf(fetchMock)).toBe(views + 3));
-    await waitFor(() => expect(wizard.getByRole('button', { name: 'Top up' })).toBeEnabled());
-
-    answer = jsonError(422, { error: 'stamp_refused', message: 'The batch is at depth 21 now, not 20.' });
-    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
-    expect(await wizard.findByText('The batch is at depth 21 now, not 20.')).toBeInTheDocument();
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-  });
-
-  it('reads the view again as the wizard opens, and lists, costs and asks for what that reading says', async () => {
-    let view = makeStampView();
-    let held: Promise<void> | null = null;
-    const sent = makeStampItem({ costPlur: (BigInt(THIRTY_DAYS_DEPTH_20) * 2n).toString() });
-    const fetchMock = mockFetch([
-      {
-        path: FUNDING,
-        respond: async () => {
-          const answer = view;
-          if (held) await held;
-          return jsonOk(answer);
-        },
-      },
-      { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
-      { path: STAMPS, respond: () => jsonOk({ items: [sent] }) },
-    ]);
-    await openStamps();
-    tick('catalogue-node');
-    expect(rowOf('Catalogue batch', 'catalogue-node').getByText('1.305 xBZZ')).toBeInTheDocument();
-
-    // Postage costs twice as much since the page read it, and the wizard's readings answer only when let go.
-    view = makeStampView({ postage: { ...POSTAGE, pricePerChunkPerBlockPlur: '48000' } });
-    let letGo!: () => void;
-    held = new Promise<void>((resolve) => {
-      letGo = resolve;
-    });
-    const views = viewsOf(fetchMock);
-    fireEvent.click(startWizard());
-    const wizard = within(await screen.findByRole('dialog'));
-    expect(viewsOf(fetchMock)).toBe(views + 1);
-    // While the reading is on its way, nothing is listed or asked for.
-    expect(wizard.queryByRole('table', { name: 'Top-ups to ask for' })).not.toBeInTheDocument();
-    expect(wizard.queryByRole('button', { name: 'Top up' })).not.toBeInTheDocument();
-
-    await act(async () => {
-      letGo();
-      await held;
-    });
-    const asked = within(await wizard.findByRole('table', { name: 'Top-ups to ask for' }));
-    expect(asked.getByText('2.60919263232 xBZZ')).toBeInTheDocument();
-    expect(wizard.getByText('In all: 2.60919263232 xBZZ.')).toBeInTheDocument();
-    await waitFor(() => expect(wizard.getByRole('button', { name: 'Top up' })).toBeEnabled());
-
-    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
+    // The run holds the batches as they were ticked: the tab's ticks are its now.
     await waitFor(() =>
-      expect(bodyOf(fetchMock, STAMPS)).toEqual({
-        items: [
-          {
-            kind: 'topup',
-            nodeId: 'catalogue:bee',
-            batchId: BATCH.catalogue,
-            expectedDepth: 20,
-            days: 30,
-            pricePerChunkPerBlockPlur: '48000',
-          },
-        ],
-      }),
+      expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).not.toBeChecked(),
     );
-  });
+    expect(screen.getByRole('checkbox', { name: 'Top up the batch of pool-360p' })).not.toBeChecked();
+    expect(screen.getByText('Tick a batch to top it up.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-  it('asks for nothing while the view cannot be read again, and the wizard says why', async () => {
-    let failing = false;
-    const fetchMock = serve(
-      () => (failing ? jsonError(404, { error: 'not_found' }) : makeStampView()),
-      [{ path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [makeStampItem()] }, 202) }],
-    );
-    await openStamps();
-    tick('catalogue-node');
-
-    failing = true;
-    fireEvent.click(startWizard());
-    const wizard = within(await screen.findByRole('dialog'));
-
-    expect(await wizard.findByText('Not found.')).toBeInTheDocument();
-    expect(wizard.queryByRole('table', { name: 'Top-ups to ask for' })).not.toBeInTheDocument();
-    expect(wizard.queryByRole('button', { name: 'Top up' })).not.toBeInTheDocument();
-    expect(fetchMock.mock.calls.some(([url, init]) => String(url) === STAMPS && init?.method === 'POST')).toBe(false);
+    // A run that moves on has the tab read its view again, which shows what the run did.
+    const views = viewsOf(fetchMock);
+    await moveOn();
+    await waitFor(() => expect(viewsOf(fetchMock)).toBe(views + 1));
   });
 });
 
@@ -1014,15 +791,8 @@ describe('the selection, while the page stays open', () => {
 
   it('reads the batches again as it is shown, and neither counts nor asks for a tick left on one that has expired', async () => {
     let view = makeStampView();
-    const sent = makeStampItem();
-    const fetchMock = serve(
-      () => view,
-      [
-        { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
-        { path: STAMPS, respond: () => jsonOk({ items: [sent] }) },
-      ],
-    );
-    await openStamps();
+    const fetchMock = serve(() => view);
+    const { runs } = await openStamps();
     tick('catalogue-node');
     tick('pool-360p');
     expect(counted('To top up: 2 batches')).toBeInTheDocument();
@@ -1042,22 +812,9 @@ describe('the selection, while the page stays open', () => {
     expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).toBeChecked();
     expect(summary('To top up: 1 batch, 30 days more each, 1.305 xBZZ in all.')).toBeInTheDocument();
 
-    const wizard = await openRun('Top up', 'Top up 1 batch?');
-    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
-    await waitFor(() =>
-      expect(bodyOf(fetchMock, STAMPS)).toEqual({
-        items: [
-          {
-            kind: 'topup',
-            nodeId: 'catalogue:bee',
-            batchId: BATCH.catalogue,
-            expectedDepth: 20,
-            days: 30,
-            pricePerChunkPerBlockPlur: PRICE,
-          },
-        ],
-      }),
-    );
+    const request = await startRun(runs);
+    expect(request?.choice).toEqual(topUp({ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }));
+    expect(request?.title).toBe('Top up 1 batch');
   });
 });
 
@@ -1122,119 +879,51 @@ describe('a stamp bulk still open', () => {
   });
 });
 
-/** The Stamps tab alone, its selection kept as the Funding page keeps it, and what it asks of the wizard spied on. */
-function StampsAlone({ onWizard }: { onWizard: (request: FundingWizardRequest) => void }) {
+/** The Stamps tab alone, its selection kept as the Funding page keeps it. */
+function StampsAlone() {
   const [selection, setSelection] = useState<StampSelection>(FIRST_STAMP_SELECTION);
-  return <StampsTab selection={selection} onSelection={setSelection} onWizard={onWizard} />;
+  return <StampsTab selection={selection} onSelection={setSelection} />;
 }
 
-async function openStampsAlone() {
-  const onWizard = vi.fn<(request: FundingWizardRequest) => void>();
-  renderWithProviders(<StampsAlone onWizard={onWizard} />);
+/** The Stamps tab alone under the funding runs `runs`, once its batches are drawn. Answers the runs. */
+async function openStampsAlone(runs: FakeFundingRuns = fakeFundingRuns()) {
+  renderWithRuns(<StampsAlone />, runs);
   await screen.findByRole('heading', { name: 'Catalogue batch' });
-  return onWizard;
+  return runs;
 }
 
-describe('the funding wizard, from the Stamps tab', () => {
-  it('opens from Start Wizard while funding is all that is missing, with the margin, and goes on to the confirm', async () => {
+describe('Start Wizard, on the Stamps tab', () => {
+  it('starts a run while funding is all that is missing, with what the node lacks and the margin', async () => {
     serve(() => makeStampView());
-    const onWizard = await openStampsAlone();
+    const runs = await openStampsAlone();
     tick('stage-1-uploader');
-    fireEvent.click(startWizard());
 
-    expect(onWizard).toHaveBeenCalledTimes(1);
-    const request = onWizard.mock.calls[0]?.[0];
-    expect(request?.action).toBe('Top up 1 batch');
-    expect([...(request?.needs ?? [])]).toEqual([['stage-1:bee', { fundPlur: xbzz('0.741'), noGas: false }]]);
+    expect(await startRun(runs)).toEqual({
+      choice: topUp({ nodeId: 'stage-1:bee', batchId: BATCH.stage }),
+      title: 'Top up 1 batch',
+      needs: [{ nodeId: 'stage-1:bee', fundPlur: xbzz('0.741'), noGas: false }],
+    });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it("runs the top-up in the wizard once the node holds it: the tab's confirm at the fresh price, its progress, done", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    let view = makeStampView();
-    const sent = makeStampItem({ nodeId: 'stage-1:bee', nodeLabel: 'stage-1-uploader', batchId: BATCH.stage });
-    const confirmed = { ...sent, state: 'confirmed' as const, txHash: TX_HASH, settled: true };
-    const fetchMock = serve(
-      () => view,
-      [
-        { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
-        { path: STAMPS, respond: () => jsonOk({ items: [confirmed] }) },
-      ],
-    );
-    const onWizard = await openStampsAlone();
-    tick('stage-1-uploader');
-    fireEvent.click(startWizard());
-    const request = onWizard.mock.calls[0]![0];
-
-    // The node now holds what it needs; the wizard draws the operation as it reads it afresh.
-    view = fundedStage(makeStampView());
-    cleanup();
-    const run = drawRun(request);
-
-    expect(await run.findByRole('heading', { name: 'Top up 1 batch?' })).toBeInTheDocument();
-    expect(run.getByRole('table', { name: 'Top-ups to ask for' })).toBeInTheDocument();
-    fireEvent.click(run.getByRole('button', { name: 'Top up' }));
-
-    expect(await run.findByRole('table', { name: 'Stamp operations sent' })).toBeInTheDocument();
-    expect(bodyOf(fetchMock, STAMPS)).toMatchObject({
-      items: [{ nodeId: 'stage-1:bee', batchId: BATCH.stage, kind: 'topup', days: 30 }],
-    });
-    expect(run.queryByText(RUN_DONE)).not.toBeInTheDocument();
-    await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS));
-    expect(await run.findByText(RUN_DONE)).toBeInTheDocument();
-    expect(run.getByRole('link', { name: /0xabababab/ })).toHaveAttribute('href', `${EXPLORER_TX_URL}${TX_HASH}`);
-    expect(run.onStep.mock.calls.map(([step]) => step)).toEqual(['progress', 'done']);
-    expect(run.onShort).not.toHaveBeenCalled();
-  });
-
-  it('opens in the Funding page as a modal on its first step, and its closing has the tab read its view again', async () => {
-    const fetchMock = serve(() => makeStampView());
-    await openStamps();
-    tick('stage-1-uploader');
-    fireEvent.click(startWizard());
-
-    const wizard = within(await screen.findByRole('dialog'));
-    expect(await wizard.findByRole('table', { name: 'What the nodes need' })).toBeInTheDocument();
-    const views = viewsOf(fetchMock);
-    fireEvent.click(wizard.getByRole('button', { name: 'close the dialog' }));
-
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    await waitFor(() => expect(viewsOf(fetchMock)).toBeGreaterThan(views));
-  });
-
-  it('goes back to Send with what the node lacks at the fresh price when it is short again', async () => {
-    serve(() => makeStampView());
-    const onWizard = await openStampsAlone();
-    tick('stage-1-uploader');
-    fireEvent.click(startWizard());
-    const request = onWizard.mock.calls[0]![0];
-
-    cleanup();
-    const run = drawRun(request);
-    await waitFor(() => expect(run.onShort).toHaveBeenCalledTimes(1));
-    expect([...run.onShort.mock.calls[0]![0]]).toEqual([['stage-1:bee', { fundPlur: xbzz('0.741'), noGas: false }]]);
-    expect(run.queryByRole('button', { name: 'Top up' })).not.toBeInTheDocument();
-  });
-
-  it('opens for a dilution whose node holds no xDAI, for the gas alone', async () => {
+  it('starts a run for a dilution whose node holds no xDAI, for the gas alone', async () => {
     const view = makeStampView();
     if (view.catalogue) view.catalogue = { ...view.catalogue, xdaiWei: '0' };
     serve(() => view);
-    const onWizard = await openStampsAlone();
+    const runs = await openStampsAlone();
     fireEvent.click(screen.getByRole('button', { name: 'Dilute' }));
     tick('catalogue-node', 'Dilute');
-    fireEvent.click(startWizard());
 
-    const request = onWizard.mock.calls[0]?.[0];
-    expect(request?.action).toBe('Dilute 1 batch');
-    expect([...(request?.needs ?? [])]).toEqual([['catalogue:bee', { fundPlur: null, noGas: true }]]);
+    const request = await startRun(runs);
+    expect(request?.title).toBe('Dilute 1 batch');
+    expect(request?.needs).toEqual([{ nodeId: 'catalogue:bee', fundPlur: null, noGas: true }]);
   });
 
   it('stays off while any other problem stands beside the funding one', async () => {
     const view = makeStampView({ postage: null });
     if (view.catalogue) view.catalogue = { ...view.catalogue, xdaiWei: '0' };
     serve(() => view);
-    const onWizard = await openStampsAlone();
+    const runs = await openStampsAlone();
     tick('catalogue-node');
 
     expect(screen.getByText(NO_PRICE_PROBLEM)).toBeInTheDocument();
@@ -1242,19 +931,93 @@ describe('the funding wizard, from the Stamps tab', () => {
     expect(startWizard()).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Fund all' })).not.toBeInTheDocument();
     fireEvent.click(startWizard());
-    expect(onWizard).not.toHaveBeenCalled();
+    expect(runs.start).not.toHaveBeenCalled();
   });
 
-  it('opens with nothing to fund while nothing is missing, and the tab draws no dialog of its own', async () => {
+  it('starts a run with nothing to fund while nothing is missing, and the tab draws no dialog of its own', async () => {
     serve(() => makeStampView());
-    const onWizard = await openStampsAlone();
+    const runs = await openStampsAlone();
     tick('catalogue-node');
+
+    const request = await startRun(runs);
+    expect(request?.title).toBe('Top up 1 batch');
+    expect(request?.needs).toEqual([]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('opens the open run that holds a ticked batch in place of a new one, and keeps the ticks', async () => {
+    serve(() => makeStampView());
+    // Another user's open run tops up the catalogue batch.
+    const runs = await openStampsAlone(fakeFundingRuns({ runs: [makeRun()] }));
+    tick('catalogue-node');
+    tick('pool-360p');
     fireEvent.click(startWizard());
 
-    expect(onWizard).toHaveBeenCalledTimes(1);
-    const request = onWizard.mock.calls[0]?.[0];
-    expect(request?.action).toBe('Top up 1 batch');
-    expect(request?.needs.size).toBe(0);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(runs.openRun).toHaveBeenCalledWith(OPEN_RUN_ID));
+    expect(runs.start).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Top up the batch of pool-360p' })).toBeChecked();
+  });
+
+  it('starts a run as usual once the run that held a batch has finished, which holds nothing', async () => {
+    serve(() => makeStampView());
+    const done = makeRun({ state: 'done', step: 'done', holds: [], actions: ['dismiss'] });
+    const runs = await openStampsAlone(fakeFundingRuns({ runs: [done] }));
+    tick('catalogue-node');
+
+    expect((await startRun(runs))?.title).toBe('Top up 1 batch');
+    expect(runs.openRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps the ticks when the API answers that a listed run holds a batch, whose wizard the provider opened', async () => {
+    serve(() => makeStampView());
+    // The runs read last list the run without the batch; the API finds it holds it now, and the provider opens it.
+    const listed = makeRun({ holds: [] });
+    const runs = await openStampsAlone(fakeFundingRuns({ runs: [listed] }));
+    runs.start.mockResolvedValueOnce(listed);
+    tick('catalogue-node');
+
+    await startRun(runs);
+    expect(runs.openRun).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).toBeChecked();
+  });
+
+  it("says the API's sentence when all five runs are in use, keeps the ticks, and starts once a place is free", async () => {
+    serve(() => makeStampView());
+    const runs = await openStampsAlone();
+    runs.start.mockRejectedValueOnce(new Error(FUNDING_RUNS_FULL));
+    tick('catalogue-node');
+
+    fireEvent.click(startWizard());
+    expect(await screen.findByText(FUNDING_RUNS_FULL)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).toBeChecked();
+    await waitFor(() => expect(startWizard()).toBeEnabled());
+
+    fireEvent.click(startWizard());
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(FUNDING_RUNS_FULL)).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).not.toBeChecked(),
+    );
+  });
+
+  it('holds Start Wizard off while its start is on its way', async () => {
+    serve(() => makeStampView());
+    const runs = await openStampsAlone();
+    let answer: (run: FundingRun) => void = () => undefined;
+    runs.start.mockImplementationOnce(
+      () =>
+        new Promise<FundingRun>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    tick('catalogue-node');
+
+    fireEvent.click(startWizard());
+    await waitFor(() => expect(startWizard()).toBeDisabled());
+    fireEvent.click(startWizard());
+    expect(runs.start).toHaveBeenCalledTimes(1);
+    await act(async () => answer(makeRun({ id: 'b0c1d2e3-f4a5-4b6c-8d7e-9f0a1b2c3d4e' })));
+    expect(runs.start).toHaveBeenCalledTimes(1);
   });
 });

@@ -7,19 +7,16 @@ import type {
   StreamArchiveSummary,
 } from '@streaming-monorepo/web2-admin-common';
 
-import type { FundingWizardRequest } from '../funding/wizard';
-import type { ArchivePick } from '../funding/WizardRuns';
-
 /**
  * The seams of the console's archive parts, so each is built and tested against the others' shapes alone:
  * `docs/architecture/web2-admin.md`, "Archiving a recording". The API's own shapes are in
  * `@streaming-monorepo/web2-admin-common` (`archive.ts`).
  *
  * - The buy dialog, `BuyStampDialog.tsx`, is one component for two places: the Stamps tab's "Buy archive stamp" and
- *   the archive panel's "Buy a new archive stamp". It takes {@link BuyStampDialogProps} and sends nothing itself: it
- *   opens the funding wizard, whose run the caller's `runFor` makes. On the Stamps tab that run's purchase is a POST to
- *   `ARCHIVE_STAMP_PURCHASES_PATH` (`ArchiveBuyRun`), in the archive panel a POST to `archiveConfirmPurchasePath(id)`
- *   for the archive it was opened for (`ArchiveJobBuyRun`), each with the choice.
+ *   the archive panel's "Buy a new archive stamp". It takes {@link BuyStampDialogProps} and buys nothing itself: Start
+ *   Wizard starts a funding run with the stamp chosen, `docs/architecture/funding-runs.md`, whose wizard buys it. On
+ *   the Stamps tab the run's operation is the stamp's purchase, and the run holds nothing; in the archive panel it is
+ *   the confirm of the purchase that the archive it was opened for waits for, and the run holds that archive.
  * - The badge, `ArchiveBadge.tsx`, takes {@link ArchiveBadgeProps}. The stream list, the Archive page and the stream
  *   page show it.
  * - The provider, `ArchiveProvider.tsx`, offers {@link ArchiveContextValue} through `useArchive()` to every page, as
@@ -45,22 +42,21 @@ export interface BuyStampDialogProps {
    * Stamps tab, every depth of the capacity table is offered, starting on the shallowest.
    */
   chunkCount?: number;
-  /** The X at the top right, and Esc: the dialog has no Cancel of its own. */
+  /** The X at the top right, and Esc: the dialog has no Cancel of its own. Called too once Start Wizard opened a run. */
   onClose: () => void;
   /**
-   * The catalogue node's id, which pays: the funding wizard funds it. Null while it is not known, when a wallet short
-   * of the stamp keeps Start Wizard off and is only said.
+   * The catalogue node's id, which pays: the funding run funds it. Null while it is not known, when a wallet short of
+   * the stamp keeps Start Wizard off and is only said.
    */
   payerNodeId: string | null;
-  /** Start Wizard: opens the funding wizard for the stamp chosen, which then buys it. */
-  onWizard: (request: FundingWizardRequest) => void;
   /**
-   * The wizard's run for the stamp chosen, as its host buys it: the confirm step at the price read afresh, the purchase
-   * and its progress. The Stamps tab's buys with `api.buyArchiveStamp`, the archive panel's confirms the stamp its
-   * archive waits for. An API refusal, such as `ARCHIVE_PURCHASES_NOT_OFFERED` or the new cost when the price moved, is
-   * said in the run.
+   * The archive the stamp is for, as the archive panel opens the dialog for the archive that waits to buy one: Start
+   * Wizard starts that archive's run, `archive_job`, which holds it, so a second Start Wizard for it opens that run.
+   * Left out, as on the Stamps tab, the run buys a stamp of its own, `archive_stamp`, and holds nothing. An API refusal
+   * of the purchase, such as `ARCHIVE_PURCHASES_NOT_OFFERED` or the new cost when the price moved, is said in the run's
+   * wizard.
    */
-  runFor: (pick: ArchivePick) => FundingWizardRequest['run'];
+  jobId?: string;
 }
 
 /** The stream list's badge. It shows `ARCHIVE_BADGE_TEXT` for the state, and nothing for a stream with no archive. */
