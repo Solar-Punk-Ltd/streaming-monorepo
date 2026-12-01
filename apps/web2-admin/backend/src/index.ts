@@ -39,6 +39,9 @@ import { FundingChequebookRepository } from './domain/funding/FundingChequebookR
 import { FundingChequebookService } from './domain/funding/FundingChequebookService.js';
 import { FundingHistoryRepository } from './domain/funding/FundingHistoryRepository.js';
 import { FundingHistoryService } from './domain/funding/FundingHistoryService.js';
+import { fundingRunReadings, fundingRunRequests } from './domain/funding/fundingRunAdapters.js';
+import { FundingRunRepository } from './domain/funding/FundingRunRepository.js';
+import { FundingRunService } from './domain/funding/FundingRunService.js';
 import { AutoTopUpAlertJob } from './domain/funding/AutoTopUpAlertJob.js';
 import { AutoTopUpStampJob } from './domain/funding/AutoTopUpStampJob.js';
 import { AutoTopUpTick } from './domain/funding/AutoTopUpTick.js';
@@ -490,6 +493,22 @@ async function main(): Promise<void> {
   publishService.stampArchiveImagesWith(archiveService);
   await archiveService.boot();
 
+  // The funding wizard's runs, kept here so every signed-in user sees each one and a reload loses nothing. A run reads
+  // the funding view and asks for its send and its operation through the funding and archive services.
+  const runAdapters = {
+    funding: fundingService,
+    transfers: new FundingTransferRepository(database.pool),
+    archive: archiveService,
+    archivePurchases: new ArchiveRepository(database.pool),
+    manager: managerFunding,
+  };
+  const fundingRuns = new FundingRunService({
+    store: new FundingRunRepository(database.pool),
+    readings: fundingRunReadings(runAdapters),
+    requests: fundingRunRequests(runAdapters),
+    audit: auditLog,
+  });
+
   // Checking the recordings and removing the lost ones from the Streams page. A check the last process left running
   // is stopped.
   recordings = createRecordings({
@@ -526,6 +545,7 @@ async function main(): Promise<void> {
       fundingService,
       autoTopUp,
       fundingHistory,
+      fundingRuns,
       notifications,
       consoleSettings,
       internalApiToken: config.internalApiToken,
