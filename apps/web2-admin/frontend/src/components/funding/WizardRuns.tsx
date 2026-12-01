@@ -49,7 +49,7 @@ export const PURCHASE_DONE = 'Done. The purchase is above. Close the wizard to g
 /** Said while the view is read afresh for the operation's confirm step. */
 export const READING_FOR_RUN = "Reading the nodes and today's price again…";
 
-function Reading() {
+export function Reading() {
   return (
     <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
       <CircularProgress size={16} aria-label="Reading again" />
@@ -59,7 +59,7 @@ function Reading() {
 }
 
 /** A confirm step drawn in the wizard: its title, what it asks for, and the button that asks for it. */
-function ConfirmStep({ title, content, action }: { title: string; content: ReactNode; action: ReactNode }) {
+export function ConfirmStep({ title, content, action }: { title: string; content: ReactNode; action: ReactNode }) {
   return (
     <Stack spacing={2}>
       <Typography variant="subtitle1" component="h2">
@@ -88,7 +88,7 @@ function useShortAgain(
 }
 
 /** Other reasons the operation cannot be asked for at the fresh price, said above its confirm step. */
-function Problems({ problems }: { problems: readonly string[] }) {
+export function Problems({ problems }: { problems: readonly string[] }) {
   return (
     <>
       {[...new Set(problems)].map((problem) => (
@@ -298,6 +298,7 @@ export function BuyRun<C>({
   unpriced,
   purchase,
   progress,
+  waiting = null,
   onShort,
   onStep,
 }: WizardRunProps & {
@@ -312,6 +313,8 @@ export function BuyRun<C>({
   purchase: (choice: C) => Promise<void>;
   /** Its progress once asked for, or null before. */
   progress: PurchaseProgress | null;
+  /** Why the purchase waits its turn, said over its confirm step while its button is off, or null. */
+  waiting?: string | null;
 }) {
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -329,7 +332,7 @@ export function BuyRun<C>({
   }, [ended, onStep]);
 
   const buy = async () => {
-    if (!fresh) return;
+    if (!fresh || waiting !== null) return;
     setBusy(true);
     setRefusal(null);
     try {
@@ -365,13 +368,14 @@ export function BuyRun<C>({
   return (
     <Stack spacing={2}>
       {fresh.problem !== null && !fresh.walletOnly ? <Problems problems={[fresh.problem]} /> : null}
+      {waiting !== null ? <Alert severity="info">{waiting}</Alert> : null}
       <ConfirmStep
         title={fresh.title}
         content={fresh.content(refusal)}
         action={
           <Button
             variant="contained"
-            disabled={busy || fresh.problem !== null}
+            disabled={busy || fresh.problem !== null || waiting !== null}
             startIcon={busy ? <CircularProgress size={16} /> : null}
             onClick={() => void buy()}
           >

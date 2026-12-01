@@ -196,7 +196,8 @@ export function BulkProgress<Item extends BulkItem>({
   footnote?: string;
   /** Said when the items no longer hold the next bulk back, and again each time one more comes to its end after that. */
   onSettled: () => void;
-  onDismiss: () => void;
+  /** Takes the bulk off the page once settled: its Dismiss. Without it, as in a funding run, there is none. */
+  onDismiss?: () => void;
 }) {
   const [items, setItems] = useState<readonly Item[]>(initial);
   const [readingSince, setReadingSince] = useState(() => Date.now());
@@ -268,7 +269,7 @@ export function BulkProgress<Item extends BulkItem>({
             </Button>
           ) : null}
           {/* A bulk that still holds the next one back stays: dismissing it would not free it. */}
-          {settled ? (
+          {settled && onDismiss ? (
             <Button size="small" onClick={onDismiss}>
               Dismiss
             </Button>

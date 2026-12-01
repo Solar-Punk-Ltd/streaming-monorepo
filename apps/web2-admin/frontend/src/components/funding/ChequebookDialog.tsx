@@ -11,7 +11,11 @@ import {
   TableRow,
   Typography,
 } from '@mui/material';
-import { XBZZ_DECIMALS, type FundingChequebookOperationsAnswer } from '@streaming-monorepo/web2-admin-common';
+import {
+  XBZZ_DECIMALS,
+  type FundingChequebookOperationsAnswer,
+  type FundingChequebookOperationsRequest,
+} from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
 import { errorMessage } from '../../errors';
@@ -80,20 +84,38 @@ export interface ChequebookConfirm {
  * bulk that went out even though its answer did not come back. It asks for no password: a chequebook operation pays
  * from the nodes' own wallets and moves nothing out of the brand wallet.
  */
-export function useChequebookConfirm({
-  check,
-  reading,
-  readError,
-  onSent,
-  onFailed,
-}: {
+export function useChequebookConfirm(
+  args: ChequebookConfirmArgs<FundingChequebookOperationsAnswer>,
+): ChequebookConfirm {
+  return useChequebookConfirmWith({ ...args, send: api.sendFundingChequebookOperations });
+}
+
+/** What Apply's confirm step is drawn from; `onSent` takes what its request answered. */
+export interface ChequebookConfirmArgs<A> {
   check: ChequebookCheck;
   /** Whether the view is being read again: `check` is worked out from the view as it was before. */
   reading: boolean;
   /** Why the view could not be read again, or null. */
   readError: string | null;
-  onSent: (answer: FundingChequebookOperationsAnswer) => void;
+  onSent: (answer: A) => void;
   onFailed: () => void;
+}
+
+/**
+ * {@link useChequebookConfirm}, which asks for the moves with `send`: a funding run asks for them through the run.
+ * While `waiting`, other chequebook moves hold them up, and the button is off.
+ */
+export function useChequebookConfirmWith<A>({
+  check,
+  reading,
+  readError,
+  onSent,
+  onFailed,
+  send,
+  waiting = false,
+}: ChequebookConfirmArgs<A> & {
+  send: (request: FundingChequebookOperationsRequest) => Promise<A>;
+  waiting?: boolean;
 }): ChequebookConfirm {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -107,7 +129,7 @@ export function useChequebookConfirm({
       : `Bring ${chequebookCount(moving.length)} to the target?`;
 
   const confirm = async () => {
-    if (!fresh) return;
+    if (!fresh || waiting) return;
     // The view can change while the confirm step is shown, so what Apply may ask for is checked again now.
     const request = check.request;
     const problem = check.problems[0] ?? null;
@@ -118,7 +140,7 @@ export function useChequebookConfirm({
     setBusy(true);
     setError(null);
     try {
-      onSent(await api.sendFundingChequebookOperations(request));
+      onSent(await send(request));
     } catch (e: unknown) {
       setError(errorMessage(e, 'The chequebook operations could not be sent.'));
       setBusy(false);
@@ -186,7 +208,7 @@ export function useChequebookConfirm({
     action: (
       <Button
         variant="contained"
-        disabled={busy || !fresh}
+        disabled={busy || !fresh || waiting}
         startIcon={busy ? <CircularProgress size={16} /> : null}
         onClick={() => void confirm()}
       >

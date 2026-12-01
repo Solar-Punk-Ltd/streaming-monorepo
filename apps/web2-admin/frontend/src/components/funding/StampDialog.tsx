@@ -14,6 +14,7 @@ import {
   XBZZ_DECIMALS,
   type FundingStampOperationKind,
   type FundingStampOperationsAnswer,
+  type StampOperationItemRequest,
 } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
@@ -57,22 +58,38 @@ export interface StampConfirm {
  * which finds a stamp bulk that went out even though its answer did not come back. It asks for no password: a stamp
  * operation pays from the nodes' own wallets and moves nothing out of the brand wallet.
  */
-export function useStampConfirm({
-  operation,
-  check,
-  reading,
-  readError,
-  onSent,
-  onFailed,
-}: {
+export function useStampConfirm(args: StampConfirmArgs<FundingStampOperationsAnswer>): StampConfirm {
+  return useStampConfirmWith({ ...args, send: api.sendFundingStampOperations });
+}
+
+/** What a stamp operation's confirm step is drawn from; `onSent` takes what its request answered. */
+export interface StampConfirmArgs<A> {
   operation: FundingStampOperationKind;
   check: StampCheck;
   /** Whether the view is being read again: `check` is worked out from the view as it was before. */
   reading: boolean;
   /** Why the view could not be read again, or null. */
   readError: string | null;
-  onSent: (answer: FundingStampOperationsAnswer) => void;
+  onSent: (answer: A) => void;
   onFailed: () => void;
+}
+
+/**
+ * {@link useStampConfirm}, which asks for the operation with `send`: a funding run asks for it through the run. While
+ * `waiting`, another stamp operation holds it up, and its button is off.
+ */
+export function useStampConfirmWith<A>({
+  operation,
+  check,
+  reading,
+  readError,
+  onSent,
+  onFailed,
+  send,
+  waiting = false,
+}: StampConfirmArgs<A> & {
+  send: (items: StampOperationItemRequest[]) => Promise<A>;
+  waiting?: boolean;
 }): StampConfirm {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,7 +98,7 @@ export function useStampConfirm({
   const fresh = !reading && readError === null;
 
   const confirm = async () => {
-    if (!fresh) return;
+    if (!fresh || waiting) return;
     // The view can change while the confirm step is shown, so what the operation may ask for is checked again now.
     const items = check.lines.flatMap((line) => (line.request ? [line.request] : []));
     const problem = check.problems[0] ?? (items.length === check.lines.length ? null : 'Check the days first.');
@@ -92,7 +109,7 @@ export function useStampConfirm({
     setBusy(true);
     setError(null);
     try {
-      onSent(await api.sendFundingStampOperations(items));
+      onSent(await send(items));
     } catch (e: unknown) {
       setError(errorMessage(e, 'The stamp operations could not be sent.'));
       setBusy(false);
@@ -163,7 +180,7 @@ export function useStampConfirm({
     action: (
       <Button
         variant="contained"
-        disabled={busy || !fresh}
+        disabled={busy || !fresh || waiting}
         startIcon={busy ? <CircularProgress size={16} /> : null}
         onClick={() => void confirm()}
       >
