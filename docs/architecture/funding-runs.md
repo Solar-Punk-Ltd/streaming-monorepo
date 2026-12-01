@@ -27,7 +27,9 @@ of them.
 A run names its send and its operation's record before it asks for either: it writes the id first,
 and the send or the operation is then journalled under that id. A record therefore always has its
 run, whatever stops the admin between the two writes, and an id that no record carries was never
-asked for.
+asked for. For 5 minutes after an operation's id was written, the admin takes an id with no record
+for a request still on its way. After that the read drops the id, and the run takes its confirm
+again, or Cancel run while nothing was sent.
 
 ## Starting a run
 
@@ -41,7 +43,11 @@ choice makes pay. It then fixes each node's target from its own reading of the n
   again." A finished run holds no place.
 - **A run holds what its operation acts on.** Start Wizard on anything an open run holds opens that
   run's wizard. A finished run holds nothing.
+- **The holder comes first.** A start on something an open run holds answers with that run, also
+  while all five places are in use.
 - **With nothing to fund** the run starts at Run.
+- **Start Wizard stays on while another operation of its kind is on its way.** The run starts, and
+  waits its turn at Run.
 
 | The run                              | Holds                                                       |
 | ------------------------------------ | ----------------------------------------------------------- |
@@ -143,7 +149,7 @@ They take their turn at the brand wallet and the manager as a run does.
 | Send                  | At What's needed, and at Arrival once it is slow, while the turn is free | Checks the acting user's own password, then makes one send: each node's need at What's needed, and what each node still lacks of its target at a slow arrival |
 | Fix the needs afresh  | At Run, before the operation is asked for                                | Replaces the needs with what the console read, and fixes the targets from its own reading                                                                     |
 | Ask for the operation | At Run, while the turn is free                                           | Checks that the request names what the run chose and nothing else, then asks the operation's own service                                                      |
-| Cancel                | While nothing has moved: no send made and no operation asked for         | Gives the run up. It leaves the list at once and frees its place and what it held                                                                             |
+| Cancel run            | While nothing has moved: no send made and no operation asked for         | Gives the run up. It leaves the list at once and frees its place and what it held                                                                             |
 | End run               | Once a send was made and has settled, before the operation is asked for  | Ends the run as failed. What was sent stays on the nodes. It frees its place and what it held                                                                 |
 | Dismiss               | Once the run has finished, done or failed                                | Takes it off the list, for everyone                                                                                                                           |
 
@@ -154,18 +160,28 @@ They take their turn at the brand wallet and the manager as a run does.
   confirm step: a price that moved, a wallet that is short, a batch whose depth changed.
 - A run ended by a user says "Ended by" the user "before the operation was asked for. What was sent
   stays on the nodes."
-- Each step gets an audit entry with the run's id and who took it. The send and the operation keep
-  their own audit entries.
+- Cancel run and End run ask first, "Cancel this run?" and "End this run?". The question's button
+  takes the step, and its X leaves the run as it is.
+- Each step gets an audit entry with the run's id and who took it: `funding.run.start`,
+  `funding.run.needs`, `funding.run.send`, `funding.run.operation`, `funding.run.cancel`,
+  `funding.run.end` and `funding.run.dismiss`. The read that finishes a run records
+  `funding.run.finish`, and the read that drops an id with no record `funding.run.ask_dropped`,
+  both as the admin itself. The send and the operation keep their own audit entries.
 
 ## The header and the list
 
 The header of every page shows one **Funding** indicator beside the export's and the archive's, for
-every signed-in user, while there is a run. It shows how many runs there are. The console reads the
-runs every 5 seconds while one is open, and every 10 seconds otherwise, so the indicator follows a
-run without anything being open.
+every signed-in user, while there is a run. It shows how many runs there are, such as "3 funding
+runs", and where they stand: one run in its own line, and several by how many wait for a person,
+have failed, are under way and are done, such as "1 waits for a person, 2 under way". On a phone it
+is its icon with the number of runs in a badge of the indicator's colour. The console reads the
+runs every 10 seconds, and every 5 seconds while a run's wizard is open, so the indicator follows
+a run without anything being open.
 
-The indicator opens the list of the runs: the open ones first, oldest first, then the finished ones
-nobody dismissed. Each line shows the run's title, who started it and where it stands:
+The indicator opens the list of the runs. Its first line says how many places are taken, such as
+"3 of 5 places in use. A finished run holds none." Then come the open runs, oldest first, and the
+finished ones nobody dismissed. Each line shows the run's title, who started it and where it
+stands, in the colour of its own state:
 
 | Where the run stands                          | The line says                                                                                          |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -186,8 +202,10 @@ confirm with the turn free, at a slow arrival, and once failed. It is green when
 list is done, and takes the look's accent otherwise.
 
 With a run open, the admin reads the manager for the runs at most once in 5 seconds, whoever asks:
-every console's read within that time shares one reading. A step a user takes reads afresh. With no
-run open, the list is answered from the database alone.
+every console's read within that time shares one reading. A step a user takes reads afresh. A
+finished run in the list reads its own sends and its operation's record by their ids, and asks the
+manager for neither the nodes nor whose turn it is. With no run open, the admin asks the manager
+for neither.
 
 ## The wizard
 
@@ -196,6 +214,7 @@ admin, and the answer is the run as it stands then.
 
 - It closes at any moment with the X or Esc. Closing it stops nothing: the run stays in the list,
   and anyone opens it again there.
+- A run that left the list, cancelled or dismissed by another user, closes its wizard.
 - Any signed-in user opens and continues any run. Send asks for the password of the user who
   presses it.
 - The Run step reads the nodes and the price afresh each time it is shown.
@@ -211,7 +230,7 @@ The shapes are in the admin's common package, `fundingRun.ts`.
 | Route                 | Takes                            | Answers                                                                                                                  |
 | --------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `GET /`               |                                  | The runs: the open ones and the finished ones nobody dismissed                                                           |
-| `POST /`              | The choice, the title, the needs | 201 and the run; 409 `funding_run_refused` with `limit`, or with `in_run` and the id of the run that holds what it names |
+| `POST /`              | The choice, the title, the needs | 201 and the run; 409 `funding_run_refused` with `in_run` and the id of the run that holds what it names, or with `limit` |
 | `GET /:id`            |                                  | The run; 404 `funding_run_not_found`                                                                                     |
 | `POST /:id/needs`     | The needs                        | The run                                                                                                                  |
 | `POST /:id/send`      | The acting user's password       | 202 and the run; 401 `invalid_credentials`, 429 `too_many_attempts`                                                      |

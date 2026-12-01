@@ -511,8 +511,8 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   a row an open run buys for, it opens that run's wizard instead, and a refused start, such as all
   five places being in use, is said in the dialog, which stays open. The run sends the batch's cost
   plus 10% of it, less what the wallet holds, when the node is short, and otherwise starts at Run.
-  There it buys the batch as chosen (`BatchBuyRun` in
-  `components/funding/WizardRuns.tsx`): a confirm step, priced again, that names the batch, the exact
+  There it buys the batch as chosen (`RunOperation` in
+  `components/funding/RunOperations.tsx`): a confirm step, priced again, that names the batch, the exact
   cost and what follows, with no password, since the node pays; then the purchase's lines, and Done.
   A refusal shows in the wizard, and the view is read again; the wizard's offer is built from that
   reading, so a moved price is quoted anew and a batch that changed on the row is named as it is
@@ -585,22 +585,21 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   `components/funding/fundingRunStart.ts`, `docs/architecture/funding-runs.md`), as every funding
   operation does: Buy new and Buy an archive stamp, and the archive panel's new stamp, too. It is on
   while nothing stands in the way, or only a node short of xBZZ or holding no xDAI; any other
-  problem, a bulk still on its way among them, turns it off, as does a start on its way. A ticked
-  batch that an open run holds opens that run's wizard instead, and a refused start, such as all
-  five places being in use, is said in the bar. A run that starts takes the ticks, and the tab reads
-  its view again each time a run moves on. The run's wizard opens over the page.
-  It says what each node needs and whether the brand wallet holds it, sends it behind the password,
-  reads the nodes every 10 seconds until each holds its target, and then runs the operation in the
-  same modal. With nothing to fund it opens at Run once it has read the view: What's needed, Send
-  and Arrival read "Not needed" (`NOT_NEEDED`), and its title is the operation alone
-  (`wizardTitle`). The operation's run is its confirm step, read again at today's price
-  (`useStampConfirm`), its progress (`StampProgress`), and Done with each transaction's link (`StampRun` in
-  `components/funding/WizardRuns.tsx`). A node short again at that price takes it back to What's
-  needed with only the difference. While it works on its own, the step under way shows a spinner, a
-  line says what is happening, and it holds itself open (`closeDisabled` of
-  `components/ModalDialog.tsx`) until the step ends or takes longer than usual (`ARRIVAL_SLOW_MS`,
-  `RUN_SLOW_MS`). Otherwise the X at its top right and Esc close it, and a click beside it never
-  does. Closing it stops nothing.
+  problem turns it off, as does a start on its way. A ticked batch that an open run holds opens that
+  run's wizard instead, and a refused start, such as all five places being in use, is said in the
+  bar. A run that starts takes the ticks, and the tab reads its view again each time a run moves on.
+  The run's wizard opens over the page (`components/funding/FundingRunWizard.tsx`,
+  [Funding runs](#funding-runs)).
+  It draws the run as the admin reads it: what each node needs and whether the brand wallet holds
+  it, Send behind the password, Arrival until the admin reads each node holding its target, and then
+  the operation in the same modal (`RunOperation` in `components/funding/RunOperations.tsx`): its
+  confirm step, read again at today's price, its progress (`StampProgress`), and Done with each
+  transaction's link. With nothing to fund the run starts at Run, and What's needed, Send and
+  Arrival read "Not needed". While another stamp operation is on its way, the run waits its turn at
+  Run and says so. A node short again at that price takes the run back to What's needed with only
+  the difference. While a step is under way it shows a spinner, and a line says what is happening.
+  The X at the wizard's top right and Esc close it at any moment, and a click beside it leaves it
+  open. Closing it stops nothing: the run stays in the header's list.
 - The confirm step reads the view again and lists each batch with its days and cost, or its new
   depth. Each top-up carries the price the page quoted, and the API refuses it if postage costs more
   by then, so a top-up never costs more than the confirm step said.
@@ -619,7 +618,8 @@ the funding wizard.
   target and every ticked chequebook, named for the moves by their count, such as "Apply 2
   chequebook moves", a chequebook at the target not counted. The run sends exactly what a deposit
   lacks, with no margin (`fundNeeds` in `components/funding/balance.ts`), and its wizard runs the
-  moves through `useChequebookConfirm` and `ChequebookProgress` (`ChequebookRun`).
+  moves in `RunOperation`: their confirm step, then `ChequebookProgress`. While other chequebook
+  moves are on their way, the run waits its turn at Run and says so.
 - The confirm step lists each move with every digit, and says each move is worked out again from the
   balance read when it is sent and never moves more than listed. A busy node keeps paying its
   peers, so its balance lands near the target, not on it.
@@ -867,8 +867,8 @@ open over whichever page is shown.
   confirm with its turn free, or at a slow arrival, and when a run has failed. It turns green when
   every run is done, and takes the look's accent otherwise. On a screen narrower than a tablet it
   is its icon with the count. Clicking it opens the list.
-- **The list.** How many of the five places are in use, then the open runs, oldest first, and the
-  finished ones nobody dismissed. Each line shows the run's title, who started it and where it
+- **The list.** How many of the five places are in use, as "3 of 5 places in use. A finished run
+  holds none.", then the open runs, oldest first, and the finished ones nobody dismissed. Each line shows the run's title, who started it and where it
   stands (`components/funding/fundingRunText.ts`): "Waits for a send to 2 nodes", "Waits for
   another send from the brand wallet", "Sending to 2 nodes", "Waits for the funds to arrive on 1
   node", "The funds are slow to arrive on 1 node", "Waits for its confirm", "Waits for another
@@ -883,7 +883,7 @@ open over whichever page is shown.
   there. A run that left the list, cancelled or dismissed by another user, closes its wizard. Each
   step goes to the admin, and the run as the admin answers it takes the place of the one shown. A
   step refused reads the runs again and says why; Send says a wrong password as the Balance tab
-  does.
+  does. Cancel run and End run ask first, "Cancel this run?" and "End this run?".
 
 The console reads the runs every five seconds while a run's wizard is open, and every ten seconds
 otherwise, in the background, so an open console still signs out when idle. A read that finds a

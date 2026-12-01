@@ -161,7 +161,8 @@ where it stands each time it is asked. A reload, another page and another user's
 run at the same step.
 
 - **Start Wizard** starts a run and opens its wizard. On a batch, a chequebook, a Buy new row or an
-  archive that an open run holds, it opens that run's wizard.
+  archive that an open run holds, it opens that run's wizard. It stays on while another operation
+  of its kind is on its way: the run waits its turn at Run.
 - **Five runs** are open at most, for the whole admin. A sixth start is refused with "All five
   funding runs are in use. Wait for one to finish, then start the wizard again."
 - **The header** of every page shows a Funding indicator with the number of runs, for every
@@ -190,8 +191,8 @@ The steps:
    says the funds are slow to arrive, and Send what is still missing sends only the difference.
 4. **Run:** the operation's confirm step: the batches, chequebook moves or stamp to buy, read
    again with today's price, what each comes to, and the button that asks for it. The choice is the
-   run's own. Cancel gives the run up while nothing has moved, and End run ends it once a send was
-   made, leaving what was sent on the nodes. Then the operation's progress, as its tab shows it. A
+   run's own. Cancel run gives the run up while nothing has moved, and End run ends it once a send
+   was made, leaving what was sent on the nodes; each asks first. Then the operation's progress, as its tab shows it. A
    node that is short again at today's price takes the run back to What's needed with just the
    difference. While another stamp operation, other chequebook moves or another archive stamp's
    purchase is on its way, the run waits its turn and says so.
