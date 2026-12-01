@@ -3,6 +3,7 @@ import {
   type ArchiveListingRequest,
   type ArchiveStartRequest,
   type ExportStartRequest,
+  type ImportStartRequest,
   type Stream,
   type StreamFinishAnswer,
   type StreamListResponse,
@@ -15,6 +16,7 @@ import express, { Request, RequestHandler, Response, Router } from 'express';
 import type { ArchiveService } from '../../domain/archive/ArchiveService.js';
 import { UnsupportedMediaTypeError } from '../../domain/errors/index.js';
 import type { ExportService } from '../../domain/export/ExportService.js';
+import type { ImportReceiving } from '../../domain/import/ImportReceiving.js';
 import type { ImportService } from '../../domain/import/ImportService.js';
 import { IngestService } from '../../domain/IngestService.js';
 import { PublishService } from '../../domain/PublishService.js';
@@ -22,6 +24,7 @@ import { StreamFinishService } from '../../domain/StreamFinishService.js';
 import { normaliseThumbnailMime, StreamService } from '../../domain/StreamService.js';
 import { archiveListingSchema, archiveStartSchema } from '../../schemas/archive.js';
 import { exportStartSchema } from '../../schemas/export.js';
+import { importStartSchema } from '../../schemas/import.js';
 import {
   StreamInputBody,
   streamIdParamSchema,
@@ -56,6 +59,8 @@ export interface StreamRoutesDeps {
    * tests that are not about it, and then the route answers 404.
    */
   importService?: ImportService;
+  /** Receiving an upload: its start, under the stream. Its parts are under `/api/import`. */
+  importReceiving?: ImportReceiving;
   requireAuth: RequestHandler;
 }
 
@@ -89,6 +94,7 @@ export function createStreamsRouter(deps: StreamRoutesDeps): Router {
     exportService,
     archiveService,
     importService,
+    importReceiving,
     requireAuth,
   } = deps;
   /** The stream as the console reads it, with its archive when anything of it was copied. */
@@ -309,6 +315,21 @@ export function createStreamsRouter(deps: StreamRoutesDeps): Router {
         res.json(await importService.optionsFor(streamId(req), actorOf(req).userId));
       }),
     );
+
+    // POST starts one: the file, the archive stamp and the qualities. The answer is the import, receiving, with nothing
+    // received; the file's parts go to `PUT /api/import/:id/file`.
+    if (importReceiving) {
+      router.post(
+        '/:id/import',
+        validateParams(streamIdParamSchema),
+        validateBody(importStartSchema),
+        asyncHandler(async (req: Request, res: Response) => {
+          const started = await importReceiving.start(actorOf(req), streamId(req), req.body as ImportStartRequest);
+          if (!started) throw new Error('the import started cannot be read back');
+          res.status(201).json(started);
+        }),
+      );
+    }
   }
 
   if (archiveService) {

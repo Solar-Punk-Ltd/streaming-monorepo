@@ -1,5 +1,5 @@
 import { IMPORT_ACTIONS } from '@streaming-monorepo/web2-admin-common';
-import { number, object, string } from 'yup';
+import { array, number, object, string } from 'yup';
 
 import { UUID_RE } from './stream.js';
 
@@ -8,7 +8,7 @@ export const importIdParamSchema = object({
 }).strict();
 
 /** The file a user picked, as the browser describes it: its own name, its size, and its last change or null. */
-const importFileSchema = object({
+export const importFileSchema = object({
   fileName: string().required('file.fileName is required').max(255, 'file.fileName must be at most 255 characters'),
   sizeBytes: number()
     .required('file.sizeBytes is required')
@@ -38,3 +38,22 @@ export const importActionSchema = object({
     otherwise: (schema) => schema.optional(),
   }),
 }).strict();
+
+/** A start: the file, the archive stamp to write onto, and the qualities, the file's own among them. */
+export const importStartSchema = object({
+  file: importFileSchema.required('file is required'),
+  batchId: string()
+    .required('batchId is required')
+    .matches(/^(0x)?[0-9a-fA-F]{64}$/, 'batchId must be 64 hex digits'),
+  qualities: array()
+    .of(string().required().max(32, 'a quality is named in at most 32 characters'))
+    .required('qualities is required')
+    .min(1, 'qualities must name the file’s own quality'),
+}).strict();
+
+/** `?offset=`: the bytes of the file the server holds, as a whole number. */
+export function partOffsetOf(query: unknown): number | null {
+  const raw = (query as Record<string, unknown> | undefined)?.offset;
+  if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) return null;
+  return Number(raw);
+}
