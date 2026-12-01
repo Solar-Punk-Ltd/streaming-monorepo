@@ -608,7 +608,7 @@ describe('Buy new on the Stamps tab', () => {
 /** The Stamps tab alone, its selection kept as the Funding page keeps it, and what it asks of the wizard spied on. */
 function StampsAlone({ onWizard }: { onWizard: (request: FundingWizardRequest) => void }) {
   const [selection, setSelection] = useState<StampSelection>(FIRST_STAMP_SELECTION);
-  return <StampsTab selection={selection} onSelection={setSelection} onFund={() => undefined} onWizard={onWizard} />;
+  return <StampsTab selection={selection} onSelection={setSelection} onWizard={onWizard} />;
 }
 
 describe('the funding wizard, from Buy new', () => {

@@ -20,16 +20,7 @@ import type { AdminFundingNode, FundingTransferKind } from '@streaming-monorepo/
 import { shortHex } from '../../format';
 import { CopyButton } from '../CopyButton';
 import { acceptsAmountTyping, formatShort, formatUnits, readAmount } from './amounts';
-import {
-  NO_DRAFT,
-  nodeCaption,
-  nodeName,
-  TOKENS,
-  type Drafts,
-  type NodeDraft,
-  type NodeFocus,
-  type NodeGroup,
-} from './balance';
+import { NO_DRAFT, nodeCaption, nodeName, TOKENS, type Drafts, type NodeDraft, type NodeGroup } from './balance';
 import { CHECKBOX_WIDTH } from './Ticks';
 import { monoFont } from '../../theme/createAdminTheme';
 
@@ -136,15 +127,12 @@ function SendField({
   node,
   value,
   disabled,
-  focused,
   onType,
 }: {
   kind: FundingTransferKind;
   node: AdminFundingNode;
   value: string;
   disabled: boolean;
-  /** Whether the field takes the focus when it is drawn, which scrolls it into view. */
-  focused: boolean;
   onType: (value: string) => void;
 }) {
   const { name, decimals } = TOKENS[kind];
@@ -155,7 +143,6 @@ function SendField({
       placeholder="0"
       value={value}
       disabled={disabled}
-      autoFocus={focused}
       onChange={(e) => {
         if (acceptsAmountTyping(e.target.value)) onType(e.target.value);
       }}
@@ -207,13 +194,10 @@ function AfterLine({ balance, typed, kind }: { balance: string | null; typed: st
 export function NodeTable({
   group,
   drafts,
-  focus = null,
   onChange,
 }: {
   group: NodeGroup;
   drafts: Drafts;
-  /** The amount field that takes the focus when the table is drawn: the first one Fund all of another tab entered. */
-  focus?: NodeFocus | null;
   onChange: (nodeId: string, draft: NodeDraft) => void;
 }) {
   return (
@@ -285,7 +269,6 @@ export function NodeTable({
                               node={node}
                               value={draft[kind]}
                               disabled={noWallet}
-                              focused={focus !== null && kind === focus.kind && node.nodeId === focus.nodeId}
                               onType={(value) => type(kind, value)}
                             />
                           </Line>

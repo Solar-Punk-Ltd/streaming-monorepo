@@ -357,8 +357,8 @@ export interface NodeLedger {
   /** What it lacks for them, exactly, in PLUR, or null when it lacks nothing or that is not known. */
   shortPlur: string | null;
   /**
-   * What it lacks rounded up to three decimals of xBZZ, in PLUR, or null: the amount the row and the bar say. Fund all
-   * enters it with the price margin on top ({@link stampFundNeeds}).
+   * What it lacks rounded up to three decimals of xBZZ, in PLUR, or null: the amount the row and the bar say. The
+   * funding wizard sends it with the price margin on top ({@link stampFundNeeds}).
    */
   fundPlur: string | null;
   /** Whether it holds no xDAI to pay the gas, which a top-up and a dilution both cost. */
@@ -371,7 +371,7 @@ export interface StampCheck {
   lineOf: ReadonlyMap<string, StampLine>;
   /**
    * The ledger of each node with a ticked batch whose wallet was read, by node id, in the order its first ticked batch
-   * is listed: the nodes Fund all funds come from it.
+   * is listed: the nodes the funding wizard funds come from it.
    */
   ledgerOf: ReadonlyMap<string, NodeLedger>;
   /** What the ticked top-ups cost in all, in PLUR, or null for a dilution and while a cost is not known. */
@@ -519,10 +519,10 @@ export function checkStamps(view: Inventory & Pick<FundingView, 'postage'>, sele
 }
 
 /**
- * What Fund all enters for the nodes of the ticked batches, by node id, in the order of the ledgers: for a node short
- * of xBZZ for its top-ups, enough to hold their cost plus the price margin (`fundWithMargin`), and 0.01 xDAI for one
- * that holds none. The nodes are the ones the bar names, as before the margin: a dilution costs no xBZZ, so its nodes
- * need the gas alone.
+ * What the funding wizard sends the nodes of the ticked batches, by node id, in the order of the ledgers: for a node
+ * short of xBZZ for its top-ups, enough to hold their cost plus the price margin (`fundWithMargin`), and 0.01 xDAI for
+ * one that holds none. The nodes are the ones the bar names, as before the margin: a dilution costs no xBZZ, so its
+ * nodes need the gas alone. Empty when no node lacks anything.
  */
 export function stampFundNeeds(ledgerOf: ReadonlyMap<string, NodeLedger>): ReadonlyMap<string, FundNeed> {
   const withMargin = new Map<string, FundNeed>();

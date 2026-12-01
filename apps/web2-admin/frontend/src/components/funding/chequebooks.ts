@@ -222,7 +222,7 @@ export interface ChequebookCheck {
   lineOf: ReadonlyMap<string, ChequebookLine>;
   /**
    * What each node's wallet holds after its move, by node id, in the order the page lists them: only the nodes whose
-   * chequebook moves, the ones Fund all may fund.
+   * chequebook moves, the ones the funding wizard may fund.
    */
   ledgerOf: ReadonlyMap<string, ChequebookLedger>;
   deposits: ChequebookTotal;

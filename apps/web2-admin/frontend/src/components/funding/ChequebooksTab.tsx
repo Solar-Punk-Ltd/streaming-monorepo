@@ -5,7 +5,6 @@ import { XBZZ_DECIMALS, type FundingChequebookItem, type FundingView } from '@st
 import { acceptsAmountTyping, formatShort, formatUnits } from './amounts';
 import { fundingOnly, fundNeeds, type FundNeed } from './balance';
 import { followBulk, type FollowedBulk } from './BulkProgress';
-import { ChequebookDialog } from './ChequebookDialog';
 import { ChequebookProgress } from './ChequebookProgress';
 import { ChequebookTable } from './ChequebookTable';
 import {
@@ -115,28 +114,23 @@ function Summary({ check }: { check: ChequebookCheck }) {
 }
 
 /**
- * What Apply would do, why it cannot ask for it yet, Apply, and beside it Fund all while a ticked chequebook's node is
- * short of xBZZ for its deposit or has no xDAI for the gas: the nodes the bar names so, funded with exactly what they
- * lack. While those are the only reasons, Apply stays on and opens the funding wizard, which asks for the moves once the
- * nodes hold what they need; any other reason turns it off.
+ * What Apply would do, why it cannot ask for it yet, and Start Wizard, which opens the funding wizard for the moves:
+ * with what each node short of xBZZ for its deposit or holding no xDAI for the gas needs, exactly, or with nothing when
+ * no node lacks anything. Start Wizard is on while nothing stands in the way, or only such funding; any other reason,
+ * a bulk still on its way among them, turns it off.
  */
 function ChequebookBar({
   check,
   blocked,
-  onGo,
-  onFund,
   onWizard,
 }: {
   check: ChequebookCheck;
   blocked: string | null;
-  onGo: () => void;
-  onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
   onWizard: (needs: ReadonlyMap<string, FundNeed>) => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
   const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
-  const needs = fundNeeds(check.ledgerOf);
-  const wizard = blocked === null && fundingOnly(check.problems, check.ledgerOf);
+  const can = blocked === null && (check.problems.length === 0 || fundingOnly(check.problems, check.ledgerOf));
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
@@ -148,19 +142,10 @@ function ChequebookBar({
             {problem}
           </Typography>
         ))}
-        <Stack direction="row" spacing={1}>
-          <Button
-            variant="contained"
-            disabled={problems.length > 0 && !wizard}
-            onClick={wizard ? () => onWizard(needs) : onGo}
-          >
-            Apply
+        <Stack direction="row">
+          <Button variant="contained" disabled={!can} onClick={() => onWizard(fundNeeds(check.ledgerOf))}>
+            Start Wizard
           </Button>
-          {needs.size > 0 ? (
-            <Button variant="outlined" onClick={() => onFund(needs)}>
-              Fund all
-            </Button>
-          ) : null}
         </Stack>
       </Stack>
     </Paper>
@@ -173,13 +158,14 @@ function ChequebookBar({
  * copied onto an archive stamp, then each stage's chequebooks under its name. Type the
  * target, tick chequebooks, and each ticked one shows its move: a deposit of the difference from its node's wallet when
  * it is under the target, a withdrawal of the difference into its node's wallet when it is over it, and no change at
- * it. Apply opens a confirm dialog, which reads the view again as it opens and asks for what that reading shows; each
- * operation is then followed until it comes to its end, and the view is read again once they have settled. While a
- * ticked chequebook's node is short of xBZZ for its deposit, or of xDAI for the gas, which its row says in red, Fund
- * all beside Apply opens the Balance tab with what each such node lacks entered. A gateway's chequebook is shown
- * read-only. A new chequebook bulk waits while one is on its way, the one made here or the one the view says is
- * open, which the page follows after a reload too. Select all, above the tables, ticks every chequebook that has a tick
- * box, and Clear unticks them all; the tick box in front of a group's name ticks or clears the group's.
+ * it. Start Wizard, under the tables, opens the funding wizard (`onWizard`) for the moves as ticked, as "Apply": it
+ * sends each node short of xBZZ for its deposit, or of xDAI for the gas, which its row says in red, exactly what it
+ * lacks from the brand wallet, then reads the view again, asks for what that reading shows in its confirm step, and
+ * follows each operation until it comes to its end; with nothing to send, it opens at that confirm step. Its send
+ * clears the ticks, and its closing reads the view again. A gateway's chequebook is shown read-only. A new chequebook
+ * bulk waits while one is on its way, the one the view says is open, which the tab follows after a reload too. Select
+ * all, above the tables, ticks every chequebook that has a tick box, and Clear unticks them all; the tick box in front
+ * of a group's name ticks or clears the group's.
  *
  * The target and the ticks, `selection`, are the Funding page's, so they stay while another tab is shown; the
  * operations sent clear the ticks and keep the target. The tab reads the view again each time it is shown, and a tick
@@ -188,18 +174,14 @@ function ChequebookBar({
 export function ChequebooksTab({
   selection,
   onSelection,
-  onFund,
   onWizard,
 }: {
   selection: ChequebookSelection;
   onSelection: Dispatch<SetStateAction<ChequebookSelection>>;
-  /** Fund all: opens the Balance tab with what each of these nodes lacks entered. */
-  onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
-  /** Opens the funding wizard for moves whose only problems are funding ones. */
+  /** Opens the funding wizard for the moves. */
   onWizard: (request: FundingWizardRequest) => void;
 }) {
   const { target, ticked } = selection;
-  const [confirming, setConfirming] = useState(false);
   const [followed, setFollowed] = useState<FollowedBulk<FundingChequebookItem> | null>(null);
 
   const onRead = useCallback(
@@ -235,15 +217,9 @@ export function ChequebooksTab({
   const clearTicks = useCallback(() => onSelection((current) => ({ ...current, ticked: new Set() })), [onSelection]);
   const setTarget = (next: string) => onSelection((current) => ({ ...current, target: next }));
 
-  /** Opens the confirm dialog and reads the view again, which the dialog lists what it asks for from. */
-  const openConfirm = () => {
-    setConfirming(true);
-    load();
-  };
-
   /**
    * Opens the funding wizard for the moves as ticked now, which it then asks for and follows in its own modal. Its
-   * send clears the ticks, as the dialog's does, and its closing reads the view again, which finds what it asked for.
+   * send clears the ticks, and its closing reads the view again, which finds what it asked for.
    */
   const openWizard = (needs: ReadonlyMap<string, FundNeed>) =>
     onWizard({
@@ -297,27 +273,10 @@ export function ChequebooksTab({
             <ChequebookBar
               check={check}
               blocked={followed && !followed.settled ? WAIT_FOR_CHEQUEBOOKS : null}
-              onGo={openConfirm}
-              onFund={onFund}
               onWizard={openWizard}
             />
           ) : null}
         </>
-      ) : null}
-
-      {confirming && check ? (
-        <ChequebookDialog
-          check={check}
-          reading={read.loading}
-          readError={read.error}
-          onSent={(answer) => {
-            setConfirming(false);
-            clearTicks();
-            setFollowed({ bulkId: answer.bulkId, items: answer.items, settled: false });
-          }}
-          onFailed={load}
-          onCancel={() => setConfirming(false)}
-        />
       ) : null}
     </Stack>
   );

@@ -49,7 +49,7 @@ const postsTo = (fetchMock: ReturnType<typeof mockFetch>, path: string) =>
 /** The Stamps tab alone, its selection kept as the Funding page keeps it, and what it asks of the wizard spied on. */
 function StampsAlone({ onWizard }: { onWizard: (request: FundingWizardRequest) => void }) {
   const [selection, setSelection] = useState<StampSelection>(FIRST_STAMP_SELECTION);
-  return <StampsTab selection={selection} onSelection={setSelection} onFund={() => undefined} onWizard={onWizard} />;
+  return <StampsTab selection={selection} onSelection={setSelection} onWizard={onWizard} />;
 }
 
 /** Opens "Buy archive stamp" and picks depth 22, which the catalogue node's 5 xBZZ do not pay for. */

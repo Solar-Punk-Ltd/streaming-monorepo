@@ -3,9 +3,6 @@ import {
   Alert,
   Button,
   CircularProgress,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Stack,
   Table,
   TableBody,
@@ -18,7 +15,6 @@ import { XBZZ_DECIMALS, type FundingChequebookOperationsAnswer } from '@streamin
 
 import * as api from '../../api';
 import { errorMessage } from '../../errors';
-import { ModalDialog } from '../ModalDialog';
 import { formatUnits } from './amounts';
 import {
   availableAfter,
@@ -34,7 +30,7 @@ export const PAYS_NOTE =
 
 /**
  * Said under the moves to confirm: the API works each move out again from the balance it reads when the request comes
- * in, `chequebookMoveNow`, and never moves more than the dialog lists.
+ * in, `chequebookMoveNow`, and never moves more than the confirm step lists.
  */
 export const WORKED_OUT_AGAIN_NOTE =
   'Each move is worked out again from the balance read when it is sent, and never moves more than listed here.';
@@ -43,10 +39,10 @@ export const WORKED_OUT_AGAIN_NOTE =
 export const BUSY_NODE_NOTE =
   'A busy node keeps paying its peers out of its chequebook, so its balance lands near the target, not on it.';
 
-/** Said in place of the list while the view is read again, as the dialog opens. */
+/** Said in place of the list while the view is read again. */
 export const READING_CHEQUEBOOKS_AGAIN = 'Reading the chequebooks and the wallets again…';
 
-/** Said when the view could not be read again as the dialog opened, with why: the dialog then asks for nothing. */
+/** Said when the view could not be read again, with why: the confirm step then asks for nothing. */
 export function readChequebooksAgainFailed(error: string): string {
   return `The chequebooks could not be read again, so nothing is asked for: ${error}`;
 }
@@ -63,7 +59,7 @@ function exact(plur: string): string {
   return `${formatUnits(plur, XBZZ_DECIMALS)} xBZZ`;
 }
 
-/** Apply's confirm step, as the tab's dialog and the funding wizard draw it. */
+/** Apply's confirm step, as the funding wizard draws it. */
 export interface ChequebookConfirm {
   title: string;
   /** The moves, chequebook by chequebook, the notes under them, and a refusal. */
@@ -81,7 +77,8 @@ export interface ChequebookConfirm {
  * nothing. Each item names the available balance the reading shows, from which, and the balance it reads when the
  * request comes in, the API works the move out again, never more than listed; it says so, and the progress then shows
  * what the API answered. A refusal is said in it, and `onFailed` lets the caller read the view again, which finds a
- * bulk that went out even though its answer did not come back.
+ * bulk that went out even though its answer did not come back. It asks for no password: a chequebook operation pays
+ * from the nodes' own wallets and moves nothing out of the brand wallet.
  */
 export function useChequebookConfirm({
   check,
@@ -100,7 +97,7 @@ export function useChequebookConfirm({
 }): ChequebookConfirm {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Whether `check` comes from the view read again, so the dialog lists it and may ask for it. */
+  /** Whether `check` comes from the view read again, so the confirm step lists it and may ask for it. */
   const fresh = !reading && readError === null;
   const moving = check.lines.filter((line) => line.move !== null);
   const atTarget = check.lines.length - moving.length;
@@ -111,7 +108,7 @@ export function useChequebookConfirm({
 
   const confirm = async () => {
     if (!fresh) return;
-    // The view can change while the dialog is open, so what Apply may ask for is checked again now.
+    // The view can change while the confirm step is shown, so what Apply may ask for is checked again now.
     const request = check.request;
     const problem = check.problems[0] ?? null;
     if (problem !== null || request === null) {
@@ -197,25 +194,4 @@ export function useChequebookConfirm({
       </Button>
     ),
   };
-}
-
-/**
- * The tab's dialog of Apply's confirm step (`useChequebookConfirm`), before anything is asked of a node. The tab reads
- * the view again as it opens it. A chequebook operation pays from the nodes' own wallets and moves nothing out of the
- * brand wallet, so there is no password, only this dialog.
- */
-export function ChequebookDialog({
-  onCancel,
-  ...props
-}: Parameters<typeof useChequebookConfirm>[0] & {
-  onCancel: () => void;
-}) {
-  const confirm = useChequebookConfirm(props);
-  return (
-    <ModalDialog open onClose={onCancel} closeDisabled={confirm.busy} maxWidth="md" fullWidth>
-      <DialogTitle>{confirm.title}</DialogTitle>
-      <DialogContent>{confirm.content}</DialogContent>
-      <DialogActions>{confirm.action}</DialogActions>
-    </ModalDialog>
-  );
 }

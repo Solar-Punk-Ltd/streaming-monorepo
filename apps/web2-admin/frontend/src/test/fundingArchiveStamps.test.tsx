@@ -148,8 +148,9 @@ describe('the archive stamps on the Stamps tab', () => {
     expect(within(screen.getByRole('table', { name: 'Catalogue batch' })).getByText('2.391 xBZZ')).toBeInTheDocument();
     expect(rowOf('Talks').getByText('2.391 xBZZ')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Top up 2 batches' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Top up 2 batches?' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start Wizard' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByRole('heading', { name: 'Top up 2 batches?' })).toBeInTheDocument();
     await waitFor(() => expect(dialog.getByRole('button', { name: 'Top up' })).toBeEnabled());
     fireEvent.click(dialog.getByRole('button', { name: 'Top up' }));
     await screen.findByRole('table', { name: 'Stamp operations sent' });
@@ -196,7 +197,12 @@ describe('the archive stamps on the Stamps tab', () => {
     expect(rowOf('Talks').getByRole('checkbox', { name: 'Dilute the archive stamp Talks' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Dilute every archive stamp' }));
-    expect(screen.getByRole('button', { name: 'Dilute 1 batch' })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_content, element) =>
+          element?.tagName === 'P' && element.textContent === 'To dilute: 1 batch, 1 step deeper each.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('says why the archive stamps could not be read, and lists the other batches all the same', async () => {

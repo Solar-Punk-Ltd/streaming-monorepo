@@ -529,7 +529,7 @@ describe('what a dilution comes to', () => {
   });
 });
 
-describe('what Fund all enters for a stamp operation', () => {
+describe('what the funding wizard sends for a stamp operation', () => {
   it('brings a node short for its top-ups to their cost plus 10% of it, while the row still says what it lacks', () => {
     const check = checkStamps(makeStampView(), selection([BATCH.stage]));
     // 5.21838526464 xBZZ plus 10% of it, less the 5 it holds: 0.740223791104, rounded up.

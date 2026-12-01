@@ -3,16 +3,12 @@ import { describe, expect, it } from 'vitest';
 import {
   checkSend,
   fundAll,
-  fundFocus,
   FUND_PRICE_MARGIN_PERCENT,
   fundingOnly,
   fundNeeds,
   fundWithMargin,
   GAS_XDAI,
   hasDrafts,
-  marginFills,
-  marginLine,
-  marginNodes,
   nodeCaption,
   nodeGroups,
   nodeName,
@@ -194,7 +190,7 @@ describe('what Clear all would clear', () => {
   });
 });
 
-describe('what Fund all of the Stamps or the Chequebooks tab enters', () => {
+describe('what the funding wizard sends for the Stamps or the Chequebooks tab', () => {
   /** A tab's ledgers: one node short of 0.219 xBZZ, one with no xDAI, one lacking both, and one lacking nothing. */
   const ledgers = new Map([
     ['stage-1:bee', { fundPlur: '2190000000000000', noGas: false }],
@@ -257,15 +253,6 @@ describe('what Fund all of the Stamps or the Chequebooks tab enters', () => {
     expect(funded('', '')).toEqual(draft('0.01', '0.219'));
     expect(funded('.', '0.00000000000000001')).toEqual(draft('0.01', '0.219'));
   });
-
-  it("focuses the first node's xBZZ field when it entered xBZZ for it, its xDAI field when the gas is all it lacks", () => {
-    expect(fundFocus(fundNeeds(ledgers))).toEqual({ nodeId: 'stage-1:bee', kind: 'xbzz' });
-    expect(fundFocus(new Map([['stage-2:360p', { fundPlur: null, noGas: true }]]))).toEqual({
-      nodeId: 'stage-2:360p',
-      kind: 'xdai',
-    });
-    expect(fundFocus(new Map())).toBeNull();
-  });
 });
 
 describe('the price margin of a stamp operation', () => {
@@ -307,42 +294,6 @@ describe('whether only funding keeps an operation from being asked for', () => {
     expect(fundingOnly(['The days are not a number.', 'a is short'], ledgers)).toBe(false);
     expect(fundingOnly([], new Map([['c', fine]]))).toBe(false);
     expect(fundingOnly(['Tick a batch to top it up.'], new Map())).toBe(false);
-  });
-});
-
-describe('the Balance tab’s line on the margin', () => {
-  const needs = new Map([
-    ['stage-1:bee', { fundPlur: xbzz('0.741'), noGas: false }],
-    ['stage-2:360p', { fundPlur: null, noGas: true }],
-  ]);
-
-  it('keeps the xBZZ fields Fund all filled in with the margin, and drops them on a fill without it', () => {
-    const fills = marginFills(new Map(), needs, true);
-    expect([...fills]).toEqual([['stage-1:bee', '0.741']]);
-    expect([...marginFills(fills, needs, false)]).toEqual([]);
-    // A fill of other nodes keeps these.
-    expect([...marginFills(fills, new Map([['catalogue:bee', { fundPlur: xbzz('1'), noGas: false }]]), false)]).toEqual(
-      [['stage-1:bee', '0.741']],
-    );
-  });
-
-  it('names the nodes whose field still holds that amount', () => {
-    const fills = new Map([
-      ['stage-1:bee', '0.741'],
-      ['stage-2:360p', '1.2'],
-    ]);
-    expect(marginNodes({ 'stage-1:bee': draft('', '0.741'), 'stage-2:360p': draft('', '2') }, fills)).toEqual([
-      'stage-1:bee',
-    ]);
-    expect(marginNodes({}, fills)).toEqual([]);
-  });
-
-  it('says so of one node, two, or more', () => {
-    expect(marginLine(['a'])).toBe('The xBZZ filled in for a includes a 10% margin for price moves.');
-    expect(marginLine(['a', 'b'])).toBe('The xBZZ filled in for a and b includes a 10% margin for price moves.');
-    expect(marginLine(['a', 'b', 'c'])).toBe(
-      'The xBZZ filled in for a, b and c includes a 10% margin for price moves.',
-    );
   });
 });
 

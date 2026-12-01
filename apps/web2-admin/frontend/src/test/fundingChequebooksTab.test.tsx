@@ -6,14 +6,7 @@ import type { FundingChequebookItem, FundingView } from '@streaming-monorepo/web
 import { EARLIER_CHEQUEBOOK_OPERATIONS_SETTLING } from '../api';
 import { EXPLORER_TX_URL } from '../components/funding/balance';
 import { BULK_POLL_LIMIT_MS, BULK_POLL_MS } from '../components/funding/BulkProgress';
-import {
-  atTargetText,
-  BUSY_NODE_NOTE,
-  PAYS_NOTE,
-  readChequebooksAgainFailed,
-  READING_CHEQUEBOOKS_AGAIN,
-  WORKED_OUT_AGAIN_NOTE,
-} from '../components/funding/ChequebookDialog';
+import { atTargetText, BUSY_NODE_NOTE, PAYS_NOTE, WORKED_OUT_AGAIN_NOTE } from '../components/funding/ChequebookDialog';
 import {
   CHEQUEBOOK_DROPPED_NOTE,
   CHEQUEBOOK_NOT_KNOWN_YET_NOTE,
@@ -106,12 +99,19 @@ const typeTarget = (value: string) =>
 const summary = (text: string) =>
   screen.getByText((_content, element) => element?.tagName === 'P' && element.textContent === text);
 
-/** Opens the confirm dialog with Apply, and answers it once the view it reads again as it opens is back. */
-async function openDialog(title?: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-  const dialog = within(await screen.findByRole('dialog', title ? { name: title } : {}));
-  await waitFor(() => expect(dialog.getByRole('button', { name: 'Apply' })).toBeEnabled());
-  return dialog;
+/** Start Wizard, under the tables. */
+const startWizard = () => screen.getByRole('button', { name: 'Start Wizard' });
+
+/**
+ * Opens the funding wizard with Start Wizard for moves whose nodes lack nothing, so it opens at Apply's confirm step,
+ * `title` when given, read afresh; answers the wizard once that step's own Apply is free.
+ */
+async function openRun(title?: string) {
+  fireEvent.click(startWizard());
+  const wizard = within(await screen.findByRole('dialog'));
+  if (title) expect(await wizard.findByRole('heading', { name: title })).toBeInTheDocument();
+  await waitFor(() => expect(wizard.getByRole('button', { name: 'Apply' })).toBeEnabled());
+  return wizard;
 }
 
 afterEach(() => {
@@ -384,7 +384,7 @@ describe("a stage's tick box", () => {
     expect(group('Second stage')).toBeChecked();
     expect(group('Main stage')).toBePartiallyChecked();
 
-    const dialog = await openDialog('Bring 1 chequebook to 2 xBZZ?');
+    const dialog = await openRun('Bring 1 chequebook to 2 xBZZ?');
     fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, CHEQUEBOOKS)).toEqual({
@@ -400,7 +400,7 @@ describe('the target', () => {
     serve(() => makeChequebookView());
     await openChequebooks();
     const field = screen.getByRole('textbox', { name: 'Target' });
-    const apply = screen.getByRole('button', { name: 'Apply' });
+    const apply = startWizard();
 
     expect(field).toHaveValue('');
     expect(apply).toBeDisabled();
@@ -451,7 +451,7 @@ describe('the target', () => {
     expect(at.getByText('no change')).toBeInTheDocument();
     expect(at.getAllByText('—')).toHaveLength(1);
     expect(screen.getByText(NOTHING_TO_CHANGE_PROBLEM)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(startWizard()).toBeDisabled();
 
     tick('rung-1080p');
     expect(screen.getByText(NOTHING_TICKED_PROBLEM)).toBeInTheDocument();
@@ -482,7 +482,7 @@ describe('the moves', () => {
     const line = within(summary(`To apply: 1 deposit, +0.500 xBZZ; 1 withdrawal, ${MINUS}1.250 xBZZ.`));
     expect(line.getByText('+0.500 xBZZ')).toHaveAttribute('title', '+0.5 xBZZ');
     expect(line.getByText(`${MINUS}1.250 xBZZ`)).toHaveAttribute('title', `${MINUS}1.2500000000000001 xBZZ`);
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+    expect(startWizard()).toBeEnabled();
 
     typeTarget('3');
     expect(under.getByText('deposit +1.5 xBZZ')).toBeInTheDocument();
@@ -495,7 +495,7 @@ describe('the moves', () => {
     expect(over.getAllByText('—')).toHaveLength(2);
   });
 
-  it('shows a node short of xBZZ for its deposit in red, and Fund all opens the Balance tab with it entered', async () => {
+  it('shows a node short of xBZZ for its deposit in red, with Start Wizard on and no Fund all', async () => {
     serve(() => makeChequebookView());
     await openChequebooks();
 
@@ -506,33 +506,17 @@ describe('the moves', () => {
     expect(row.getByText('Short 0.501 xBZZ')).toHaveAttribute('title', '0.5004 xBZZ short');
     expect(row.queryByRole('button', { name: /Fund/ })).not.toBeInTheDocument();
     expect(screen.getByText('stage-1-uploader is short of 0.501 xBZZ for its deposit.')).toBeInTheDocument();
-    // Short of xBZZ and nothing else: Apply stays on, and opens the funding wizard.
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Fund all' }));
-    expect(screen.getByRole('tab', { name: 'Balance', selected: true })).toBeInTheDocument();
-    const field = await screen.findByRole('textbox', { name: 'xBZZ to send to stage-1-uploader' });
-    // A deposit takes no price margin: exactly what the node lacks, rounded up, and no margin line.
-    expect(field).toHaveValue('0.501');
-    expect(field).toHaveFocus();
-    expect(screen.queryByText(/margin for price moves/)).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'xDAI to send to stage-1-uploader' })).toHaveValue('');
-    expect(screen.getByRole('checkbox', { name: 'Send to stage-1-uploader' })).toBeChecked();
-
-    // Back on the Chequebooks tab, the target and the tick are as they were.
-    fireEvent.click(screen.getByRole('tab', { name: 'Chequebooks' }));
-    await screen.findByRole('heading', { name: 'Main stage' });
-    expect(screen.getByRole('textbox', { name: 'Target' })).toHaveValue('7.0004');
-    expect(rowOf('Main stage', 'stage-1-uploader').getByRole('checkbox')).toBeChecked();
-    expect(rowOf('Main stage', 'stage-1-uploader').getByText('Short 0.501 xBZZ')).toBeInTheDocument();
+    // Short of xBZZ and nothing else: Start Wizard stays on, and the funding wizard sends what the node lacks.
+    expect(startWizard()).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Fund all' })).not.toBeInTheDocument();
   });
 
-  it('says a node holds no xDAI for the gas, and Fund all enters 0.01 xDAI for it on the Balance tab', async () => {
+  it('says a node holds no xDAI for the gas, and Start Wizard hands the wizard 0.01 xDAI for it', async () => {
     const view = makeChequebookView();
     const [uploader, ...rest] = view.stages[0]?.nodes ?? [];
     if (view.stages[0] && uploader) view.stages[0].nodes = [{ ...uploader, xdaiWei: '0' }, ...rest];
     serve(() => view);
-    await openChequebooks();
+    const onWizard = await openChequebooksAlone();
 
     typeTarget('2');
     tick('stage-1-uploader');
@@ -541,44 +525,33 @@ describe('the moves', () => {
     expect(row.getByText('No xDAI for gas')).toBeInTheDocument();
     expect(row.queryByRole('button', { name: /Fund/ })).not.toBeInTheDocument();
     expect(screen.getByText('stage-1-uploader holds no xDAI to pay the gas.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Fund all' }));
-    const xdai = await screen.findByRole('textbox', { name: 'xDAI to send to stage-1-uploader' });
-    expect(xdai).toHaveFocus();
-    expect(xdai).toHaveValue('0.01');
-    expect(screen.getByRole('textbox', { name: 'xBZZ to send to stage-1-uploader' })).toHaveValue('');
-    expect(screen.getByRole('checkbox', { name: 'Send to stage-1-uploader' })).toBeChecked();
+    fireEvent.click(startWizard());
+    const needs = onWizard.mock.calls[0]?.[0].needs;
+    expect([...(needs?.keys() ?? [])]).toEqual(['stage-1:bee']);
+    expect(needs?.get('stage-1:bee')).toMatchObject({ fundPlur: null, noGas: true });
   });
 
-  it('funds every ticked node that lacks something at once, and none that lacks nothing', async () => {
+  it('hands the wizard every ticked node that lacks something at once, and none that lacks nothing', async () => {
     // The uploader cannot pay a deposit to 7 xBZZ; the rung over it holds no xDAI for its withdrawal.
     const view = makeChequebookView();
     const [uploader, rung, ...rest] = view.stages[0]?.nodes ?? [];
     if (view.stages[0] && uploader && rung) view.stages[0].nodes = [uploader, { ...rung, xdaiWei: '0' }, ...rest];
     serve(() => view);
-    await openChequebooks();
+    const onWizard = await openChequebooksAlone();
 
-    typeTarget('2');
-    tick('rung-1080p');
-    // At the target, nothing moves, so nothing is lacking and there is nothing to fund.
-    expect(screen.queryByRole('button', { name: 'Fund all' })).not.toBeInTheDocument();
-    tick('rung-720p');
-    expect(screen.getByRole('button', { name: 'Fund all' })).toBeInTheDocument();
     typeTarget('7');
+    tick('rung-1080p');
+    tick('rung-720p');
     tick('stage-1-uploader');
     expect(rowOf('Main stage', 'stage-1-uploader').getByText('Short 0.500 xBZZ')).toBeInTheDocument();
     expect(rowOf('Main stage', 'rung-720p').getByText('No xDAI for gas')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Fund all' }));
-    // The first node the tab lists takes the focus.
-    const xbzzField = await screen.findByRole('textbox', { name: 'xBZZ to send to stage-1-uploader' });
-    expect(xbzzField).toHaveValue('0.5');
-    expect(xbzzField).toHaveFocus();
-    expect(screen.getByRole('textbox', { name: 'xDAI to send to rung-720p' })).toHaveValue('0.01');
-    expect(screen.getByRole('textbox', { name: 'xBZZ to send to rung-720p' })).toHaveValue('');
-    expect(screen.getByRole('checkbox', { name: 'Send to rung-720p' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Send to rung-1080p' })).not.toBeChecked();
+    fireEvent.click(startWizard());
+    const needs = onWizard.mock.calls[0]?.[0].needs;
+    expect([...(needs?.keys() ?? [])]).toEqual(['stage-1:bee', 'stage-1:720p']);
+    expect(needs?.get('stage-1:bee')).toMatchObject({ fundPlur: xbzz('0.5'), noGas: false });
+    expect(needs?.get('stage-1:720p')).toMatchObject({ fundPlur: null, noGas: true });
   });
 
   it('ticks a chequebook two stages share in both places, and asks for it once', async () => {
@@ -603,7 +576,7 @@ describe('the moves', () => {
     typeTarget('2');
     expect(summary('To apply: 1 deposit, +0.500 xBZZ; 0 withdrawals.')).toBeInTheDocument();
 
-    const dialog = await openDialog('Bring 1 chequebook to 2 xBZZ?');
+    const dialog = await openRun('Bring 1 chequebook to 2 xBZZ?');
     fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, CHEQUEBOOKS)).toEqual({
@@ -647,7 +620,7 @@ describe('applying', () => {
     tick('stage-1-uploader');
     tick('rung-720p');
     tick('rung-1080p');
-    const dialog = await openDialog('Bring 2 chequebooks to 2 xBZZ?');
+    const dialog = await openRun('Bring 2 chequebooks to 2 xBZZ?');
     const asked = within(dialog.getByRole('table', { name: 'Chequebook operations to ask for' }));
     expect(asked.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
       'Node',
@@ -675,7 +648,7 @@ describe('applying', () => {
     expect(dialog.queryByLabelText('Your password')).not.toBeInTheDocument();
 
     fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
-    expect(await screen.findByRole('heading', { name: 'Chequebook operations' })).toBeInTheDocument();
+    expect(await dialog.findByRole('heading', { name: 'Chequebook operations' })).toBeInTheDocument();
     expect(bodyOf(fetchMock, CHEQUEBOOKS)).toEqual({
       targetPlur: xbzz('2'),
       items: [
@@ -683,40 +656,39 @@ describe('applying', () => {
         { nodeId: 'stage-1:720p', availablePlur: xbzz(OVER_TARGET) },
       ],
     });
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // Sent: the tab's ticks under the wizard are cleared, and the wizard follows the moves.
     expect(
-      screen.getByRole('checkbox', { name: 'Bring the chequebook of stage-1-uploader to the target' }),
+      screen.getByRole('checkbox', { name: 'Bring the chequebook of stage-1-uploader to the target', hidden: true }),
     ).not.toBeChecked();
-    const progress = within(screen.getByRole('table', { name: 'Chequebook operations sent' }));
+    const progress = within(dialog.getByRole('table', { name: 'Chequebook operations sent' }));
     expect(progress.getByText('deposit +0.5 xBZZ')).toBeInTheDocument();
     expect(progress.getByText(`withdraw ${MINUS}1.2500000000000001 xBZZ`)).toBeInTheDocument();
     expect(progress.getByText('Sent')).toBeInTheDocument();
     expect(progress.getByText('Queued')).toBeInTheDocument();
-    expect(screen.getByText('0 of 2 done. This page reads them again every few seconds.')).toBeInTheDocument();
-    expect(screen.getByText(CHEQUEBOOK_READ_AGAIN_NOTE)).toBeInTheDocument();
+    expect(dialog.getByText('0 of 2 done. This page reads them again every few seconds.')).toBeInTheDocument();
+    expect(dialog.getByText(CHEQUEBOOK_READ_AGAIN_NOTE)).toBeInTheDocument();
 
-    // A new chequebook bulk waits for this one, and the target stays.
-    expect(screen.getByRole('textbox', { name: 'Target' })).toHaveValue('2');
-    tick('stage-1-uploader');
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
-    expect(screen.getByText(WAIT_FOR_CHEQUEBOOKS)).toBeInTheDocument();
-
-    const views = viewsOf(fetchMock);
     confirmed = true;
     await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS));
-    expect(await screen.findByText('Done: all 2 chequebook operations are confirmed.')).toBeInTheDocument();
+    expect(await dialog.findByText('Done: all 2 chequebook operations are confirmed.')).toBeInTheDocument();
+    expect(dialog.getByText(RUN_DONE)).toBeInTheDocument();
     expect(progress.getByRole('link', { name: /0xabababab/ })).toHaveAttribute('href', `${EXPLORER_TX_URL}${TX_HASH}`);
-    // Settled, so the view is read again and a new chequebook bulk may go.
-    await waitFor(() => expect(viewsOf(fetchMock)).toBeGreaterThan(views));
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
-    expect(screen.queryByText(WAIT_FOR_CHEQUEBOOKS)).not.toBeInTheDocument();
-
     const ended = pollsOf(fetchMock);
     await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS * 3));
     expect(pollsOf(fetchMock)).toBe(ended);
+
+    // Closed, the wizard has the tab read its view again, which shows no bulk open; the target stays.
+    const views = viewsOf(fetchMock);
+    fireEvent.click(dialog.getByRole('button', { name: 'close the dialog' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(viewsOf(fetchMock)).toBeGreaterThan(views));
+    expect(screen.getByRole('textbox', { name: 'Target' })).toHaveValue('2');
+    tick('stage-1-uploader');
+    expect(startWizard()).toBeEnabled();
+    expect(screen.queryByText(WAIT_FOR_CHEQUEBOOKS)).not.toBeInTheDocument();
   });
 
-  it('follows the moves the API journalled, which may be less than the dialog listed', async () => {
+  it('follows the moves the API journalled, which may be less than the confirm step listed', async () => {
     // Since the page read them, the uploader's chequebook grew and the rung's drew down: each moves less than listed.
     const journalled = [
       makeChequebookItem({ amountPlur: xbzz('0.25') }),
@@ -741,7 +713,7 @@ describe('applying', () => {
     tick('stage-1-uploader');
     tick('rung-720p');
 
-    const dialog = await openDialog('Bring 2 chequebooks to 2 xBZZ?');
+    const dialog = await openRun('Bring 2 chequebooks to 2 xBZZ?');
     const asked = within(dialog.getByRole('table', { name: 'Chequebook operations to ask for' }));
     expect(asked.getByText('deposit +0.5 xBZZ')).toBeInTheDocument();
     expect(asked.getByText(`withdraw ${MINUS}1.2500000000000001 xBZZ`)).toBeInTheDocument();
@@ -754,7 +726,7 @@ describe('applying', () => {
     expect(progress.queryByText(`withdraw ${MINUS}1.2500000000000001 xBZZ`)).not.toBeInTheDocument();
   });
 
-  it('says in the dialog why it was refused, an earlier bulk still settling in its own words, and reads the view again', async () => {
+  it('says in the wizard why it was refused, an earlier bulk still settling in its own words, and reads the view again', async () => {
     let answer = jsonError(409, { error: 'conflict' });
     const fetchMock = serve(() => makeChequebookView(), [{ path: CHEQUEBOOKS, method: 'POST', respond: () => answer }]);
     await openChequebooks();
@@ -762,11 +734,12 @@ describe('applying', () => {
     typeTarget('2');
     tick('stage-1-uploader');
     const views = viewsOf(fetchMock);
-    const dialog = await openDialog();
-    expect(viewsOf(fetchMock)).toBe(views + 1);
+    const dialog = await openRun();
+    // The wizard reads the view as it opens, and the moves read it again for their confirm step.
+    expect(viewsOf(fetchMock)).toBe(views + 2);
     fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
     expect(await dialog.findByText(EARLIER_CHEQUEBOOK_OPERATIONS_SETTLING)).toBeInTheDocument();
-    await waitFor(() => expect(viewsOf(fetchMock)).toBe(views + 2));
+    await waitFor(() => expect(viewsOf(fetchMock)).toBe(views + 3));
     await waitFor(() => expect(dialog.getByRole('button', { name: 'Apply' })).toBeEnabled());
 
     const refused =
@@ -777,7 +750,7 @@ describe('applying', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
-  it('reads the view again as the dialog opens, and lists and asks for the moves that reading shows', async () => {
+  it('reads the view again as the wizard opens, and lists and asks for the moves that reading shows', async () => {
     let view = makeChequebookView();
     let held: Promise<void> | null = null;
     const fetchMock = mockFetch([
@@ -801,7 +774,7 @@ describe('applying', () => {
     tick('stage-1-uploader');
     expect(rowOf('Main stage', 'stage-1-uploader').getByText('deposit +0.5 xBZZ')).toBeInTheDocument();
 
-    // The node has paid its peers since the page read it, and the dialog's reading answers only when let go.
+    // The node has paid its peers since the page read it, and the wizard's readings answer only when let go.
     const [uploader, ...rest] = view.stages[0]?.nodes ?? [];
     view = makeChequebookView();
     if (view.stages[0] && uploader) {
@@ -812,12 +785,12 @@ describe('applying', () => {
       letGo = resolve;
     });
     const views = viewsOf(fetchMock);
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(startWizard());
     const dialog = within(await screen.findByRole('dialog'));
     expect(viewsOf(fetchMock)).toBe(views + 1);
-    expect(dialog.getByText(READING_CHEQUEBOOKS_AGAIN)).toBeInTheDocument();
-    expect(dialog.queryByRole('table')).not.toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    // While the reading is on its way, nothing is listed or asked for.
+    expect(dialog.queryByRole('table', { name: 'Chequebook operations to ask for' })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
 
     await act(async () => {
       letGo();
@@ -826,8 +799,7 @@ describe('applying', () => {
     const asked = within(await dialog.findByRole('table', { name: 'Chequebook operations to ask for' }));
     expect(asked.getByText('deposit +0.75 xBZZ')).toBeInTheDocument();
     expect(asked.getByText('1.25 xBZZ')).toBeInTheDocument();
-    expect(dialog.queryByText(READING_CHEQUEBOOKS_AGAIN)).not.toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: 'Apply' })).toBeEnabled();
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Apply' })).toBeEnabled());
 
     fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
     await waitFor(() =>
@@ -838,7 +810,7 @@ describe('applying', () => {
     );
   });
 
-  it('asks for nothing while the view cannot be read again, and says why in the dialog', async () => {
+  it('asks for nothing while the view cannot be read again, and the wizard says why', async () => {
     let failing = false;
     const fetchMock = serve(
       () => (failing ? jsonError(404, { error: 'not_found' }) : makeChequebookView()),
@@ -855,13 +827,12 @@ describe('applying', () => {
     tick('stage-1-uploader');
 
     failing = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Bring 1 chequebook to 2 xBZZ?' }));
+    fireEvent.click(startWizard());
+    const dialog = within(await screen.findByRole('dialog'));
 
-    expect(await dialog.findByText(readChequebooksAgainFailed('Not found.'))).toBeInTheDocument();
-    expect(dialog.queryByRole('table')).not.toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
-    fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+    expect(await dialog.findByText('Not found.')).toBeInTheDocument();
+    expect(dialog.queryByRole('table', { name: 'Chequebook operations to ask for' })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url, init]) => String(url) === CHEQUEBOOKS && init?.method === 'POST')).toBe(
       false,
     );
@@ -919,7 +890,7 @@ describe('the selection, while the page stays open', () => {
     expect(rowOf('Main stage', 'rung-720p').getByText(CHEQUEBOOK_UNREAD_TEXT)).toBeInTheDocument();
     expect(summary('To apply: 1 deposit, +0.500 xBZZ; 0 withdrawals.')).toBeInTheDocument();
 
-    const dialog = await openDialog('Bring 1 chequebook to 2 xBZZ?');
+    const dialog = await openRun('Bring 1 chequebook to 2 xBZZ?');
     fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
     await waitFor(() =>
       expect(bodyOf(fetchMock, CHEQUEBOOKS)).toEqual({
@@ -951,14 +922,14 @@ describe('a chequebook bulk still open', () => {
     );
     typeTarget('2');
     tick('stage-1-uploader');
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(startWizard()).toBeDisabled();
     expect(screen.getByText(WAIT_FOR_CHEQUEBOOKS)).toBeInTheDocument();
 
     item = { ...item, state: 'confirmed', settled: true };
     open = null;
     await act(() => vi.advanceTimersByTimeAsync(BULK_POLL_MS));
     expect(await screen.findByText('Done: the chequebook operation is confirmed.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled());
+    await waitFor(() => expect(startWizard()).toBeEnabled());
   });
 
   it('says of an operation not known yet that a new one waits, and of one settled so, to check the chequebook', async () => {
@@ -995,9 +966,7 @@ describe('a chequebook bulk still open', () => {
 /** The Chequebooks tab alone, its selection kept as the Funding page keeps it, and what it asks of the wizard spied on. */
 function ChequebooksAlone({ onWizard }: { onWizard: (request: FundingWizardRequest) => void }) {
   const [selection, setSelection] = useState<ChequebookSelection>(FIRST_CHEQUEBOOK_SELECTION);
-  return (
-    <ChequebooksTab selection={selection} onSelection={setSelection} onFund={() => undefined} onWizard={onWizard} />
-  );
+  return <ChequebooksTab selection={selection} onSelection={setSelection} onWizard={onWizard} />;
 }
 
 async function openChequebooksAlone() {
@@ -1008,12 +977,25 @@ async function openChequebooksAlone() {
 }
 
 describe('the funding wizard, from the Chequebooks tab', () => {
-  it('opens from Apply while funding is all that is missing, with exactly what the deposit lacks', async () => {
+  it('opens with nothing to fund while nothing is missing, and the tab draws no dialog of its own', async () => {
+    serve(() => makeChequebookView());
+    const onWizard = await openChequebooksAlone();
+    typeTarget('2');
+    tick('stage-1-uploader');
+    fireEvent.click(startWizard());
+
+    expect(onWizard).toHaveBeenCalledTimes(1);
+    expect(onWizard.mock.calls[0]?.[0].action).toBe('Apply');
+    expect(onWizard.mock.calls[0]?.[0].needs.size).toBe(0);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('opens from Start Wizard while funding is all that is missing, with exactly what the deposit lacks', async () => {
     serve(() => makeChequebookView());
     const onWizard = await openChequebooksAlone();
     typeTarget('7.0004');
     tick('stage-1-uploader');
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(startWizard());
 
     expect(onWizard).toHaveBeenCalledTimes(1);
     const request = onWizard.mock.calls[0]?.[0];
@@ -1039,7 +1021,7 @@ describe('the funding wizard, from the Chequebooks tab', () => {
     const onWizard = await openChequebooksAlone();
     typeTarget('7.0004');
     tick('stage-1-uploader');
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(startWizard());
     const request = onWizard.mock.calls[0]![0];
 
     // The node now holds what the deposit needs; the wizard draws the moves as it reads them afresh.
@@ -1066,7 +1048,7 @@ describe('the funding wizard, from the Chequebooks tab', () => {
     const onWizard = await openChequebooksAlone();
     typeTarget('7.0004');
     tick('stage-1-uploader');
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(startWizard());
     const request = onWizard.mock.calls[0]![0];
 
     cleanup();
@@ -1082,7 +1064,7 @@ describe('the funding wizard, from the Chequebooks tab', () => {
     tick('stage-1-uploader');
 
     expect(screen.getByText(TARGET_EMPTY_PROBLEM)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+    expect(startWizard()).toBeDisabled();
     expect(onWizard).not.toHaveBeenCalled();
   });
 });
