@@ -39,26 +39,55 @@ choice makes pay. It then fixes each node's target from its own reading of the n
 - **Five runs at once.** At most five runs are open, for the whole admin. A sixth Start Wizard is
   refused with "All five funding runs are in use. Wait for one to finish, then start the wizard
   again." A finished run holds no place.
-- **Each node, batch and chequebook in one run.** An open run holds every node it funds or that
-  pays, every batch it tops up or dilutes, and every chequebook it moves. An archive stamp's run
-  holds the catalogue node, which pays for the stamp. Start Wizard on anything an open run holds
-  opens that run's wizard. A finished run holds nothing.
+- **A run holds what its operation acts on.** Start Wizard on anything an open run holds opens that
+  run's wizard. A finished run holds nothing.
 - **With nothing to fund** the run starts at Run.
+
+| The run                              | Holds                                                       |
+| ------------------------------------ | ----------------------------------------------------------- |
+| A top-up or a dilution               | Each ticked batch                                           |
+| Chequebook moves                     | Each ticked chequebook                                      |
+| Buy new                              | The row it buys for, as a purchase under way holds that row |
+| The archive panel's new stamp        | The archive it is for                                       |
+| Buy archive stamp, on the Stamps tab | Nothing                                                     |
+
+A run holds no node. A top-up, chequebook moves and a purchase on one node run side by side, and
+several runs fund one node at once.
+
+## Runs that fund one node
+
+A node's wallet is one wallet, and every operation of that node pays from it. Each run counts what
+its own operation needs, at its own reading of the node:
+
+- **The need and the target are the run's own.** The target is what the node held when the admin
+  fixed the need, plus what the run sends: the xBZZ this run's operation needs the node to hold.
+  What another run sends the node, or pays from its wallet, is no part of it.
+- **The first send takes the whole need.** A run sends what its own operation needs, whatever
+  another run's send brought the node meanwhile, so two runs that fund one node send it both needs.
+- **Arrival is read once.** The read that first finds every node of a run holding its target
+  records that the funds arrived. From then the run is at Run for good, whatever another run's
+  operation pays from the same wallet after.
+- **The Run step decides at the price read afresh.** A node that another operation paid down shows
+  as short there, and the run takes its needs anew and sends the difference alone.
+- **A send that never shows whole.** When another operation pays from the wallet before a run's
+  funds were read arrived, the node stays under the run's target. After 2 minutes the arrival is
+  slow, and Send what is still missing sends the difference.
 
 ## Where a run stands
 
 A run stores its state and no step. Each time it is read, the admin works out where it stands from
 three live readings: the state of its send, the nodes' balances against their targets, and the
-progress of its operation's record. It takes the first line that holds:
+progress of its operation's record. Beside them it keeps one mark, that its funds were once read
+arrived. It takes the first line that holds:
 
-| The reading                                                     | Step          | The wizard shows                                       |
-| --------------------------------------------------------------- | ------------- | ------------------------------------------------------ |
-| The run has finished, or its operation is at its end            | Done          | The results, and whether it is done or failed          |
-| The operation's record exists                                   | Run           | The operation's progress                               |
-| A send of the run has a transfer that is still on its way       | Send          | The transfers                                          |
-| Every node holds its target, or the run had nothing to fund     | Run           | The operation's confirm step, at the price read afresh |
-| A send was made and has settled, and a node is under its target | Arrival       | The transfers and what is still missing                |
-| A node is under its target, and no send was made for it         | What's needed | Each node and what it is sent                          |
+| The reading                                                                               | Step          | The wizard shows                                       |
+| ----------------------------------------------------------------------------------------- | ------------- | ------------------------------------------------------ |
+| The run has finished, or its operation is at its end                                      | Done          | The results, and whether it is done or failed          |
+| The operation's record exists                                                             | Run           | The operation's progress                               |
+| A send of the run has a transfer that is still on its way                                 | Send          | The transfers                                          |
+| Every node held its target at this read or an earlier one, or the run had nothing to fund | Run           | The operation's confirm step, at the price read afresh |
+| A send was made and has settled, and a node is under its target                           | Arrival       | The transfers and what is still missing                |
+| A node is under its target, and no send was made for it                                   | What's needed | Each node and what it is sent                          |
 
 - A node the manager cannot read counts as under its target, and no send is offered until it is
   read.
@@ -68,6 +97,8 @@ progress of its operation's record. It takes the first line that holds:
 - A run found at Run with a node short again at the price read afresh takes its needs anew: the
   console says what each node needs now, the admin fixes the targets again from its own reading,
   and the run is at What's needed with the difference.
+- The read that first finds every node holding its target records the arrival, once for the needs
+  as last fixed.
 - The read that finds the operation at its end finishes the run: it writes `done` or `failed`,
   frees the run's place and releases what it held. A run finishes at the first end its record comes
   to. What is done to the record after that, such as Check again on a failed batch purchase, is the
@@ -93,8 +124,12 @@ Runs share the brand wallet and the manager, each of which carries one thing at 
   another send from the brand wallet". Send comes on once that send has settled.
 - **The manager carries one stamp bulk and one chequebook bulk at a time.** While another stamp
   operation is on its way, a stamp run at Run waits and says so, and a chequebook run waits the
-  same way for other chequebook moves. A purchase waits for nothing: one purchase runs on a node at
-  a time, and a node is in one run.
+  same way for other chequebook moves.
+- **The admin buys one archive stamp at a time.** While an archive stamp's purchase is under way,
+  from the Stamps tab or for an archive, another archive stamp's run at Run waits and says so.
+  Several such runs fund the catalogue node meanwhile.
+- **Buy new waits for nothing.** One purchase runs on a node's row at a time, and a row is in one
+  run.
 - **A wait is a step held, never a step queued.** The admin stores no password and no confirm. Once
   the turn is free, a user presses Send or confirms the operation.
 
@@ -103,14 +138,14 @@ They take their turn at the brand wallet and the manager as a run does.
 
 ## The steps a user takes
 
-| Step                  | When it is offered                                                       | What the admin does                                                                                      |
-| --------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| Send                  | At What's needed, and at Arrival once it is slow, while the turn is free | Checks the acting user's own password, then sends each node what it lacks of its target now, as one send |
-| Fix the needs afresh  | At Run, before the operation is asked for                                | Replaces the needs with what the console read, and fixes the targets from its own reading                |
-| Ask for the operation | At Run, while the turn is free                                           | Checks that the request names what the run chose and nothing else, then asks the operation's own service |
-| Cancel                | While nothing has moved: no send made and no operation asked for         | Gives the run up. It leaves the list at once and frees its place and what it held                        |
-| End run               | Once a send was made and has settled, before the operation is asked for  | Ends the run as failed. What was sent stays on the nodes. It frees its place and what it held            |
-| Dismiss               | Once the run has finished, done or failed                                | Takes it off the list, for everyone                                                                      |
+| Step                  | When it is offered                                                       | What the admin does                                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Send                  | At What's needed, and at Arrival once it is slow, while the turn is free | Checks the acting user's own password, then makes one send: each node's need at What's needed, and what each node still lacks of its target at a slow arrival |
+| Fix the needs afresh  | At Run, before the operation is asked for                                | Replaces the needs with what the console read, and fixes the targets from its own reading                                                                     |
+| Ask for the operation | At Run, while the turn is free                                           | Checks that the request names what the run chose and nothing else, then asks the operation's own service                                                      |
+| Cancel                | While nothing has moved: no send made and no operation asked for         | Gives the run up. It leaves the list at once and frees its place and what it held                                                                             |
+| End run               | Once a send was made and has settled, before the operation is asked for  | Ends the run as failed. What was sent stays on the nodes. It frees its place and what it held                                                                 |
+| Dismiss               | Once the run has finished, done or failed                                | Takes it off the list, for everyone                                                                                                                           |
 
 - The operation's request is the one its confirm step built at the price read then. It carries the
   same batches, each once, with the same days or steps; the same target, and the chosen chequebooks
@@ -132,17 +167,17 @@ run without anything being open.
 The indicator opens the list of the runs: the open ones first, oldest first, then the finished ones
 nobody dismissed. Each line shows the run's title, who started it and where it stands:
 
-| Where the run stands                          | The line says                                                    |
-| --------------------------------------------- | ---------------------------------------------------------------- |
-| What's needed                                 | Waits for a send to 2 nodes                                      |
-| What's needed, another send on its way        | Waits for another send from the brand wallet                     |
-| Send                                          | Sending to 2 nodes                                               |
-| Arrival                                       | Waits for the funds to arrive on 1 node                          |
-| Arrival, slow                                 | The funds are slow to arrive on 1 node                           |
-| Run, before the confirm                       | Waits for its confirm                                            |
-| Run, another operation of its kind on its way | Waits for another stamp operation, or for other chequebook moves |
-| Run, the operation under way                  | Under way                                                        |
-| Done                                          | Done, or Failed with the reason                                  |
+| Where the run stands                          | The line says                                                                                          |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| What's needed                                 | Waits for a send to 2 nodes                                                                            |
+| What's needed, another send on its way        | Waits for another send from the brand wallet                                                           |
+| Send                                          | Sending to 2 nodes                                                                                     |
+| Arrival                                       | Waits for the funds to arrive on 1 node                                                                |
+| Arrival, slow                                 | The funds are slow to arrive on 1 node                                                                 |
+| Run, before the confirm                       | Waits for its confirm                                                                                  |
+| Run, another operation of its kind on its way | Waits for another stamp operation, for other chequebook moves, or for another archive stamp's purchase |
+| Run, the operation under way                  | Under way                                                                                              |
+| Done                                          | Done, or Failed with the reason                                                                        |
 
 A line opens the run's wizard, over whichever page is shown. A finished run's line has Dismiss.
 
@@ -173,15 +208,15 @@ admin, and the answer is the run as it stands then.
 Every route is a session route under `/api/funding/runs`, and the writes pass the same-site check.
 The shapes are in the admin's common package, `fundingRun.ts`.
 
-| Route                 | Takes                            | Answers                                                                                                 |
-| --------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `GET /`               |                                  | The runs: the open ones and the finished ones nobody dismissed                                          |
-| `POST /`              | The choice, the title, the needs | 201 and the run; 409 `funding_run_refused` with `limit`, or with `in_run` and the id of the run to open |
-| `GET /:id`            |                                  | The run; 404 `funding_run_not_found`                                                                    |
-| `POST /:id/needs`     | The needs                        | The run                                                                                                 |
-| `POST /:id/send`      | The acting user's password       | 202 and the run; 401 `invalid_credentials`, 429 `too_many_attempts`                                     |
-| `POST /:id/operation` | The operation's own request      | 202 and the run                                                                                         |
-| `POST /:id/actions`   | `cancel`, `end` or `dismiss`     | The runs                                                                                                |
+| Route                 | Takes                            | Answers                                                                                                                  |
+| --------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET /`               |                                  | The runs: the open ones and the finished ones nobody dismissed                                                           |
+| `POST /`              | The choice, the title, the needs | 201 and the run; 409 `funding_run_refused` with `limit`, or with `in_run` and the id of the run that holds what it names |
+| `GET /:id`            |                                  | The run; 404 `funding_run_not_found`                                                                                     |
+| `POST /:id/needs`     | The needs                        | The run                                                                                                                  |
+| `POST /:id/send`      | The acting user's password       | 202 and the run; 401 `invalid_credentials`, 429 `too_many_attempts`                                                      |
+| `POST /:id/operation` | The operation's own request      | 202 and the run                                                                                                          |
+| `POST /:id/actions`   | `cancel`, `end` or `dismiss`     | The runs                                                                                                                 |
 
 A step that does not apply where the run stands is refused with 409 `funding_run_refused` and
 `not_now`, one that waits its turn with `turn`, and an operation that names something the run did
@@ -195,7 +230,7 @@ Migration 038 adds three tables:
 - `funding_runs`: one row a run, with the choice, the needs and the state. An open run holds one of
   five slots, each once, so the database keeps open runs to five.
 - `funding_run_holds`: what the open runs hold. Its primary key is the kind and the key of a hold,
-  so the database keeps each node, batch and chequebook to one open run. A run's rows go when it
-  leaves `open`.
+  so the database keeps each batch, chequebook, Buy new row and archive to one open run. A run's
+  rows go when it leaves `open`.
 - `funding_run_events`: what was done to a run, in order, with who did it, and for a send and for
   the operation the id of its record.

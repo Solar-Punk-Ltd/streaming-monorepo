@@ -52,7 +52,7 @@ describe('the paths of a run', () => {
 });
 
 describe('what a run holds', () => {
-  it('is each ticked batch and its node, once', () => {
+  it('is each ticked batch, once, and no node', () => {
     const choice: FundingRunChoice = {
       kind: 'stamps',
       operation: 'topup',
@@ -62,26 +62,56 @@ describe('what a run holds', () => {
         { nodeId: 'n1', batchId: BATCH_B },
       ],
     };
-    assert.deepEqual(fundingRunHolds(choice, 'cat'), [
-      { kind: 'node', key: 'n1' },
+    assert.deepEqual(fundingRunHolds(choice), [
       { kind: 'batch', key: BATCH_A },
       { kind: 'batch', key: BATCH_B },
     ]);
   });
 
-  it('is each chequebook and the node that pays for its move', () => {
-    assert.deepEqual(fundingRunHolds({ kind: 'chequebooks', targetPlur: '10', nodeIds: ['n1'] }, null), [
-      { kind: 'node', key: 'n1' },
+  it('is each ticked chequebook, by its node', () => {
+    assert.deepEqual(fundingRunHolds({ kind: 'chequebooks', targetPlur: '10', nodeIds: ['n1'] }), [
       { kind: 'chequebook', key: 'n1' },
     ]);
   });
 
-  it('is the catalogue node for an archive stamp, which that node pays for', () => {
-    const stamp: FundingRunChoice = { kind: 'archive_stamp', depth: 22, days: 30, label: null };
-    assert.deepEqual(fundingRunHolds(stamp, 'cat'), [{ kind: 'node', key: 'cat' }]);
-    assert.deepEqual(fundingRunHolds({ ...stamp, kind: 'archive_job', jobId: RUN }, 'cat'), [
-      { kind: 'node', key: 'cat' },
-    ]);
+  it('is the row Buy new buys for, and the archive whose stamp is bought', () => {
+    const buy: FundingRunChoice = {
+      kind: 'batch_purchase',
+      purpose: 'rung',
+      nodeId: 'n1',
+      depth: 22,
+      immutable: false,
+      days: 30,
+    };
+    assert.deepEqual(fundingRunHolds(buy), [{ kind: 'row', key: 'n1' }]);
+    const job: FundingRunChoice = { kind: 'archive_job', jobId: RUN, depth: 22, days: 30, label: null };
+    assert.deepEqual(fundingRunHolds(job), [{ kind: 'archive_job', key: RUN }]);
+  });
+
+  it('is nothing for an archive stamp bought on the Stamps tab, so several are funded at once', () => {
+    assert.deepEqual(fundingRunHolds({ kind: 'archive_stamp', depth: 22, days: 30, label: null }), []);
+  });
+
+  it('lets a top-up, a chequebook move and a purchase on one node run side by side', () => {
+    const topUp = fundingRunHolds({
+      kind: 'stamps',
+      operation: 'topup',
+      days: 30,
+      batches: [{ nodeId: 'n1', batchId: BATCH_A }],
+    });
+    const cheque = fundingRunHolds({ kind: 'chequebooks', targetPlur: '10', nodeIds: ['n1'] });
+    const buy = fundingRunHolds({
+      kind: 'batch_purchase',
+      purpose: 'rung',
+      nodeId: 'n1',
+      depth: 22,
+      immutable: false,
+      days: 30,
+    });
+    const open = [{ id: 'top-up', state: 'open' as const, holds: topUp }];
+    assert.equal(runHolding(open, cheque), null);
+    assert.equal(runHolding(open, buy), null);
+    assert.equal(runHolding(open, topUp)?.id, 'top-up');
   });
 
   it('finds the open run that holds a batch, and no finished one', () => {
@@ -90,7 +120,7 @@ describe('what a run holds', () => {
     const done = { id: 'done', state: 'done' as const, holds };
     assert.equal(runHolding([done, open], holds)?.id, 'open');
     assert.equal(runHolding([done], holds), null);
-    assert.equal(runHolding([open], [{ kind: 'node', key: BATCH_A }]), null);
+    assert.equal(runHolding([open], [{ kind: 'row', key: BATCH_A }]), null);
   });
 });
 
@@ -156,12 +186,44 @@ describe('what the nodes need and are to hold', () => {
   });
 });
 
+describe('two runs that fund one node', () => {
+  // The node holds nothing. Run A tops a batch up for 10 xBZZ, run B buys a stamp for 20, each with its margin.
+  const needA = { nodeId: 'n1', fundPlur: (11n * XBZZ).toString(), noGas: false };
+  const needB = { nodeId: 'n1', fundPlur: (22n * XBZZ).toString(), noGas: false };
+
+  it('each count their own operation, at their own reading', () => {
+    const [a] = fundingRunNeeds([node('n1', 0n, 1n)], [needA]);
+    const [b] = fundingRunNeeds([node('n1', 0n, 1n)], [needB]);
+    assert.equal(a?.targetXbzzPlur, (11n * XBZZ).toString());
+    assert.equal(b?.targetXbzzPlur, (22n * XBZZ).toString());
+  });
+
+  it("send their whole need at the first send, whatever the other's send brought the node", () => {
+    const needs = fundingRunNeeds([node('n1', 0n, 1n)], [needB]);
+    // A's 11 xBZZ arrived before B sends: B's first send is still its own 22.
+    assert.deepEqual(fundingRunTransfers(needs), [{ nodeId: 'n1', kind: 'xbzz', amount: (22n * XBZZ).toString() }]);
+    assert.deepEqual(fundingRunArrival([node('n1', 33n * XBZZ, 1n)], needs), { missing: [], unread: false });
+  });
+
+  it('read the other paying from the wallet as something missing, which a further send makes up', () => {
+    // B fixed its needs with A's 11 xBZZ on the node: it sends 11 to reach 22, then A's top-up pays 10.
+    const needs = fundingRunNeeds([node('n1', 11n * XBZZ, 1n)], [{ ...needB, fundPlur: (11n * XBZZ).toString() }]);
+    assert.equal(needs[0]?.targetXbzzPlur, (22n * XBZZ).toString());
+    const arrival = fundingRunArrival([node('n1', 12n * XBZZ, 1n)], needs);
+    assert.deepEqual(arrival.missing, [{ nodeId: 'n1', fundPlur: (10n * XBZZ).toString(), noGas: false }]);
+    assert.deepEqual(fundingRunTransfers(arrival.missing), [
+      { nodeId: 'n1', kind: 'xbzz', amount: (10n * XBZZ).toString() },
+    ]);
+  });
+});
+
 describe('where a run stands', () => {
   const NOW = 1_800_000_000_000;
   const fresh: FundingRunFacts = {
     state: 'open',
     sent: false,
     send: null,
+    arrived: false,
     missing: 0,
     unread: false,
     operation: 'none',
@@ -229,6 +291,19 @@ describe('where a run stands', () => {
       slow: false,
       actions: ['operation', 'needs', 'end'],
     });
+  });
+
+  it('stays at Run once its funds were read arrived, when another run then pays from the same wallet', () => {
+    const settled = { settled: true, settledAt: NOW - 60_000 };
+    const paidDown = standing({ sent: true, send: settled, arrived: true, missing: 1 });
+    assert.deepEqual(paidDown, {
+      step: 'confirm',
+      waitingFor: null,
+      slow: false,
+      actions: ['operation', 'needs', 'end'],
+    });
+    assert.equal(standing({ sent: true, send: settled, arrived: false, missing: 1 }).step, 'arriving');
+    assert.equal(standing({ arrived: true, missing: 1, unread: true }).step, 'confirm');
   });
 
   it("is back at What's needed once the needs were fixed afresh after a send", () => {

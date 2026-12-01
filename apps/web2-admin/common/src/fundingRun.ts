@@ -13,7 +13,7 @@
  *   nobody dismissed yet.
  * - `POST {@link FUNDING_RUNS_PATH}` takes {@link FundingRunStartRequest} and answers 201 {@link FundingRun}, or 409
  *   {@link FundingRunRefusedAnswer}: `limit` when {@link FUNDING_RUNS_MAX} runs are open, and `in_run`, with the id of
- *   the run to open, when a node, a batch or a chequebook it names is in an open run.
+ *   the run to open, when an open run holds a batch, a chequebook, a Buy new row or an archive it names.
  * - `GET fundingRunPath(id)` answers {@link FundingRun}; 404 `funding_run_not_found`.
  * - `POST fundingRunNeedsPath(id)` takes {@link FundingRunNeedsRequest} and answers {@link FundingRun}.
  * - `POST fundingRunSendPath(id)` takes {@link FundingRunSendRequest}, the acting user's own password, and answers 202
@@ -124,44 +124,42 @@ export type FundingRunChoice =
   | { kind: 'archive_job'; jobId: string; depth: number; days: number; label: string | null };
 
 /**
- * What an open run holds, so that no other open run takes it: each node it funds or that pays, each batch it tops up
- * or dilutes, and each chequebook it moves, named by its node. A finished run holds nothing.
+ * What an open run holds, so that no other open run takes it: what its operation acts on, and nothing else.
+ * - `batch`: each batch it tops up or dilutes.
+ * - `chequebook`: each chequebook it moves, named by its node.
+ * - `row`: the row Buy new buys for, named by its node, as a purchase under way holds that row.
+ * - `archive_job`: the archive whose stamp it buys.
+ *
+ * A run holds no node: several runs fund one node and pay from its wallet, each for its own operation. An archive stamp
+ * bought on the Stamps tab holds nothing. A finished run holds nothing.
  */
-export const FUNDING_RUN_HOLD_KINDS = ['node', 'batch', 'chequebook'] as const;
+export const FUNDING_RUN_HOLD_KINDS = ['batch', 'chequebook', 'row', 'archive_job'] as const;
 export type FundingRunHoldKind = (typeof FUNDING_RUN_HOLD_KINDS)[number];
 
 export interface FundingRunHold {
   kind: FundingRunHoldKind;
-  /** A node's id for `node` and `chequebook`, a batch's id for `batch`. */
+  /** A batch's id for `batch`, a node's id for `chequebook` and `row`, an archive's id for `archive_job`. */
   key: string;
 }
 
-/**
- * What a run of `choice` holds. `catalogueNodeId` is the catalogue node as the admin reads it when the run starts: it
- * pays for an archive stamp, so both archive kinds hold it. Each hold is named once.
- */
-export function fundingRunHolds(choice: FundingRunChoice, catalogueNodeId: string | null): FundingRunHold[] {
+/** What a run of `choice` holds, each hold named once. */
+export function fundingRunHolds(choice: FundingRunChoice): FundingRunHold[] {
   const holds = new Map<string, FundingRunHold>();
   const hold = (kind: FundingRunHoldKind, key: string) => holds.set(`${kind}:${key}`, { kind, key });
   switch (choice.kind) {
     case 'stamps':
-      for (const batch of choice.batches) {
-        hold('node', batch.nodeId);
-        hold('batch', batch.batchId);
-      }
+      for (const batch of choice.batches) hold('batch', batch.batchId);
       break;
     case 'chequebooks':
-      for (const nodeId of choice.nodeIds) {
-        hold('node', nodeId);
-        hold('chequebook', nodeId);
-      }
+      for (const nodeId of choice.nodeIds) hold('chequebook', nodeId);
       break;
     case 'batch_purchase':
-      hold('node', choice.nodeId);
+      hold('row', choice.nodeId);
+      break;
+    case 'archive_job':
+      hold('archive_job', choice.jobId);
       break;
     case 'archive_stamp':
-    case 'archive_job':
-      if (catalogueNodeId !== null) hold('node', catalogueNodeId);
       break;
   }
   return [...holds.values()];
@@ -189,12 +187,16 @@ export interface FundingRunNeedRequest {
   noGas: boolean;
 }
 
-/** A node's need as the run holds it, with the target the admin fixed from its own reading of the node. */
+/**
+ * A node's need as the run holds it, with the target the admin fixed from its own reading of the node. A need and its
+ * target count this run's operation alone, at this run's own reading: what another run sends the same node, or pays
+ * from its wallet, is no part of them.
+ */
 export interface FundingRunNeed extends FundingRunNeedRequest {
   /** The node's label when the need was fixed. */
   nodeLabel: string;
   /**
-   * The xBZZ the node is to hold once its send has arrived, in PLUR: what it held when the need was fixed plus
+   * The xBZZ this run's operation needs the node to hold, in PLUR: what the node held when the need was fixed plus
    * `fundPlur`. Null when no xBZZ is asked for.
    */
   targetXbzzPlur: string | null;
@@ -277,7 +279,12 @@ export function fundingRunArrival(
   return { missing, unread };
 }
 
-/** The transfers of a run's send: the xBZZ each node still lacks, and {@link NODE_GAS_FUND_WEI} of xDAI for the gas. */
+/**
+ * The transfers of a run's send: to each node its xBZZ, and {@link NODE_GAS_FUND_WEI} of xDAI for the gas. The first
+ * send after the needs were fixed takes the needs themselves, so a run sends what its own operation needs whatever
+ * another run sent the node meanwhile. A further send, once an arrival is slow, takes what is still missing
+ * ({@link fundingRunArrival}), the difference alone.
+ */
 export function fundingRunTransfers(missing: readonly FundingRunNeedRequest[]): FundingTransferItemRequest[] {
   return missing.flatMap((need) => [
     ...(need.noGas ? [{ nodeId: need.nodeId, kind: 'xdai' as const, amount: NODE_GAS_FUND_WEI }] : []),
@@ -311,8 +318,9 @@ export type FundingRunStep = (typeof FUNDING_RUN_STEPS)[number];
 /**
  * Whose turn a run waits for, or null:
  * - `send`: another send from the brand wallet is on its way, so this run's send waits.
- * - `operation`: another stamp operation is on its way for a `stamps` run, or other chequebook moves for a
- *   `chequebooks` run, so this run's operation waits.
+ * - `operation`: another operation of the run's kind is on its way, so this run's operation waits: another stamp
+ *   operation for a `stamps` run, other chequebook moves for a `chequebooks` run, another archive stamp's purchase for
+ *   an `archive_stamp` and an `archive_job` run.
  */
 export type FundingRunWait = 'send' | 'operation';
 
@@ -342,6 +350,11 @@ export interface FundingRunFacts {
    * the last one did, in ms.
    */
   send: { settled: boolean; settledAt: number | null } | null;
+  /**
+   * Whether the nodes were once read holding their targets since the needs were last fixed: the run's `arrived` event.
+   * From then the run is at Run for good, whatever another run's operation pays from the same wallets after.
+   */
+  arrived: boolean;
   /** How many nodes lack their target now ({@link fundingRunArrival}). */
   missing: number;
   /** Whether a node could not be read. */
@@ -350,7 +363,10 @@ export interface FundingRunFacts {
   operation: FundingRunProgress;
   /** Whether a send from the brand wallet that is not this run's holds up a new one. */
   otherSend: boolean;
-  /** Whether a stamp bulk, for a `stamps` run, or a chequebook bulk, for a `chequebooks` run, holds up a new one. */
+  /**
+   * Whether another operation of the run's kind holds up a new one: a stamp bulk for a `stamps` run, a chequebook bulk
+   * for a `chequebooks` run, an archive stamp's purchase under way for an `archive_stamp` and an `archive_job` run.
+   */
   otherOperation: boolean;
   /** The admin's clock, in ms. */
   now: number;
@@ -372,7 +388,10 @@ export interface FundingRunStanding {
  *    and takes nothing: the read that finds it so finishes it.
  * 2. An operation that exists puts the run at `running`.
  * 3. A send of the run that has not settled puts it at `sending`.
- * 4. With nothing missing and every node read, it is at `confirm`, whether or not a send was made.
+ * 4. Once the nodes were read holding their targets, now or at an earlier read (`arrived`), it is at `confirm`,
+ *    whether or not a send was made. The read that first finds them so records it, so the run stays at `confirm` when
+ *    another run's operation pays from the same wallet after; the confirm step's own fresh reading then says what the
+ *    node lacks, and `needs` fixes it.
  * 5. With a settled send and something missing, it is at `arriving`, and `slow` after two minutes.
  * 6. Otherwise it is at `needs`.
  *
@@ -391,7 +410,7 @@ export function fundingRunStanding(facts: FundingRunFacts): FundingRunStanding {
   }
 
   const leave: FundingRunAction = facts.sent ? 'end' : 'cancel';
-  if (facts.missing === 0 && !facts.unread) {
+  if (facts.arrived || (facts.missing === 0 && !facts.unread)) {
     return {
       step: 'confirm',
       waitingFor: facts.otherOperation ? 'operation' : null,
@@ -479,12 +498,15 @@ export interface FundingRunOperation {
  * What was done to a run, by whom:
  * - `started`, `needs`, `sent`, `asked`, `cancelled`, `ended`, `dismissed`: a user's step, as {@link FundingRunAction}
  *   names them.
+ * - `arrived`: the read that first found every node holding its target, since the needs were last fixed. It has no
+ *   user.
  * - `finished`: the read that found the operation at its end. It has no user.
  */
 export const FUNDING_RUN_EVENT_KINDS = [
   'started',
   'needs',
   'sent',
+  'arrived',
   'asked',
   'cancelled',
   'ended',
@@ -495,7 +517,7 @@ export type FundingRunEventKind = (typeof FUNDING_RUN_EVENT_KINDS)[number];
 
 export interface FundingRunEvent {
   kind: FundingRunEventKind;
-  /** The user, as the audit log names them, or null for `finished`. */
+  /** The user, as the audit log names them, or null for `arrived` and `finished`. */
   by: string | null;
   at: string;
 }
@@ -587,7 +609,8 @@ export interface FundingRunActionRequest {
 /**
  * Why a run refuses:
  * - `limit`: {@link FUNDING_RUNS_MAX} runs are open.
- * - `in_run`: a node, a batch or a chequebook the start names is in an open run, whose id the answer carries.
+ * - `in_run`: an open run holds a batch, a chequebook, a Buy new row or an archive the start names, and the answer
+ *   carries that run's id.
  * - `unknown`: the start names a node or a batch the manager does not list, or a need names a node the choice does
  *   not make pay.
  * - `not_chosen`: the operation's request names something the run did not choose.

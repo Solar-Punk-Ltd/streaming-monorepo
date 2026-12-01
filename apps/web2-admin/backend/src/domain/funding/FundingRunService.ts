@@ -37,7 +37,10 @@ export const FUNDING_RUNS_READ_MS = 5_000;
 
 /** What the routes ask of the run service. A refusal is a `FundingRunRefusedError`, an unknown id a `FundingRunNotFoundError`. */
 export interface FundingRuns {
-  /** `GET /api/funding/runs`. A run whose operation is found at its end is finished by this read. */
+  /**
+   * `GET /api/funding/runs`. A run whose nodes are first found holding their targets is marked arrived by this read,
+   * and one whose operation is found at its end is finished by it.
+   */
   list(viewer: OperatorActor): Promise<FundingRunsResponse>;
 
   /** `GET /api/funding/runs/:id`. */
@@ -46,7 +49,8 @@ export interface FundingRuns {
   /**
    * `POST /api/funding/runs`. It reads the open runs first, so one that just finished frees its place and what it
    * held, checks that the choice names only nodes and batches the manager lists and that each need names a node the
-   * choice makes pay, fixes each node's target from its own reading, and writes the run.
+   * choice makes pay, fixes each node's target from its own reading, and writes the run with what it holds,
+   * `fundingRunHolds`.
    */
   start(actor: OperatorActor, request: FundingRunStartRequest): Promise<FundingRun>;
 
@@ -54,8 +58,9 @@ export interface FundingRuns {
   needs(actor: OperatorActor, runId: string, request: FundingRunNeedsRequest): Promise<FundingRun>;
 
   /**
-   * `POST /api/funding/runs/:id/send`, once the route checked the acting user's password: sends what the nodes lack of
-   * their targets now, `fundingRunTransfers`, as one send of the brand wallet under a bulk id the run named first.
+   * `POST /api/funding/runs/:id/send`, once the route checked the acting user's password: one send of the brand
+   * wallet, `fundingRunTransfers`, under a bulk id the run named first. The first send since the needs were fixed
+   * takes the needs themselves; a further one, at a slow arrival, what the nodes still lack of their targets.
    */
   send(actor: OperatorActor, runId: string): Promise<FundingRun>;
 
@@ -89,6 +94,11 @@ export interface FundingRunReadings {
   chequebookBulk(bulkId: string): Promise<FundingChequebookItem[] | null>;
   batchPurchase(purchaseId: string): Promise<BatchPurchase | null>;
   archivePurchase(purchaseId: string): Promise<ArchiveStampPurchase | null>;
+  /**
+   * Whether an archive stamp's purchase is under way, a Stamps tab's or an archive's: the archive service buys one at
+   * a time, so another archive stamp's run waits its turn at Run.
+   */
+  archivePurchaseUnderWay(): Promise<boolean>;
 }
 
 /**

@@ -48,7 +48,7 @@ export interface FundingRunEventRow {
   /** The send's bulk id for `sent`, the operation's record id for `asked`, null otherwise. */
   recordId: string | null;
   byUserId: string | null;
-  /** The operator's username at the time, or null for `finished`. */
+  /** The operator's username at the time, or null for `arrived` and `finished`. */
   by: string | null;
   at: Date;
 }
@@ -101,6 +101,13 @@ export interface FundingRunStore {
 
   /** Takes back the event a refusal left behind: a send or an operation refused before anything was journalled. */
   dropEvent(runId: string, seq: number): Promise<void>;
+
+  /**
+   * Appends `arrived` to an open run that has none since its latest `started` or `needs`: the read that first finds
+   * every node holding its target records it. False, with nothing written, for a run that has one or is not open, so
+   * two reads that find the same arrival record it once.
+   */
+  markArrived(runId: string): Promise<boolean>;
 
   /**
    * Takes an open run to `done` or `failed`, frees its slot, deletes its holds and appends `finished`, or `ended` with
