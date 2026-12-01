@@ -572,13 +572,15 @@ export class FundingService {
 
   /**
    * `POST /api/funding/stamp-operations`, behind the page's confirm dialog and no password: the stamp service's
-   * request, which tops up or dilutes the nodes' batches, each paid from its node's own wallet.
+   * request, which tops up or dilutes the nodes' batches, each paid from its node's own wallet. `bulkId` is the id the
+   * caller named first, as for {@link FundingStampService.request}.
    */
   stampOperations(
     actor: FundingRequester,
     items: readonly StampOperationItemRequest[],
+    bulkId?: string,
   ): Promise<FundingStampOperationsAnswer> {
-    return this.stamps.request(actor, items);
+    return this.stamps.request(actor, items, bulkId);
   }
 
   /** `GET /api/funding/stamp-operations?bulkId=`: the items of a stamp bulk, refreshed from the manager. */
@@ -589,13 +591,14 @@ export class FundingService {
   /**
    * `POST /api/funding/chequebook-operations`, behind the page's confirm dialog and no password: the chequebook
    * service's request, which brings the nodes' chequebooks to a target, each move paid from or into its node's own
-   * wallet.
+   * wallet. `bulkId` is the id the caller named first, as for {@link FundingChequebookService.request}.
    */
   chequebookOperations(
     actor: OperatorActor,
     request: FundingChequebookOperationsRequest,
+    bulkId?: string,
   ): Promise<FundingChequebookOperationsAnswer> {
-    return this.chequebooks.request(actor, request);
+    return this.chequebooks.request(actor, request, bulkId);
   }
 
   /** `GET /api/funding/chequebook-operations?bulkId=`: the items of a chequebook bulk, refreshed from the manager. */
@@ -610,10 +613,11 @@ export class FundingService {
 
   /**
    * `POST /api/funding/batch-purchases`, behind the page's confirm dialog and no password: the purchase service's
-   * start, which buys a new batch on a node, paid from its own wallet.
+   * start, which buys a new batch on a node, paid from its own wallet. `purchaseId` is the id the caller named first,
+   * as for {@link BatchPurchaseService.start}.
    */
-  startBatchPurchase(actor: OperatorActor, request: BatchPurchaseRequest): Promise<BatchPurchase> {
-    return this.requirePurchases().start(actor, request);
+  startBatchPurchase(actor: OperatorActor, request: BatchPurchaseRequest, purchaseId?: string): Promise<BatchPurchase> {
+    return this.requirePurchases().start(actor, request, purchaseId);
   }
 
   /** `GET /api/funding/batch-purchases/:id`: one purchase, or null for none. */
