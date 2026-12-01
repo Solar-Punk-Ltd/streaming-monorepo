@@ -40,18 +40,28 @@ import {
   NO_FUNDING_RUNS,
   type FundingRunsContextValue,
 } from '../components/funding/fundingRunSeams';
-import { CHOICE_NOT_LISTED, JOB_GONE, WAITS_FOR_STAMPS } from '../components/funding/RunOperations';
+import {
+  CHOICE_NOT_LISTED,
+  JOB_GONE,
+  JOB_NO_LONGER_WAITS,
+  WAITS_FOR_STAMPS,
+} from '../components/funding/RunOperations';
 import { readChequebooksAgainFailed } from '../components/funding/ChequebookDialog';
-import { readAgainFailed } from '../components/funding/StampDialog';
+import { EARLIER_CHEQUEBOOK_OPERATIONS_SETTLING, EARLIER_STAMP_OPERATIONS_SETTLING } from '../api';
+import { DILUTE_NOTE, readAgainFailed, TOP_UP_NOTE } from '../components/funding/StampDialog';
+import { ROW_NO_LONGER_OFFERS } from '../components/funding/WizardRuns';
 import { ApiError } from '../http';
 import {
   BATCH,
   makeArchivePurchase,
   makeArchiveStamps,
+  makeBatch,
+  makeChequebookItem,
   makeChequebookView,
   makeItem,
   makeStampItem,
   makeStampView,
+  POSTAGE,
   WALLET,
   xbzz,
 } from './fundingFixtures';
@@ -60,6 +70,7 @@ import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBac
 const RUN_ID = '5e4d3c2b-1a09-4f8e-9d7c-6b5a4e3d2c1b';
 const BULK = '3c2b1a09-8f7e-4d6c-9b5a-4e3d2c1b0a9f';
 const STAMP_BULK = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const CHEQUEBOOK_BULK = '6b5a4e3d-2c1b-4a09-8f8e-7d6c5b4a3e2d';
 const JOB_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 const TITLE = 'Top up 1 batch';
 const ASKED_AT = '2026-12-01T10:05:00.000Z';
@@ -162,6 +173,10 @@ function serve({
     { path: '/api/archive', respond: () => jsonOk({ archive: archive() }) },
     { path: `/api/funding/transfers/${BULK}`, respond: () => jsonOk({ items: sendOf(true).items }) },
     { path: `/api/funding/stamp-operations/${STAMP_BULK}`, respond: () => jsonOk({ items: [makeStampItem()] }) },
+    {
+      path: `/api/funding/chequebook-operations/${CHEQUEBOOK_BULK}`,
+      respond: () => jsonOk({ items: [makeChequebookItem()] }),
+    },
   ]);
 }
 
@@ -508,7 +523,8 @@ describe('The funding run wizard: each operation at Run', () => {
     await waitFor(() => expect(context.fixNeeds).toHaveBeenCalledTimes(1));
     const [runId, needs] = vi.mocked(context.fixNeeds).mock.calls[0]!;
     expect(runId).toBe(RUN_ID);
-    expect(needs).toEqual([{ nodeId: 'catalogue:bee', fundPlur: expect.any(String), noGas: false }]);
+    // The top-up's cost, 1.30459631616 xBZZ, plus the price margin of 10 %, rounded up to three decimals.
+    expect(needs).toEqual([{ nodeId: 'catalogue:bee', fundPlur: xbzz('1.436'), noGas: false }]);
     expect(wizard.queryByRole('button', { name: 'Top up' })).not.toBeInTheDocument();
     expect(context.ask).not.toHaveBeenCalled();
   });
@@ -706,6 +722,44 @@ describe("The funding run wizard: the archive panel's new stamp", () => {
     expect(context.ask).not.toHaveBeenCalled();
   });
 
+  it("says the archive's price-moved refusal, reads the proposal again, and asks again at the new price", async () => {
+    const moved = 'The price of postage moved: the stamp now costs 10.437 xBZZ. Check it, then confirm again.';
+    let job = makeJob();
+    const fetchMock = serve({ archive: () => job });
+    const ask = vi
+      .fn<FundingRunsContextValue['ask']>()
+      .mockRejectedValueOnce(new ApiError(moved, 'archive_refused', 409))
+      .mockResolvedValueOnce(undefined);
+    const { wizard } = drawWizard(jobRun(), { ask });
+
+    fireEvent.click(await wizard.findByRole('button', { name: 'Buy for 5.218 xBZZ' }));
+    const reads = readsOf(fetchMock, '/api/archive');
+    job = makeJob({
+      proposal: {
+        ...makeJob().proposal!,
+        terms: { ...TERMS, postage: { ...TERMS.postage!, pricePerChunkPerBlockPlur: '48000' } },
+      },
+    });
+    expect(await wizard.findByText(moved)).toBeInTheDocument();
+    fireEvent.click(await wizard.findByRole('button', { name: 'Buy for 10.437 xBZZ' }));
+
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(readsOf(fetchMock, '/api/archive')).toBeGreaterThan(reads);
+    expect(ask.mock.calls[1]![1]).toMatchObject({
+      kind: 'archive_job',
+      request: { depth: 22, days: 30, label: 'Keynotes' },
+    });
+  });
+
+  it('says so, and confirms nothing, once the archive no longer waits for a stamp', async () => {
+    serve({ archive: () => makeJob({ state: 'copying', proposal: null, actions: ['pause', 'cancel'] }) });
+    const { wizard, context } = drawWizard(jobRun());
+
+    expect(await wizard.findByText(JOB_NO_LONGER_WAITS)).toBeInTheDocument();
+    expect(wizard.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
+    expect(context.ask).not.toHaveBeenCalled();
+  });
+
   it('shows the purchase the archive follows, and says an archive that holds no purchase any more', () => {
     serve({ archive: () => null });
     const purchase = makeArchivePurchase({ depth: 22, label: 'Keynotes' });
@@ -813,5 +867,262 @@ describe('The funding run wizard: a view that cannot be read at Run', () => {
     answer = () => buyView();
     fireEvent.click(wizard.getByRole('button', { name: 'Check again' }));
     expect(await wizard.findByRole('heading', { name: 'Buy this batch?' })).toBeInTheDocument();
+  });
+});
+
+/** How many times `path` was read. */
+const readsOf = (fetchMock: ReturnType<typeof mockFetch>, path: string) =>
+  fetchMock.mock.calls.filter(([url, init]) => String(url).split('?')[0] === path && (init?.method ?? 'GET') === 'GET')
+    .length;
+
+/** The stamps view at `pricePerChunkPerBlockPlur`, so a re-read prices anew. */
+const pricedAt = (price: string): View => ({
+  ...makeStampView(),
+  postage: { ...POSTAGE, pricePerChunkPerBlockPlur: price },
+});
+
+describe('The funding run wizard: a stamp run at Run', () => {
+  it('confirms a top-up with each cost and no password, then shows its progress from the run', async () => {
+    serve();
+    const run = atConfirm();
+    const first = drawWizard(run);
+
+    const listed = within(await first.wizard.findByRole('table', { name: 'Top-ups to ask for' }));
+    expect(listed.getByRole('row', { name: /catalogue-node .* 30 days 1\.30459631616 xBZZ/ })).toBeInTheDocument();
+    expect(first.wizard.getByText('In all: 1.30459631616 xBZZ.')).toBeInTheDocument();
+    expect(first.wizard.getByText(TOP_UP_NOTE)).toBeInTheDocument();
+    fireEvent.click(first.wizard.getByRole('button', { name: 'Top up' }));
+    await waitFor(() => expect(first.context.ask).toHaveBeenCalledTimes(1));
+    expect(screen.queryByLabelText('Your password')).not.toBeInTheDocument();
+    first.unmount();
+
+    const record = { kind: 'stamps' as const, bulkId: STAMP_BULK, items: [makeStampItem()] };
+    const { wizard } = drawWizard({ ...run, step: 'running', operation: asked(record), actions: [] });
+    const progress = within(wizard.getByRole('table', { name: 'Stamp operations sent' }));
+    expect(
+      progress.getByRole('row', { name: /catalogue-node .* Top up 30 days, 1\.30459631616 xBZZ Sent/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('confirms a dilution, which costs only gas, with no password', async () => {
+    serve();
+    const { wizard, context } = drawWizard(
+      atConfirm({
+        title: 'Dilute 1 batch',
+        choice: {
+          kind: 'stamps',
+          operation: 'dilute',
+          steps: 1,
+          batches: [{ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }],
+        },
+      }),
+    );
+
+    expect(await wizard.findByRole('heading', { name: 'Dilute 1 batch?' })).toBeInTheDocument();
+    expect(wizard.getByText('Depth 20 to 21')).toBeInTheDocument();
+    expect(wizard.getByText(DILUTE_NOTE)).toBeInTheDocument();
+    fireEvent.click(wizard.getByRole('button', { name: 'Dilute' }));
+    await waitFor(() => expect(context.ask).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(context.ask).mock.calls[0]![1]).toMatchObject({
+      kind: 'stamps',
+      request: { items: [{ kind: 'dilute', nodeId: 'catalogue:bee', batchId: BATCH.catalogue, steps: 1 }] },
+    });
+    expect(screen.queryByLabelText('Your password')).not.toBeInTheDocument();
+  });
+
+  it('reads the view again after a refusal, so the next confirm lists the costs at the price read then', async () => {
+    let view = pricedAt('24000');
+    const fetchMock = serve({ view: () => view });
+    const ask = vi
+      .fn<FundingRunsContextValue['ask']>()
+      .mockRejectedValueOnce(new Error(EARLIER_STAMP_OPERATIONS_SETTLING))
+      .mockResolvedValueOnce(undefined);
+    const { wizard } = drawWizard(atConfirm(), { ask });
+
+    expect(await wizard.findByText('In all: 1.30459631616 xBZZ.')).toBeInTheDocument();
+    const reads = readsOf(fetchMock, '/api/funding');
+    view = pricedAt('48000');
+    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
+
+    expect(await wizard.findByText(EARLIER_STAMP_OPERATIONS_SETTLING)).toBeInTheDocument();
+    expect(await wizard.findByText('In all: 2.60919263232 xBZZ.')).toBeInTheDocument();
+    expect(readsOf(fetchMock, '/api/funding')).toBe(reads + 1);
+    fireEvent.click(wizard.getByRole('button', { name: 'Top up' }));
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(ask.mock.calls[1]![1]).toMatchObject({
+      request: { items: [{ pricePerChunkPerBlockPlur: '48000' }] },
+    });
+  });
+});
+
+describe('The funding run wizard: a chequebook run at Run', () => {
+  it('confirms each move with no password, then shows the moves the API journalled from the run', async () => {
+    serve({ view: () => makeChequebookView() });
+    const run = chequebookRun();
+    const first = drawWizard(run);
+
+    expect(await first.wizard.findByRole('heading', { name: 'Bring 1 chequebook to 2 xBZZ?' })).toBeInTheDocument();
+    const moves = within(first.wizard.getByRole('table', { name: 'Chequebook operations to ask for' }));
+    expect(
+      moves.getByRole('row', { name: /stage-1-uploader deposit \+0\.5\sxBZZ 1\.5 xBZZ 2 xBZZ/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(first.wizard.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(first.context.ask).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(first.context.ask).mock.calls[0]![1]).toMatchObject({
+      kind: 'chequebooks',
+      request: {
+        targetPlur: xbzz('2'),
+        items: [{ nodeId: 'stage-1:bee', availablePlur: xbzz('1.5') }],
+      },
+    });
+    expect(screen.queryByLabelText('Your password')).not.toBeInTheDocument();
+    first.unmount();
+
+    const record = { kind: 'chequebooks' as const, bulkId: CHEQUEBOOK_BULK, items: [makeChequebookItem()] };
+    const { wizard } = drawWizard({ ...run, step: 'running', operation: asked(record), actions: [] });
+    expect(wizard.getByRole('table', { name: 'Chequebook operations sent' })).toBeInTheDocument();
+    expect(wizard.getByText(underWayLine('Apply to 1 chequebook'))).toBeInTheDocument();
+  });
+
+  it('says a refusal in its own words, and reads the view again', async () => {
+    const fetchMock = serve({ view: () => makeChequebookView() });
+    const ask = vi
+      .fn<FundingRunsContextValue['ask']>()
+      .mockRejectedValue(new Error(EARLIER_CHEQUEBOOK_OPERATIONS_SETTLING));
+    const { wizard } = drawWizard(chequebookRun(), { ask });
+
+    fireEvent.click(await wizard.findByRole('button', { name: 'Apply' }));
+    expect(await wizard.findByText(EARLIER_CHEQUEBOOK_OPERATIONS_SETTLING)).toBeInTheDocument();
+    await waitFor(() => expect(readsOf(fetchMock, '/api/funding')).toBe(2));
+  });
+
+  it('fixes the needs afresh with exactly what the deposit lacks once the node is short again', async () => {
+    const base = makeChequebookView();
+    const view: View = {
+      ...base,
+      stages: base.stages.map((stage) => ({
+        ...stage,
+        nodes: stage.nodes.map((node) => (node.nodeId === 'stage-1:bee' ? { ...node, xbzzPlur: xbzz('0.1') } : node)),
+      })),
+    };
+    serve({ view: () => view });
+    const { wizard, context } = drawWizard(chequebookRun());
+
+    await waitFor(() => expect(context.fixNeeds).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(context.fixNeeds).mock.calls[0]).toEqual([
+      RUN_ID,
+      [{ nodeId: 'stage-1:bee', fundPlur: xbzz('0.4'), noGas: false }],
+    ]);
+    expect(wizard.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument();
+    expect(context.ask).not.toHaveBeenCalled();
+  });
+});
+
+describe('The funding run wizard: Buy new at Run', () => {
+  it('says a refusal in the confirm step, reads the view again and prices the batch at the new price', async () => {
+    let view = buyView();
+    const fetchMock = serve({ view: () => view });
+    const ask = vi
+      .fn<FundingRunsContextValue['ask']>()
+      .mockRejectedValueOnce(new Error('The price of postage moved. Check the new cost, then buy again.'))
+      .mockResolvedValueOnce(undefined);
+    const { wizard } = drawWizard(buyNewRun(), { ask });
+
+    fireEvent.click(await wizard.findByRole('button', { name: 'Buy for 1.305 xBZZ' }));
+    view = { ...buyView(), postage: { ...POSTAGE, pricePerChunkPerBlockPlur: '48000' } };
+    expect(
+      await wizard.findByText('The price of postage moved. Check the new cost, then buy again.'),
+    ).toBeInTheDocument();
+    fireEvent.click(await wizard.findByRole('button', { name: 'Buy for 2.609 xBZZ' }));
+
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(readsOf(fetchMock, '/api/funding')).toBe(2);
+    expect(ask.mock.calls[1]![1]).toMatchObject({ kind: 'batch_purchase', request: { costPlur: '26091926323200000' } });
+  });
+
+  it('builds the offer again from the view read after a refusal, so the next ask names the batch the row has now', async () => {
+    const replaced = `0x${'77'.repeat(32)}`;
+    let view = buyView();
+    serve({ view: () => view });
+    const ask = vi
+      .fn<FundingRunsContextValue['ask']>()
+      .mockRejectedValueOnce(new Error('The node has a new batch.'))
+      .mockResolvedValueOnce(undefined);
+    const { wizard } = drawWizard(buyNewRun(), { ask });
+
+    fireEvent.click(await wizard.findByRole('button', { name: /^Buy for/ }));
+    view = buyView(xbzz('100'), makeBatch({ batchId: replaced, usable: false, ttlSeconds: 0 }));
+    expect(await wizard.findByText('The node has a new batch.')).toBeInTheDocument();
+    fireEvent.click(await wizard.findByRole('button', { name: /^Buy for/ }));
+
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(ask.mock.calls[0]![1]).toMatchObject({ request: { replacesBatchId: BATCH.expired } });
+    expect(ask.mock.calls[1]![1]).toMatchObject({ request: { replacesBatchId: replaced } });
+  });
+
+  it('says so, and buys nothing, once the row offers Buy new no more', async () => {
+    serve({ view: () => buyView(xbzz('100'), makeBatch({ batchId: BATCH.expired })) });
+    const { wizard, context } = drawWizard(buyNewRun());
+
+    expect(await wizard.findByText(ROW_NO_LONGER_OFFERS)).toBeInTheDocument();
+    expect(wizard.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
+    expect(context.ask).not.toHaveBeenCalled();
+  });
+
+  it('fixes the needs afresh with what the batch needs at the fresh price once the node is short again', async () => {
+    serve({ view: () => buyView('0') });
+    const { wizard, context } = drawWizard(buyNewRun());
+
+    await waitFor(() => expect(context.fixNeeds).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(context.fixNeeds).mock.calls[0]).toEqual([
+      RUN_ID,
+      [{ nodeId: 'stage-1:720p', fundPlur: xbzz('1.436'), noGas: false }],
+    ]);
+    expect(wizard.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('The funding run wizard: an archive stamp at Run', () => {
+  const stampRun = () =>
+    atConfirm({
+      kind: 'archive_stamp',
+      title: 'Buy an archive stamp',
+      choice: { kind: 'archive_stamp', depth: 20, days: 30, label: 'Spring' },
+      holds: [],
+    });
+
+  it('says a refusal, reads the stamps again and prices the stamp at the terms read then', async () => {
+    let stamps = makeArchiveStamps();
+    const fetchMock = serve({ stamps: () => stamps });
+    const ask = vi
+      .fn<FundingRunsContextValue['ask']>()
+      .mockRejectedValueOnce(new Error('The price of postage moved.'))
+      .mockResolvedValueOnce(undefined);
+    const { wizard } = drawWizard(stampRun(), { ask });
+
+    fireEvent.click(await wizard.findByRole('button', { name: 'Buy for 1.305 xBZZ' }));
+    const terms = makeArchiveStamps().buy!;
+    stamps = makeArchiveStamps({
+      buy: { ...terms, postage: { ...terms.postage!, pricePerChunkPerBlockPlur: '48000' } },
+    });
+    expect(await wizard.findByText('The price of postage moved.')).toBeInTheDocument();
+    fireEvent.click(await wizard.findByRole('button', { name: 'Buy for 2.609 xBZZ' }));
+
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2));
+    expect(readsOf(fetchMock, '/api/archive/stamps')).toBeGreaterThanOrEqual(2);
+    expect(ask.mock.calls[1]![1]).toEqual({
+      kind: 'archive_stamp',
+      request: { depth: 20, days: 30, label: 'Spring', costPlur: '26091926323200000' },
+    });
+  });
+
+  it('says the manager offers no purchases, and buys nothing', async () => {
+    const unavailable = 'The manager offers no stamp purchases now.';
+    serve({ stamps: () => makeArchiveStamps({ buy: null, buyUnavailable: unavailable }) });
+    const { wizard, context } = drawWizard(stampRun());
+
+    expect(await wizard.findByText(unavailable)).toBeInTheDocument();
+    expect(wizard.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
+    expect(context.ask).not.toHaveBeenCalled();
   });
 });
