@@ -124,6 +124,25 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import {
+  FUNDING_RUNS_PATH,
+  fundingRunActionsPath,
+  fundingRunNeedsPath,
+  fundingRunOperationPath,
+  fundingRunPath,
+  fundingRunSendPath,
+  type FundingRun,
+  type FundingRunActionRequest,
+  type FundingRunNeedRequest,
+  type FundingRunNeedsRequest,
+  type FundingRunOperationRequest,
+  type FundingRunRefusalProblem,
+  type FundingRunRefusedAnswer,
+  type FundingRunSendRequest,
+  type FundingRunsResponse,
+  type FundingRunStartRequest,
+} from '@streaming-monorepo/web2-admin-common';
+
+import {
   NOTIFICATION_TEST_TOO_SOON_ERROR,
   NOTIFICATIONS_PATH,
   notificationChannelEnabledPath,
@@ -621,6 +640,123 @@ export function runAutoTopUpJobs(): Promise<AutoTopUpView> {
  */
 export function fetchFundingHistory(query: FundingHistoryQuery = {}): Promise<FundingHistoryView> {
   return getJson<FundingHistoryView>(`${FUNDING_HISTORY_PATH}${fundingHistorySearch(query)}`);
+}
+
+// --- funding runs ------------------------------------------------------------
+
+/**
+ * A run that could not start, or a step it could not take now: the API's 409 `funding_run_refused`, its sentence as the
+ * message. `problem` says why, and with `in_run` `runId` names the open run that holds what the start named.
+ */
+export class FundingRunRefusal extends ApiError {
+  constructor(
+    message: string,
+    public readonly problem: FundingRunRefusalProblem,
+    public readonly runId: string | null,
+  ) {
+    super(message, 'funding_run_refused', 409);
+    this.name = 'FundingRunRefusal';
+  }
+}
+
+/** What a step on a run says when the run is no longer on the server: another user cancelled or dismissed it. */
+export const FUNDING_RUN_GONE = 'This funding run is no longer on the server. The list shows what is there now.';
+
+function isRunRefusal(body: unknown): body is FundingRunRefusedAnswer {
+  if (typeof body !== 'object' || body === null) return false;
+  const answer = body as Partial<FundingRunRefusedAnswer>;
+  return (
+    answer.error === 'funding_run_refused' && typeof answer.message === 'string' && typeof answer.problem === 'string'
+  );
+}
+
+/** A refusal of a run whose run is gone, in the console's sentence; any other error as it came. */
+function runGone(error: unknown): never {
+  if (error instanceof ApiError && error.code === 'funding_run_not_found') {
+    throw new ApiError(FUNDING_RUN_GONE, error.code, error.status);
+  }
+  throw error;
+}
+
+/**
+ * Throws what a run's route answered when it did not answer OK: a {@link FundingRunRefusal} for its own refusal, and
+ * otherwise the refusal as every route's is shown, such as the operation's own service refusing the operation.
+ */
+async function runFailure(res: Response, fallback: string): Promise<never> {
+  const body: unknown = await res.json().catch(() => null);
+  if (isRunRefusal(body)) throw new FundingRunRefusal(body.message, body.problem, body.runId ?? null);
+  // The body is read, so the refusal goes on as an answer that holds it, which is read as any other.
+  const answered = {
+    status: res.status,
+    json: async () => {
+      if (body === null) throw new Error('no body');
+      return body;
+    },
+  } as unknown as Response;
+  return failWith(answered, fallback).catch(runGone);
+}
+
+/** A run's route: the run, or the runs, it answers. */
+async function runRoute<T>(path: string, body: unknown, fallback: string): Promise<T> {
+  const res = await apiFetch(
+    path,
+    body === undefined
+      ? { method: 'GET' }
+      : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+  );
+  if (!res.ok) await runFailure(res, fallback);
+  return (await res.json()) as T;
+}
+
+/**
+ * The funding runs on the server, which every signed-in user sees: the open ones, then the finished ones nobody
+ * dismissed. A `background` look, the header's timer, says so in a header, as the export's widget does.
+ */
+export function fetchFundingRuns(options: { background?: boolean } = {}): Promise<FundingRunsResponse> {
+  const headers = options.background ? { [BACKGROUND_READ_HEADER]: BACKGROUND_READ_VALUE } : undefined;
+  return getJson<FundingRunsResponse>(FUNDING_RUNS_PATH, headers);
+}
+
+/** One run, as it stands now. */
+export function fetchFundingRun(runId: string): Promise<FundingRun> {
+  return runRoute<FundingRun>(fundingRunPath(runId), undefined, 'The funding run could not be read.');
+}
+
+/**
+ * Starts a run with what was chosen, its title and what each node needs. A {@link FundingRunRefusal} says why it did
+ * not start: `limit` while five runs are open, `in_run` with the open run that holds what it names.
+ */
+export function startFundingRun(request: FundingRunStartRequest): Promise<FundingRun> {
+  return runRoute<FundingRun>(FUNDING_RUNS_PATH, request, 'The funding run could not be started.');
+}
+
+/** What the run's nodes need now, in place of what it held, once its Run step found a node short again. */
+export function fixFundingRunNeeds(runId: string, needs: readonly FundingRunNeedRequest[]): Promise<FundingRun> {
+  const body: FundingRunNeedsRequest = { needs: [...needs] };
+  return runRoute<FundingRun>(fundingRunNeedsPath(runId), body, 'The needs could not be fixed.');
+}
+
+/**
+ * Sends what the run's nodes still lack from the brand wallet, behind the acting user's own password: as for the
+ * Balance tab's send, a 401 is a wrong password and a 429 the lockout.
+ */
+export function sendFundingRun(runId: string, password: string): Promise<FundingRun> {
+  const body: FundingRunSendRequest = { password };
+  return sendWithPassword<FundingRun>(fundingRunSendPath(runId), body, 'The send could not be made.').catch(runGone);
+}
+
+/** Asks for the run's operation, as its confirm step built it. A refusal of the operation's own service says why. */
+export function askFundingRunOperation(runId: string, operation: FundingRunOperationRequest): Promise<FundingRun> {
+  return runRoute<FundingRun>(fundingRunOperationPath(runId), operation, 'The operation could not be asked for.');
+}
+
+/** Cancels, ends or dismisses a run; the answer is the runs as they stand then. */
+export function actOnFundingRun(
+  runId: string,
+  action: FundingRunActionRequest['action'],
+): Promise<FundingRunsResponse> {
+  const body: FundingRunActionRequest = { action };
+  return runRoute<FundingRunsResponse>(fundingRunActionsPath(runId), body, 'The funding run could not be changed.');
 }
 
 // --- notifications ----------------------------------------------------------

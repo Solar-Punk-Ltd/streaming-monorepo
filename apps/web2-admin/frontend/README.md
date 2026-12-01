@@ -216,8 +216,8 @@ until it is done, as the API keeps one job at a time: set `MOCK_EXPORT=off` to s
 The router is a `HashRouter`, so every route starts with `#/`.
 
 Every page after sign-in has the same header, and it stays at the top while the page scrolls: the
-console's name, which leads to the streams, the indicators of the export and the archive on the
-server, the build line, and the user menu.
+console's name, which leads to the streams, the indicators of the export, the archive and the
+[funding runs](#funding-runs) on the server, the build line, and the user menu.
 
 ### Sign in, `#/login`
 
@@ -428,6 +428,9 @@ once the manager's admin link points at this admin.
 Five tabs. Each keeps what is ticked and typed in it while the page stays open, and reads the
 view again when it is shown. Without the manager's funding settings, the page says funding is not
 set up. What the API does behind each tab is in the backend's [Funding](../backend/README.md#funding).
+
+Each use of the funding wizard is a funding run on the admin server, which every signed-in user
+sees in the header and can continue: [Funding runs](#funding-runs).
 
 **Balance** sends xDAI and xBZZ from the brand wallet to the nodes' wallets.
 
@@ -805,6 +808,45 @@ and every signed-in user sees it
 
 The console reads the archive every two seconds while one is unfinished, and every ten seconds
 otherwise.
+
+### Funding runs
+
+Each use of the funding wizard is a run on the admin server, at most five open at once for the
+whole admin, which every signed-in user sees and can continue
+([funding-runs.md](../../../docs/architecture/funding-runs.md)). `components/funding/FundingRunsProvider.tsx`
+reads the runs and offers them and their steps to every page through `useFundingRuns()`
+(`components/funding/fundingRunSeams.ts`), and draws the list and the wizard of the run that is
+open over whichever page is shown.
+
+- **The indicator.** While there is a run, it shows in the header of every page for every
+  signed-in user, after the export's and the archive's: how many runs there are, and where they
+  stand, one run in its own words and several by how many wait for a person, have failed, are under
+  way and are done. It turns orange while a run waits for a person, at What's needed or at its
+  confirm with its turn free, or at a slow arrival, and when a run has failed. It turns green when
+  every run is done, and takes the look's accent otherwise. On a screen narrower than a tablet it
+  is its icon with the count. Clicking it opens the list.
+- **The list.** How many of the five places are in use, then the open runs, oldest first, and the
+  finished ones nobody dismissed. Each line shows the run's title, who started it and where it
+  stands (`components/funding/fundingRunText.ts`): "Waits for a send to 2 nodes", "Waits for
+  another send from the brand wallet", "Sending to 2 nodes", "Waits for the funds to arrive on 1
+  node", "The funds are slow to arrive on 1 node", "Waits for its confirm", "Waits for another
+  stamp operation" (or for other chequebook moves, or another archive stamp's purchase), "Under
+  way", "Done", or "Failed" with the reason. A line opens its run's wizard in place of the list. A
+  finished run's line has Dismiss, which takes it off the list for everyone.
+- **Starting a run.** Start Wizard starts a run with what was chosen and opens its wizard. On a
+  batch, a chequebook, a Buy new row or an archive that an open run holds, it opens that run's
+  wizard instead. While five runs are open it starts none and says "All five funding runs are in
+  use. Wait for one to finish, then start the wizard again."
+- **The wizard.** Closing it stops nothing: the run stays in the list, and anyone opens it again
+  there. A run that left the list, cancelled or dismissed by another user, closes its wizard. Each
+  step goes to the admin, and the run as the admin answers it takes the place of the one shown. A
+  step refused reads the runs again and says why; Send says a wrong password as the Balance tab
+  does.
+
+The console reads the runs every five seconds while a run's wizard is open, and every ten seconds
+otherwise, in the background, so an open console still signs out when idle. A read that finds a
+run at another step, or a run fewer, grows the context's `changes`, by which a tab that shows what
+a run changes reads its own view again.
 
 ### The OBS panel
 

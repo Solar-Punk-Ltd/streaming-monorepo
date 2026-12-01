@@ -1,4 +1,5 @@
 import { EXPORT_ACTIVE_STATES, exportFilePath } from '@streaming-monorepo/web2-admin-common';
+import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import ArchiveIcon from '@mui/icons-material/Archive';
 import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -17,30 +18,36 @@ import {
 } from './archive/archiveJobText';
 import { ExportProvider, useExport } from './export/ExportProvider';
 import { needsDecision, outdatedLine, percentRead, widgetLine } from './export/exportText';
+import { FundingRunsProvider } from './funding/FundingRunsProvider';
+import { fundingRunsLine, fundingRunsName, fundingRunsTone } from './funding/fundingRunText';
+import { useFundingRuns } from './funding/fundingRunSeams';
 import { useSnackbar } from './Snackbar';
 
-/** The export and the archive on the server, which every page and every signed-in user shares. */
+/** The export, the archive and the funding runs on the server, which every page and every signed-in user shares. */
 export function JobProviders({ children }: { children: ReactNode }) {
   return (
     <ExportProvider>
-      <ArchiveProvider>{children}</ArchiveProvider>
+      <ArchiveProvider>
+        <FundingRunsProvider>{children}</FundingRunsProvider>
+      </ArchiveProvider>
     </ExportProvider>
   );
 }
 
 /**
  * The jobs on the server as indicators in the header of every page, for every signed-in user: the export's and the
- * archive's, side by side. The one that holds the place a job has comes first, so a running archive shows before a
- * kept export file, and a running export before an archive a user paused. Below `sm` each is its icon, with its close
- * button once the job is done.
+ * archive's, side by side, then the funding runs'. Of the export and the archive, the one that holds the place a job
+ * has comes first, so a running archive shows before a kept export file, and a running export before an archive a user
+ * paused. Below `sm` each is its icon, with its close button once the job is done.
  */
 export function JobIndicators() {
   const { current: archive } = useArchive();
   const narrow = useMediaQuery((theme: Theme) => theme.breakpoints.down('sm'), { noSsr: true });
-  const indicators =
+  const jobs =
     archive !== null && archive.holdsPlace
       ? [<ArchiveIndicator key="archive" narrow={narrow} />, <ExportIndicator key="export" narrow={narrow} />]
       : [<ExportIndicator key="export" narrow={narrow} />, <ArchiveIndicator key="archive" narrow={narrow} />];
+  const indicators = [...jobs, <FundingIndicator key="funding" narrow={narrow} />];
   return (
     <Box
       sx={{
@@ -135,15 +142,39 @@ function ArchiveIndicator({ narrow }: { narrow: boolean }) {
   );
 }
 
+/**
+ * The funding runs' indicator, while there is a run (`docs/architecture/funding-runs.md`, "The header and the list"):
+ * how many runs there are, and where they stand. It is orange while a run waits for a person or has failed, green when
+ * every run is done, and opens the list of the runs, where a line opens its run's wizard.
+ */
+function FundingIndicator({ narrow }: { narrow: boolean }) {
+  const { runs, openList } = useFundingRuns();
+  if (runs.length === 0) return null;
+
+  return (
+    <JobIndicator
+      job="funding runs"
+      Icon={AccountBalanceWalletIcon}
+      tone={fundingRunsTone(runs)}
+      name={fundingRunsName(runs.length)}
+      line={fundingRunsLine(runs)}
+      progress={undefined}
+      count={runs.length}
+      narrow={narrow}
+      onOpen={openList}
+    />
+  );
+}
+
 /** Orange when the job needs a decision, green once it is done, the look's accent otherwise. */
 type Tone = 'primary' | 'warning' | 'success';
 
 interface JobIndicatorProps {
   /** The name assistive technology gives the indicator, and the job its open button names. */
-  job: 'archive' | 'export';
+  job: 'archive' | 'export' | 'funding runs';
   Icon: typeof ArchiveIcon;
   tone: Tone;
-  /** The stream's title and the qualities: `Opening keynote · 720p`. */
+  /** The stream's title and the qualities, `Opening keynote · 720p`, or how many funding runs there are. */
   name: string;
   /** Where the job stands, in a few words. */
   line: string;
@@ -151,6 +182,8 @@ interface JobIndicatorProps {
   lineWarning?: boolean;
   /** The bar while the job moves: how far, 0 to 100, null while that is unknown; undefined for no bar. */
   progress: number | null | undefined;
+  /** How many there are, which the narrow icon shows in its badge in place of the dot. */
+  count?: number;
   narrow: boolean;
   onOpen: () => void;
   /** Closes a finished job for this user, from a close button on either width; undefined while it is unfinished. */
@@ -161,8 +194,8 @@ interface JobIndicatorProps {
 
 /**
  * One job in the header. Clicking it opens the job's panel, and so does its icon, a button a keyboard reaches. Below
- * `sm` it is the icon, with a dot when the job needs a decision or is done and a label that gives the stream and where
- * it stands, and a finished job keeps its close button beside it.
+ * `sm` it is the icon, with a dot when the job needs a decision or is done, or with its count, and a label that gives
+ * the stream and where it stands, and a finished job keeps its close button beside it.
  */
 function JobIndicator({
   job,
@@ -172,6 +205,7 @@ function JobIndicator({
   line,
   lineWarning = false,
   progress,
+  count,
   narrow,
   onOpen,
   onClose,
@@ -193,9 +227,15 @@ function JobIndicator({
     return (
       <Box role="status" aria-label={job} sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
         <IconButton aria-label={`${name}: ${line}`} onClick={onOpen} sx={{ color: `${tone}.main` }}>
-          <Badge variant="dot" color={tone} invisible={tone === 'primary'}>
-            <Icon />
-          </Badge>
+          {count === undefined ? (
+            <Badge variant="dot" color={tone} invisible={tone === 'primary'}>
+              <Icon />
+            </Badge>
+          ) : (
+            <Badge badgeContent={count} color={tone}>
+              <Icon />
+            </Badge>
+          )}
         </IconButton>
         {close}
       </Box>
