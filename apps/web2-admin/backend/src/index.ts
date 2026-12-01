@@ -49,6 +49,13 @@ import { FundingTransferRepository } from './domain/funding/FundingTransferRepos
 import { ManagerFundingClient } from './domain/funding/ManagerFundingClient.js';
 import { StampAutoTopUpRepository } from './domain/funding/StampAutoTopUpRepository.js';
 import { StampAutoTopUpService } from './domain/funding/StampAutoTopUpService.js';
+import { BeeImportNode } from './domain/import/BeeImportNode.js';
+import { CatalogueImportTargets } from './domain/import/CatalogueImportTargets.js';
+import { FfmpegImportMedia } from './domain/import/FfmpegImportMedia.js';
+import { ImportReceiving } from './domain/import/ImportReceiving.js';
+import { ImportRepository } from './domain/import/ImportRepository.js';
+import { ImportService } from './domain/import/ImportService.js';
+import { RecordingWriter } from './domain/import/RecordingWriter.js';
 import { IngestService } from './domain/IngestService.js';
 import { LadderService } from './domain/LadderService.js';
 import { Logger } from './domain/Logger.js';
@@ -122,6 +129,13 @@ function logStartupConfig(owner: string, topicHex: string): void {
   logger.info(
     `[Boot]   archive: ${config.archive.parallelChunks} chunks at once, push window ${config.archive.pushWindowChunks}, chequebook floor ${config.archive.chequebookFloorPlur} PLUR, stamp warning under ${config.archive.ttlWarningDays} days, new stamps ${config.archive.buyDefaultDays} days`,
   );
+  logger.info(
+    `[Boot]   uploads: into ${config.exportDir}, ${
+      config.importMaxBytes === null
+        ? 'files as large as the disk takes'
+        : `files of ${config.importMaxBytes} bytes at most`
+    }, ffmpeg threads ${config.importFfmpegThreads === 0 ? "ffmpeg's own" : config.importFfmpegThreads}`,
+  );
   // Neither the secret nor the token is logged, not even in part.
   logger.info(
     `[Boot]   brand wallet secret: ${config.brandWalletSecret === null ? '(unset → no brand wallet)' : 'set'}`,
@@ -167,6 +181,7 @@ let streamFinishSweep: StreamFinishSweep | undefined;
 let catalogueMove: CatalogueMoveService | undefined;
 let exportService: ExportService | undefined;
 let archiveService: ArchiveService | undefined;
+let importService: ImportService | undefined;
 let recordings: RecordingCheckService | undefined;
 let batchPurchases: BatchPurchaseService | undefined;
 let autoTopUpTick: AutoTopUpTick | undefined;
@@ -213,6 +228,11 @@ async function gracefulShutdown(signal: string): Promise<void> {
       // The reads in flight are dropped and the export stays in its state, so the next start carries on with it.
       await exportService.shutdown();
       exportService = undefined;
+    }
+    if (importService) {
+      // The cut or the post in flight is dropped and the upload stays in its state, so the next start carries on with it.
+      await importService.shutdown();
+      importService = undefined;
     }
     if (archiveService) {
       // The chunks in flight are dropped and the archive stays in its state, so the next start carries on with it.
@@ -329,8 +349,9 @@ async function main(): Promise<void> {
     {
       dir: config.exportDir,
       parallelReads: config.exportParallelReads,
-      // The archive is created below; until then nothing can hold the place.
+      // The archive and the import are created below; until then nothing can hold the place.
       archives: { archiveHoldingPlace: async () => (await archiveService?.archiveHoldingPlace()) ?? null },
+      imports: { importHoldingPlace: async () => (await importService?.importHoldingPlace()) ?? null },
     },
   );
   await exportService.boot();
@@ -463,7 +484,11 @@ async function main(): Promise<void> {
     streamArchiveThumbnails(streamRepository, gateway),
     managerFunding,
     publishService,
-    { exportHoldingPlace: () => exports.exportHoldingPlace() },
+    {
+      exportHoldingPlace: () => exports.exportHoldingPlace(),
+      // The import is created below; until then it holds no place.
+      importHoldingPlace: async () => (await importService?.importHoldingPlace()) ?? null,
+    },
     auditLog,
     { settings: config.archive },
   );
@@ -471,6 +496,60 @@ async function main(): Promise<void> {
   // A publish whose entry names an image stamps it under the stream's archive stamps, after the publish.
   publishService.stampArchiveImagesWith(archiveService);
   await archiveService.boot();
+
+  // Uploading a video: the file received in parts into the export's buffer, then checked, cut by ffmpeg and written
+  // through the catalogue node onto an archive stamp, sharing the export's and the archive's place. An upload left
+  // working by the last process goes on where it stopped. The job and the part that receives the file each reach the
+  // other through a closure, since each is built with the other.
+  const archives = archiveService;
+  const importStore = new ImportRepository(database.pool);
+  const importTargets = new CatalogueImportTargets(catalogueStampRepository, managerFunding, {
+    chequebookFloorPlur: config.archive.chequebookFloorPlur,
+  });
+  // The brand key signs the playlists, the key the catalogue is signed with.
+  const importNode = new BeeImportNode(config.feedPrivateKey);
+  // The cut's settings go with every cut the job asks for, so the threads are the job's as well as the media's.
+  const importSettings = { threads: config.importFfmpegThreads };
+  const imports = new ImportService(
+    {
+      store: importStore,
+      streams: streamRepository,
+      media: new FfmpegImportMedia({ settings: importSettings }),
+      node: importNode,
+      writers: (admit) => new RecordingWriter(importNode, importStore, { admit }),
+      targets: importTargets,
+      receiver: { maxBytes: () => importReceiving.maxBytes() },
+      jobs: {
+        exportHoldingPlace: () => exports.exportHoldingPlace(),
+        archiveHoldingPlace: () => archives.archiveHoldingPlace(),
+        keptExport: () => exports.keptExport(),
+      },
+      audit: auditLog,
+    },
+    {
+      dir: config.exportDir,
+      pushWindowChunks: config.archive.pushWindowChunks,
+      settings: importSettings,
+      receiving: { bytesPerSecond: (importId) => importReceiving.bytesPerSecond(importId) },
+    },
+  );
+  const importReceiving = new ImportReceiving(
+    {
+      store: importStore,
+      streams: streamRepository,
+      targets: importTargets,
+      jobs: {
+        exportHoldingPlace: () => exports.exportHoldingPlace(),
+        archiveHoldingPlace: () => archives.archiveHoldingPlace(),
+      },
+      job: imports,
+      feedOwner: () => feed.owner,
+      audit: auditLog,
+    },
+    { dir: config.exportDir, maxBytes: config.importMaxBytes },
+  );
+  importService = imports;
+  await imports.boot();
 
   // Checking the recordings and removing the lost ones from the Streams page. A check the last process left running
   // is stopped.
@@ -504,6 +583,8 @@ async function main(): Promise<void> {
       catalogueMove,
       exportService,
       archiveService,
+      importService: imports,
+      importReceiving,
       recordings,
       fundingService,
       autoTopUp,
