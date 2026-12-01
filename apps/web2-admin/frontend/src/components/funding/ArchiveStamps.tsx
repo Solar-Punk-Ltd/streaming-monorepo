@@ -8,10 +8,10 @@ import {
 
 import * as api from '../../api';
 import { errorMessage } from '../../errors';
+import type { BuyStampDialogProps } from '../archive/archiveSeams';
 import { BuyStampDialog } from '../archive/BuyStampDialog';
 import { formatShort } from './amounts';
 import type { FundingWizardRequest } from './wizard';
-import { ArchiveBuyRun, type ArchivePick } from './WizardRuns';
 
 /** How often the tab reads the archive stamps again while a purchase is still running. */
 export const PURCHASE_POLL_MS = 10_000;
@@ -100,30 +100,28 @@ export function useArchiveStamps(version: unknown, onPurchaseSettled: () => void
   return { stamps, error, reload };
 }
 
-/** The Stamps tab's run of an archive stamp in the funding wizard: bought with `api.buyArchiveStamp`. */
-export function stampsTabRunFor(pick: ArchivePick): FundingWizardRequest['run'] {
-  return (props) => <ArchiveBuyRun pick={pick} purchase={api.buyArchiveStamp} {...props} />;
-}
-
 /**
  * Under the archive stamps: why they could not be read, the purchases still running, and "Buy archive stamp", which
  * opens the buy dialog with every depth, since no recording is being sized here. The button stays on whatever the
  * admin answered: when no stamp can be bought now it says why instead of opening the dialog. The dialog's Start Wizard
  * opens the funding wizard (`onWizard`), which funds the catalogue node when its wallet is all that keeps the stamp
- * from being bought, then confirms the stamp at the terms the admin answers then, buys it, and follows it until it is
- * usable or failed; a purchase the manager does not offer is said there. A purchase started there is followed in the
+ * from being bought, then runs the tab's `runFor`: it confirms the stamp at the terms the admin answers then, buys it,
+ * and follows it until it is usable or failed; a purchase the manager does not offer is said there. A purchase started there is followed in the
  * list too, until it is usable, once the wizard closes and the tab reads the stamps again.
  */
 export function ArchiveStampsFooter({
   read,
   payerNodeId,
   onWizard,
+  runFor,
 }: {
   read: ArchiveStampsRead;
   /** The catalogue node's id, which pays for the stamp: the funding wizard funds it. */
   payerNodeId: string | null;
   /** Opens the funding wizard for the stamp chosen in the buy dialog, which then buys it. */
   onWizard: (request: FundingWizardRequest) => void;
+  /** The wizard's run for the stamp chosen: on the Stamps tab, `ArchiveBuyRun` with `api.buyArchiveStamp`. */
+  runFor: BuyStampDialogProps['runFor'];
 }) {
   const { stamps, error } = read;
   const [open, setOpen] = useState(false);
@@ -175,7 +173,7 @@ export function ArchiveStampsFooter({
           onClose={() => setOpen(false)}
           payerNodeId={payerNodeId}
           onWizard={onWizard}
-          runFor={stampsTabRunFor}
+          runFor={runFor}
         />
       ) : null}
     </Stack>

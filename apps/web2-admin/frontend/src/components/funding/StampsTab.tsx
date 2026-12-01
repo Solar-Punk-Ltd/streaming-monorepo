@@ -38,7 +38,7 @@ import {
 } from './stamps';
 import { SelectAllBar, withTicks } from './Ticks';
 import type { FundingWizardRequest } from './wizard';
-import { StampRun } from './WizardRuns';
+import { ArchiveBuyRun, StampRun } from './WizardRuns';
 
 /** Said while a stamp bulk is still on its way, so a second one does not start before the first has settled. */
 const WAIT_FOR_STAMPS = 'Wait for the stamp operations above to finish.';
@@ -542,6 +542,9 @@ export function StampsTab({
                         read={archive}
                         payerNodeId={view.catalogue?.nodeId ?? null}
                         onWizard={wizardForArchive}
+                        runFor={(pick) => (props) => (
+                          <ArchiveBuyRun pick={pick} purchase={api.buyArchiveStamp} {...props} />
+                        )}
                       />
                     ),
                   }
