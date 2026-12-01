@@ -1,4 +1,9 @@
-import { formatBaseUnits, formatRoundedUnits, parseBaseUnits } from '@streaming-monorepo/web2-admin-common';
+import {
+  formatBaseUnits,
+  formatRoundedUnits,
+  parseBaseUnits,
+  roundUpBaseUnits,
+} from '@streaming-monorepo/web2-admin-common';
 
 /**
  * Amounts as the funding API carries them: integer strings in base units, wei for xDAI and PLUR for xBZZ, converted
@@ -32,12 +37,11 @@ export function formatShort(value: string | null, decimals: number, places = 3):
 
 /**
  * Base units rounded up to `places` decimals, still in base units, such as 0.2184 xBZZ to 0.219: never less than the
- * amount, so a node funded with what a shortfall says is not left short by the rounding.
+ * amount, so a node funded with what a shortfall says is not left short by the rounding. The common
+ * `roundUpBaseUnits`, which the buy checks' shortfall sentence rounds with too.
  */
 export function roundUpUnits(units: bigint, decimals: number, places = 3): bigint {
-  if (places >= decimals) return units;
-  const step = 10n ** BigInt(decimals - places);
-  return ((units + step - 1n) / step) * step;
+  return roundUpBaseUnits(units, decimals, places);
 }
 
 export type ReadAmount = { kind: 'empty' } | { kind: 'ok'; value: string } | { kind: 'invalid'; problem: string };

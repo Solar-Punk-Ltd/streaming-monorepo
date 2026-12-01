@@ -168,9 +168,15 @@ describe('the archive buy dialog', () => {
   it("names what the catalogue node's wallet holds, and refuses a stamp it cannot pay for", () => {
     renderDialog({ terms: makeTerms({ walletXbzzPlur: '1000000000000000' }) });
     expect(screen.getByText("The catalogue node's wallet holds 0.100 xBZZ and 0.200 xDAI.")).toBeTruthy();
-    // Depth 17 for 30 days costs 1630745395200000 PLUR, 630745395200000 more than the wallet holds.
-    expect(screen.getByText(/630745395200000 PLUR short of the stamp's cost/)).toBeTruthy();
+    // Depth 17 for 30 days costs 1630745395200000 PLUR, 630745395200000 more than the wallet holds: 0.064 xBZZ up.
+    expect(
+      screen.getByText(
+        "The catalogue node's wallet is 0.064 xBZZ short of the stamp's cost. Send it xBZZ on the Balance tab.",
+      ),
+    ).toBeTruthy();
     expect((screen.getByRole('button', { name: /^Next/ }) as HTMLButtonElement).disabled).toBe(true);
+    // Without the catalogue node's id, as in the archive panel, nothing offers to fund it.
+    expect(screen.queryByRole('button', { name: 'Fund it' })).toBeNull();
   });
 
   it('refuses when the wallet holds no xDAI for the gas', () => {

@@ -35,7 +35,7 @@ import type { DepthRow } from './DepthRows';
 import { dayCount } from './stamps';
 import { buyDaysCaption, buyDaysProblem, StampBuyForm } from './StampBuyForm';
 import type { FundingWizardRequest } from './wizard';
-import { BuyRun } from './WizardRuns';
+import { BatchBuyRun } from './WizardRuns';
 
 /** Why the days typed cannot be priced. */
 export const BUY_DAYS_PROBLEM = buyDaysProblem(BATCH_BUY_MIN_DAYS);
@@ -212,7 +212,7 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, on
           onWizard({
             action: 'Buy',
             needs,
-            run: (props) => <BuyRun offer={offer} pick={pick} {...props} />,
+            run: (props) => <BatchBuyRun offer={offer} pick={pick} {...props} />,
             onClosed: () => undefined,
           });
           onClose();

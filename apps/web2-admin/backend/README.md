@@ -1812,8 +1812,9 @@ in this order, `409 funding_refused` with the sentence and nothing written:
    17 to 40 for a rung and 18 to 40 for the catalogue, a mutable catalogue
    batch, or under 2 days (`problem: "batch"`); no price read, or a cost other
    than the one today's price gives for the depth and the days, with the new
-   cost (`problem: "price"`); a wallet short of the cost, or with no xDAI
-   (`problem: "insufficient_funds"`). A wallet that was not read refuses
+   cost (`problem: "price"`); a wallet short of the cost, said in xBZZ rounded
+   up to three decimals, or with no xDAI (`problem: "insufficient_funds"`,
+   the common `stampWalletProblem`). A wallet that was not read refuses
    nothing here: the manager checks again.
 6. another purchase under way on the node: `problem: "node"`. One runs on a
    node at a time, which migration 030's index holds across processes.

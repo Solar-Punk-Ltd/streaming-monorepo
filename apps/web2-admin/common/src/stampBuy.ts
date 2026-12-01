@@ -4,6 +4,11 @@
  * `archiveBuyProblem` each check their own choice first, then the wallet here.
  */
 
+import { formatRoundedUnits, XBZZ_DECIMALS } from './funding.js';
+
+/** The decimals a shortfall is said in, rounded up: three, as Fund all enters an amount. */
+export const SHORTFALL_PLACES = 3;
+
 /** Who pays for a stamp and what it is, as the wallet's sentences name them. */
 export interface StampBuyWords {
   /** The paying node, as a sentence starts with it: `The node`, `The catalogue node`. */
@@ -25,9 +30,25 @@ export function walletShortfallPlur(costPlur: string, walletXbzzPlur: string | n
   return missing > 0n ? missing.toString() : null;
 }
 
-/** Why the wallet cannot pay for the stamp: its xBZZ is short of the cost. */
+/**
+ * Base units rounded up to `places` decimals, still in base units, such as 0.2184 xBZZ to 0.219: never less than the
+ * amount, so a node funded with what a shortfall says is not left short by the rounding.
+ */
+export function roundUpBaseUnits(units: bigint, decimals: number, places: number): bigint {
+  if (places >= decimals) return units;
+  const step = 10n ** BigInt(decimals - places);
+  return ((units + step - 1n) / step) * step;
+}
+
+/** A shortfall in PLUR as the sentences say it: in xBZZ, rounded up to {@link SHORTFALL_PLACES} decimals. */
+export function shortfallXbzz(shortPlur: string): string {
+  const rounded = roundUpBaseUnits(BigInt(shortPlur), XBZZ_DECIMALS, SHORTFALL_PLACES);
+  return `${formatRoundedUnits(rounded.toString(), XBZZ_DECIMALS, SHORTFALL_PLACES)} xBZZ`;
+}
+
+/** Why the wallet cannot pay for the stamp: its xBZZ is short of the cost, in xBZZ rounded up. */
 export function walletShortText(words: StampBuyWords, shortPlur: string): string {
-  return `${words.payer}'s wallet is ${shortPlur} PLUR short of the ${words.thing}'s cost. Send it xBZZ on the Balance tab.`;
+  return `${words.payer}'s wallet is ${shortfallXbzz(shortPlur)} short of the ${words.thing}'s cost. Send it xBZZ on the Balance tab.`;
 }
 
 /** Why the wallet cannot pay for the stamp: it holds no xDAI for the gas. */

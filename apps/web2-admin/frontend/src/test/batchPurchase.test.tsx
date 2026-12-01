@@ -323,7 +323,9 @@ describe('Buy new on the Stamps tab', () => {
     // Depth 22 for 30 days is 5.218 xBZZ, more than the 5 the wallet holds.
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
     expect(dialog.getByText('Short 0.219 xBZZ for this batch.')).toBeInTheDocument();
-    expect(dialog.getByText(/The node's wallet is \d+ PLUR short of the batch's cost\./)).toBeInTheDocument();
+    expect(
+      dialog.getByText("The node's wallet is 0.219 xBZZ short of the batch's cost. Send it xBZZ on the Balance tab."),
+    ).toBeInTheDocument();
     // The wallet is all that keeps it from being bought: Next stays on, and opens the funding wizard.
     expect(dialog.getByRole('button', { name: /^Next/ })).toBeEnabled();
 

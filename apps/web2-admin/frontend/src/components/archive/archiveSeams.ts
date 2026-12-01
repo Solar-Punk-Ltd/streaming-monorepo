@@ -3,9 +3,13 @@ import type {
   ArchiveBuyChoice,
   ArchiveBuyTerms,
   ArchiveJobSummary,
+  ArchiveStampPurchase,
   ArchiveStartRequest,
   StreamArchiveSummary,
 } from '@streaming-monorepo/web2-admin-common';
+
+import type { FundNeed } from '../funding/balance';
+import type { FundingWizardRequest } from '../funding/wizard';
 
 /**
  * The seams of the console's archive parts, so each is built and tested against the others' shapes alone:
@@ -51,6 +55,17 @@ export interface BuyStampDialogProps {
   /** The user confirmed this choice, after the confirm step that names its cost. The caller sends it. */
   onConfirm: (choice: ArchiveBuyChoice) => void;
   onClose: () => void;
+  /**
+   * The catalogue node's id, which pays: Fund it and the funding wizard fund it. Left out, as in the archive panel,
+   * which is not on the Funding page, neither is offered and a short wallet is only said.
+   */
+  payerNodeId?: string | null;
+  /** Fund it: opens the Balance tab with what the catalogue node lacks entered, with the price margin on the xBZZ. */
+  onFund?: (needs: ReadonlyMap<string, FundNeed>) => void;
+  /** Opens the funding wizard for the stamp, while the catalogue node's wallet is all that keeps it from being bought. */
+  onWizard?: (request: FundingWizardRequest) => void;
+  /** The purchase the wizard asks for once the node holds what it needs: on the Stamps tab, `api.buyArchiveStamp`. */
+  purchase?: (choice: ArchiveBuyChoice) => Promise<ArchiveStampPurchase>;
 }
 
 /** The stream list's badge. It shows `ARCHIVE_BADGE_TEXT` for the state, and nothing for a stream with no archive. */

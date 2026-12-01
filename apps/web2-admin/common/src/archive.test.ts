@@ -336,7 +336,7 @@ describe('whether a choice can be bought', () => {
 
   it('says what the wallet is short of, and that it needs xDAI for the gas', () => {
     const short = archiveBuyProblem(choice(), { ...terms(), walletXbzzPlur: (cost - 5n).toString() });
-    assert.match(short!, /is 5 PLUR short/);
+    assert.match(short!, /^The catalogue node's wallet is 0\.001 xBZZ short of the stamp's cost\./);
     assert.match(archiveBuyProblem(choice(), { ...terms(), walletXdaiWei: '0' })!, /no xDAI/);
   });
 

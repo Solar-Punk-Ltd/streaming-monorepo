@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, CircularProgress, Stack, Typography } from '@mui/material';
 import {
+  archiveBuyProblem,
+  archiveBuyQuote,
   batchBuyProblem,
   batchBuyQuote,
+  walletShortfallPlur,
+  type ArchiveBuyChoice,
+  type ArchiveStampPurchase,
   type BatchBuyChoice,
   type FundingChequebookItem,
   type FundingStampItem,
@@ -10,8 +15,9 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
+import { ARCHIVE_CONFIRM_TITLE, ArchiveBuyConfirmContent, archiveConfirmLabel } from '../archive/BuyStampDialog';
 import { purchaseRefusal } from '../archive/archiveText';
-import { useArchiveStamps } from './ArchiveStamps';
+import { purchaseLine, purchaseRunning, useArchiveStamps } from './ArchiveStamps';
 import { fundingOnly, fundNeeds, fundWithMargin, type FundNeed } from './balance';
 import { BUY_CONFIRM_TITLE, BuyConfirmContent, buyConfirmLabel } from './BatchBuyDialog';
 import { BatchPurchaseLines } from './BatchPurchaseLines';
@@ -246,16 +252,139 @@ export function ChequebookRun({
   );
 }
 
+/** A purchase as the wizard reads it afresh: the choice at today's price, its confirm step, and what stops it. */
+export interface FreshPurchase<C> {
+  choice: C;
+  /** The confirm step's title, what it asks for with the caller's refusal, and its button. */
+  title: string;
+  content: (refusal: string | null) => ReactNode;
+  label: string;
+  /** Why it cannot be bought at the fresh reading, or null. */
+  problem: string | null;
+  /** True when the paying wallet is all that keeps it from being bought. */
+  walletOnly: boolean;
+  /** What the paying node needs at the fresh reading, as Fund it would enter it. */
+  needs: ReadonlyMap<string, FundNeed>;
+}
+
+/** What the run of a purchase follows once it is asked for: its lines, and whether it has come to its end. */
+export interface PurchaseProgress {
+  lines: ReactNode;
+  ended: boolean;
+}
+
+/** What the paying node needs for a cost: the cost plus the price margin, less what it holds, and xDAI with none. */
+function payerNeeds(
+  nodeId: string,
+  costPlur: string,
+  xbzzPlur: string | null,
+  xdaiWei: string | null,
+): ReadonlyMap<string, FundNeed> {
+  const noGas = xdaiWei !== null && BigInt(xdaiWei) === 0n;
+  return new Map([[nodeId, { fundPlur: fundWithMargin(costPlur, walletShortfallPlur(costPlur, xbzzPlur)), noGas }]]);
+}
+
+/**
+ * A purchase in the wizard, whichever stamp it buys: the choice priced afresh (`fresh`, null when it cannot be
+ * priced, with `unpriced` saying why), its confirm step, then `purchase`, the call that starts it, and its progress
+ * until it comes to its end. A paying node short again at the fresh price sends the wizard back to Send.
+ */
+export function BuyRun<C>({
+  view,
+  reading,
+  readError,
+  reload,
+  fresh,
+  unpriced,
+  purchase,
+  progress,
+  onShort,
+  onStep,
+}: WizardRunProps & {
+  view: FundingView | null;
+  reading: boolean;
+  readError: string | null;
+  /** Reads afresh, after a refusal. */
+  reload: () => void;
+  fresh: FreshPurchase<C> | null;
+  unpriced: string;
+  /** Starts the purchase; resolves once it is asked for, and rejects with the API's refusal. */
+  purchase: (choice: C) => Promise<void>;
+  /** Its progress once asked for, or null before. */
+  progress: PurchaseProgress | null;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+
+  const ready = !reading && readError === null && progress === null;
+  const shortAgain = ready && fresh?.walletOnly && view ? { needs: fresh.needs, view } : null;
+  useShortAgain(shortAgain, onShort);
+
+  const ended = progress?.ended ?? false;
+  const told = useRef(false);
+  useEffect(() => {
+    if (!ended || told.current) return;
+    told.current = true;
+    onStep('done');
+  }, [ended, onStep]);
+
+  const buy = async () => {
+    if (!fresh) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await purchase(fresh.choice);
+      onStep('progress');
+    } catch (e: unknown) {
+      setRefusal(purchaseRefusal(e));
+      reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (progress) {
+    return (
+      <Stack spacing={2}>
+        {progress.lines}
+        {ended ? <Alert severity="success">{PURCHASE_DONE}</Alert> : null}
+      </Stack>
+    );
+  }
+  if (reading || !view) return <Reading />;
+  // Short again: the wizard goes back to Send, so nothing here buys the stamp.
+  if (shortAgain) return null;
+  if (!fresh) return <Alert severity="error">{readError ?? unpriced}</Alert>;
+  return (
+    <Stack spacing={2}>
+      {fresh.problem !== null && !fresh.walletOnly ? <Problems problems={[fresh.problem]} /> : null}
+      <ConfirmStep
+        title={fresh.title}
+        content={fresh.content(refusal)}
+        action={
+          <Button
+            variant="contained"
+            disabled={busy || fresh.problem !== null}
+            startIcon={busy ? <CircularProgress size={16} /> : null}
+            onClick={() => void buy()}
+          >
+            {fresh.label}
+          </Button>
+        }
+      />
+    </Stack>
+  );
+}
+
 /** The batch Buy new asks for, as chosen in its dialog: the cost is worked out again at the fresh price. */
 export type BuyPick = Omit<BatchBuyChoice, 'costPlur'>;
 
 /**
  * Buy new in the wizard: the batch chosen in Buy new's dialog, priced afresh on its node's wallet as read now, its
- * confirm step as the dialog draws it, then the purchase as the Stamps tab's row follows it, until it comes to its end.
+ * confirm step as the dialog draws it, then the purchase, `buyBatchFor`, as the Stamps tab's row follows it, until it
+ * comes to its end.
  */
-export function BuyRun({ offer, pick, onShort, onStep }: WizardRunProps & { offer: BuyOffer; pick: BuyPick }) {
-  const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<string | null>(null);
+export function BatchBuyRun({ offer, pick, onShort, onStep }: WizardRunProps & { offer: BuyOffer; pick: BuyPick }) {
   const [bought, setBought] = useState(false);
   const onRead = useCallback(() => undefined, []);
   const read = useFundingView(onRead);
@@ -275,54 +404,30 @@ export function BuyRun({ offer, pick, onShort, onStep }: WizardRunProps & { offe
   const choice: BatchBuyChoice | null = quote ? { ...pick, costPlur: quote.costPlur } : null;
   // The offer as the node reads now, so the purchase names the batch it replaces now.
   const current = node ? (buyOfferOf(node, view?.catalogue?.nodeId ?? null) ?? offer) : offer;
-  const problem =
-    node && choice
-      ? batchBuyProblem(offer.purpose, choice, { postage, walletXbzzPlur: node.xbzzPlur, walletXdaiWei: node.xdaiWei })
-      : null;
-  const walletOnly =
-    problem !== null &&
-    choice !== null &&
-    batchBuyProblem(offer.purpose, choice, { postage, walletXbzzPlur: null, walletXdaiWei: null }) === null;
-  const ready = !read.loading && read.error === null && !bought;
-  const noGas = node !== null && node.xdaiWei !== null && BigInt(node.xdaiWei) === 0n;
-  const shortAgain =
-    ready && walletOnly && node && quote && view
-      ? {
-          needs: new Map([[node.nodeId, { fundPlur: fundWithMargin(quote.costPlur, quote.shortfallPlur), noGas }]]),
-          view,
-        }
-      : null;
-  useShortAgain(shortAgain, onShort);
+  let fresh: FreshPurchase<BatchBuyChoice> | null = null;
+  if (node && choice && quote) {
+    const problem = batchBuyProblem(offer.purpose, choice, {
+      postage,
+      walletXbzzPlur: node.xbzzPlur,
+      walletXdaiWei: node.xdaiWei,
+    });
+    fresh = {
+      choice,
+      title: BUY_CONFIRM_TITLE,
+      content: (refusal) => <BuyConfirmContent offer={current} choice={choice} quote={quote} refusal={refusal} />,
+      label: buyConfirmLabel(quote),
+      problem,
+      walletOnly:
+        problem !== null &&
+        batchBuyProblem(offer.purpose, choice, { postage, walletXbzzPlur: null, walletXdaiWei: null }) === null,
+      needs: payerNeeds(node.nodeId, quote.costPlur, node.xbzzPlur, node.xdaiWei),
+    };
+  }
 
   const purchase = bought ? latestPurchases(purchases.purchases ?? []).get(offer.node.nodeId) : undefined;
-  const ended = purchase !== undefined && !purchaseOpen(purchase);
-  const told = useRef(false);
-  useEffect(() => {
-    if (!ended || told.current) return;
-    told.current = true;
-    onStep('done');
-  }, [ended, onStep]);
-
-  const buy = async () => {
-    if (!choice) return;
-    setBusy(true);
-    setRefusal(null);
-    try {
-      await buyBatchFor(current, choice);
-      setBought(true);
-      onStep('progress');
-    } catch (e: unknown) {
-      setRefusal(purchaseRefusal(e));
-      load();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (bought) {
-    return (
-      <Stack spacing={2}>
-        {purchase ? (
+  const progress: PurchaseProgress | null = bought
+    ? {
+        lines: purchase ? (
           <BatchPurchaseLines
             purchase={purchase}
             onRestart={async (purchaseId, stageId) => {
@@ -336,38 +441,106 @@ export function BuyRun({ offer, pick, onShort, onStep }: WizardRunProps & { offe
           />
         ) : (
           <Reading />
-        )}
-        {ended ? <Alert severity="success">{PURCHASE_DONE}</Alert> : null}
-      </Stack>
-    );
-  }
-  if (read.loading || !view) return <Reading />;
-  // Short again: the wizard goes back to Send, so nothing here buys the batch.
-  if (shortAgain) return null;
-  if (!choice || !quote) {
-    return (
-      <Alert severity="error">
-        {read.error ?? 'The price of postage could not be read, so the batch cannot be priced.'}
-      </Alert>
-    );
-  }
+        ),
+        ended: purchase !== undefined && !purchaseOpen(purchase),
+      }
+    : null;
+
   return (
-    <Stack spacing={2}>
-      {problem !== null && !walletOnly ? <Problems problems={[problem]} /> : null}
-      <ConfirmStep
-        title={BUY_CONFIRM_TITLE}
-        content={<BuyConfirmContent offer={current} choice={choice} quote={quote} refusal={refusal} />}
-        action={
-          <Button
-            variant="contained"
-            disabled={busy || problem !== null}
-            startIcon={busy ? <CircularProgress size={16} /> : null}
-            onClick={() => void buy()}
-          >
-            {buyConfirmLabel(quote)}
-          </Button>
-        }
-      />
-    </Stack>
+    <BuyRun
+      view={view}
+      reading={read.loading}
+      readError={read.error}
+      reload={load}
+      fresh={fresh}
+      unpriced="The price of postage could not be read, so the batch cannot be priced."
+      purchase={async (each) => {
+        await buyBatchFor(current, each);
+        setBought(true);
+      }}
+      progress={progress}
+      onShort={onShort}
+      onStep={onStep}
+    />
+  );
+}
+
+/** The archive stamp the buy dialog asks for, as chosen there: the cost is worked out again at the fresh price. */
+export type ArchivePick = Omit<ArchiveBuyChoice, 'costPlur'>;
+
+/** Said in the wizard when the archive stamp cannot be priced and the admin said no more of why. */
+export const NO_STAMP_PRICE = 'The price of postage could not be read, so the stamp cannot be priced.';
+
+/**
+ * An archive stamp in the wizard: the stamp chosen in the buy dialog, priced afresh at the terms the admin answers
+ * now, on the catalogue node's wallet, its confirm step as the dialog draws it, then `purchase`, the archive's purchase
+ * call, and the purchase's line as the Stamps tab lists it, until it is usable or failed.
+ */
+export function ArchiveBuyRun({
+  pick,
+  purchase,
+  onShort,
+  onStep,
+}: WizardRunProps & { pick: ArchivePick; purchase: (choice: ArchiveBuyChoice) => Promise<ArchiveStampPurchase> }) {
+  const [bought, setBought] = useState<ArchiveStampPurchase | null>(null);
+  const onRead = useCallback(() => undefined, []);
+  const read = useFundingView(onRead);
+  const { view, load } = read;
+  const archive = useArchiveStamps(view, () => undefined);
+  const { reload } = archive;
+  const terms = archive.stamps?.buy ?? null;
+  const nodeId = view?.catalogue?.nodeId ?? null;
+
+  const row =
+    terms?.postage && Number.isSafeInteger(pick.days) && pick.days >= terms.minimumDays
+      ? (archiveBuyQuote({ days: pick.days, postage: terms.postage }).rows.find((r) => r.depth === pick.depth) ?? null)
+      : null;
+  let fresh: FreshPurchase<ArchiveBuyChoice> | null = null;
+  if (terms && row && nodeId) {
+    const choice: ArchiveBuyChoice = { ...pick, costPlur: row.costPlur };
+    const problem = archiveBuyProblem(choice, terms);
+    fresh = {
+      choice,
+      title: ARCHIVE_CONFIRM_TITLE,
+      content: (refusal) => <ArchiveBuyConfirmContent choice={choice} row={row} refusal={refusal} />,
+      label: archiveConfirmLabel(row.costPlur),
+      problem,
+      walletOnly:
+        problem !== null && archiveBuyProblem(choice, { ...terms, walletXbzzPlur: null, walletXdaiWei: null }) === null,
+      needs: payerNeeds(nodeId, row.costPlur, terms.walletXbzzPlur, terms.walletXdaiWei),
+    };
+  }
+
+  const latest = bought ? (archive.stamps?.purchases.find((each) => each.id === bought.id) ?? bought) : null;
+  const progress: PurchaseProgress | null = latest
+    ? {
+        lines: (
+          <Typography variant="body2" sx={{ color: latest.state === 'failed' ? 'error.main' : 'text.primary' }}>
+            {purchaseLine(latest)}
+          </Typography>
+        ),
+        ended: !purchaseRunning(latest),
+      }
+    : null;
+
+  return (
+    <BuyRun
+      view={view}
+      reading={read.loading || (archive.stamps === null && archive.error === null)}
+      readError={read.error ?? archive.error}
+      reload={() => {
+        load();
+        reload();
+      }}
+      fresh={fresh}
+      unpriced={archive.stamps?.buyUnavailable ?? NO_STAMP_PRICE}
+      purchase={async (each) => {
+        setBought(await purchase(each));
+        reload();
+      }}
+      progress={progress}
+      onShort={onShort}
+      onStep={onStep}
+    />
   );
 }

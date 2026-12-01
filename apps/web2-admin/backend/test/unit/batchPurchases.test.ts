@@ -223,7 +223,7 @@ describe('BatchPurchaseService: a start', () => {
       ['a batch that still pays', rung(), stillPays, 'batch', /still pays/],
       ['a price that moved', rung({ costPlur: '1' }), null, 'price', new RegExp(`now costs ${costOf(22, 10)} PLUR`)],
       ['no price read', rung(), noPrice, 'price', /could not be read/],
-      ['a wallet short of the cost', rung(), shortWallet, 'insufficient_funds', /PLUR short/],
+      ['a wallet short of the cost', rung(), shortWallet, 'insufficient_funds', /xBZZ short of the batch's cost/],
       ['a mutable catalogue batch', catalogue({ immutable: false }), null, 'batch', /immutable/],
       ['a shallow catalogue batch', catalogue({ depth: 17, costPlur: costOf(17, 30) }), null, 'batch', /18 to 40/],
       ['a deep rung batch', rung({ depth: 41 }), null, 'batch', /17 to 40/],

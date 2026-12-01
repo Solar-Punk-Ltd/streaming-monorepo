@@ -17,13 +17,16 @@ import {
   archiveBuyProblem,
   archiveBuyQuote,
   type ArchiveBuyChoice,
+  type ArchiveBuyQuoteRow,
   type ArchiveBuyTerms,
 } from '@streaming-monorepo/web2-admin-common';
 
 import { formatShort, formatUnits } from '../funding/amounts';
+import type { FundNeed } from '../funding/balance';
 import { readDaysFrom } from '../funding/DaysPicker';
 import { dayCount } from '../funding/stamps';
 import { buyDaysCaption, buyDaysProblem, StampBuyForm } from '../funding/StampBuyForm';
+import { ArchiveBuyRun } from '../funding/WizardRuns';
 import type { BuyStampDialogProps } from './archiveSeams';
 import { chunkCount, formatCapacity } from './archiveText';
 
@@ -63,6 +66,47 @@ function xbzz(plur: string): string {
   return `${formatShort(plur, XBZZ_DECIMALS)} xBZZ`;
 }
 
+/** The confirm step's title. */
+export const ARCHIVE_CONFIRM_TITLE = 'Buy this archive stamp?';
+
+/** The confirm step's button: the stamp's exact cost. */
+export function archiveConfirmLabel(costPlur: string): string {
+  return `Buy for ${xbzz(costPlur)}`;
+}
+
+/**
+ * The confirm step's content, as the buy dialog and the funding wizard draw it: the stamp, its exact cost, who pays,
+ * and the caller's refusal.
+ */
+export function ArchiveBuyConfirmContent({
+  choice,
+  row,
+  refusal,
+}: {
+  choice: ArchiveBuyChoice;
+  row: ArchiveBuyQuoteRow;
+  refusal: string | null;
+}) {
+  return (
+    <Stack spacing={2}>
+      <Typography variant="body2">
+        {`A stamp of depth ${row.depth}, holding ${formatCapacity(row.effectiveBytes)} (${chunkCount(row.effectiveChunks)}), for ${dayCount(choice.days)} at today's price${choice.label ? `, labelled “${choice.label}”` : ''}.`}
+      </Typography>
+      <Typography variant="body1">
+        It costs{' '}
+        <Box component="strong" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+          {`${formatUnits(row.costPlur, XBZZ_DECIMALS)} xBZZ`}
+        </Box>
+        , plus the gas.
+      </Typography>
+      <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+        {PAYS_NOTE}
+      </Typography>
+      {refusal ? <Alert severity="error">{refusal}</Alert> : null}
+    </Stack>
+  );
+}
+
 /** The dialog's content, mounted afresh each time it opens, so a second purchase starts from the defaults again. */
 function BuyDialogBody({
   terms,
@@ -71,6 +115,10 @@ function BuyDialogBody({
   refusal,
   onConfirm,
   onClose,
+  payerNodeId,
+  onFund,
+  onWizard,
+  purchase,
 }: Omit<BuyStampDialogProps, 'open'>) {
   const chunks = measured ?? null;
   const [daysText, setDaysText] = useState(String(terms.defaultDays));
@@ -102,24 +150,9 @@ function BuyDialogBody({
   if (confirming && choice && row && days !== null) {
     return (
       <Dialog open onClose={close} maxWidth="sm" fullWidth>
-        <DialogTitle>Buy this archive stamp?</DialogTitle>
+        <DialogTitle>{ARCHIVE_CONFIRM_TITLE}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2}>
-            <Typography variant="body2">
-              {`A stamp of depth ${row.depth}, holding ${formatCapacity(row.effectiveBytes)} (${chunkCount(row.effectiveChunks)}), for ${dayCount(days)} at today's price${choice.label ? `, labelled “${choice.label}”` : ''}.`}
-            </Typography>
-            <Typography variant="body1">
-              It costs{' '}
-              <Box component="strong" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                {`${formatUnits(row.costPlur, XBZZ_DECIMALS)} xBZZ`}
-              </Box>
-              , plus the gas.
-            </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {PAYS_NOTE}
-            </Typography>
-            {refusal ? <Alert severity="error">{refusal}</Alert> : null}
-          </Stack>
+          <ArchiveBuyConfirmContent choice={choice} row={row} refusal={refusal} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setConfirming(false)} disabled={busy}>
@@ -131,17 +164,37 @@ function BuyDialogBody({
             startIcon={busy ? <CircularProgress size={16} /> : null}
             onClick={() => onConfirm(choice)}
           >
-            {`Buy for ${xbzz(row.costPlur)}`}
+            {archiveConfirmLabel(row.costPlur)}
           </Button>
         </DialogActions>
       </Dialog>
     );
   }
 
+  // The wizard takes the stamp as chosen here, and buys it in its own modal once the catalogue node holds what it needs.
+  const wizard =
+    onWizard && purchase && choice
+      ? (needs: ReadonlyMap<string, FundNeed>) => {
+          const pick = { depth: choice.depth, days: choice.days, label: choice.label };
+          onWizard({
+            action: 'Buy',
+            needs,
+            run: (props) => <ArchiveBuyRun pick={pick} purchase={purchase} {...props} />,
+            onClosed: () => undefined,
+          });
+          onClose();
+        }
+      : undefined;
+
   return (
     <StampBuyForm
       title="Buy an archive stamp"
-      payer={{ nodeId: null, walletOf: WALLET_OF, xbzzPlur: terms.walletXbzzPlur, xdaiWei: terms.walletXdaiWei }}
+      payer={{
+        nodeId: payerNodeId ?? null,
+        walletOf: WALLET_OF,
+        xbzzPlur: terms.walletXbzzPlur,
+        xdaiWei: terms.walletXdaiWei,
+      }}
       days={{
         text: daysText,
         onText: setDaysText,
@@ -174,6 +227,8 @@ function BuyDialogBody({
       refusal={refusal}
       onNext={() => setConfirming(true)}
       onClose={onClose}
+      {...(onFund ? { onFund } : {})}
+      {...(wizard ? { onWizard: wizard } : {})}
     />
   );
 }
@@ -184,7 +239,10 @@ function BuyDialogBody({
  * the smallest that holds it with the 5% margin, which it starts on, to the deepest; without one, every depth, starting
  * on the shallowest. The days start at the default and are 2 or more. A confirm step names the depth and the exact
  * cost before `onConfirm`, whose choice carries the depth, the days, the label and that cost, so the API can refuse it
- * when the price moved. The dialog sends nothing itself, and shows the caller's `refusal`.
+ * when the price moved. The dialog sends nothing itself, and shows the caller's `refusal`. Its first step is the
+ * shared `StampBuyForm`: with the catalogue node's id, `onFund` and `onWizard`, as on the Stamps tab, a wallet short of
+ * the stamp offers Fund it, and while the wallet is all that keeps it from being bought, Next closes the dialog and
+ * opens the funding wizard, which buys the stamp as chosen here with `purchase` in its own modal.
  */
 export function BuyStampDialog({ open, ...rest }: BuyStampDialogProps) {
   return open ? <BuyDialogBody {...rest} /> : null;

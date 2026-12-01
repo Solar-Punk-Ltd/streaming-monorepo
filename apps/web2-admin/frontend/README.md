@@ -465,7 +465,7 @@ wallet, so there is no password, only a confirm dialog.
   for the catalogue, to 40, each with what it holds before its fullest bucket fills, Swarm's
   effective volume as the archive stamp's dialog shows it, with its chunks as the title, and what it
   costs. Under them the picked depth's life at today's price, the node's wallet, and what it is
-  short of, with Fund it, which opens Balance with the batch's cost plus 10% of it, less what the
+  short of in xBZZ, rounded up to three decimals as Fund all rounds (the common `stampWalletProblem`), with Fund it, which opens Balance with the batch's cost plus 10% of it, less what the
   wallet holds, entered; while the wallet is all that keeps the batch from being bought, Next stays
   on, closes the dialog and opens the funding wizard, which buys the batch as chosen in its own modal: this confirm,
   priced again, then the purchase's lines. A rung's batch is mutable or immutable; the catalogue's is immutable. A confirm
@@ -501,7 +501,13 @@ wallet, so there is no password, only a confirm dialog.
   to 41, each with what it holds and costs for those days, an optional label, the catalogue node's
   wallet, and a confirm step with the exact cost. Its first step and Buy new's are one form,
   `components/funding/StampBuyForm.tsx`: the days, the depth rows, the paying node's wallet, why the
-  stamp cannot be bought, the refusal and Next, with what differs between the two as settings. The choice
+  stamp cannot be bought, the refusal and Next, with what differs between the two as settings. A
+  catalogue node short of the stamp's cost is told in xBZZ, with Fund it, which opens Balance with
+  the stamp's cost plus 10% of it, less what the wallet holds, entered; while the wallet is all that
+  keeps the stamp from being bought, Next closes the dialog and opens the funding wizard, which buys
+  the stamp as chosen in its own modal: this confirm, priced again at the terms read then, then the
+  purchase's line until it is usable or failed, and Done. The archive panel's dialog, which is not
+  on the Funding page, says the shortfall alone. The choice
   goes to `POST /api/archive/stamp-purchases` with its depth, days, label and that cost. There is no
   password: the node pays. A purchase still running is listed under the group as being bought, then
   waiting to be usable, read again every 10 seconds, and the batches are read again once it is

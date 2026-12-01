@@ -481,6 +481,17 @@ export function StampsTab({
       },
     });
 
+  /** The archive stamp's wizard, which its buy dialog makes: the purchase shows under the group once read again. */
+  const wizardForArchive = (request: FundingWizardRequest) =>
+    onWizard({
+      ...request,
+      onClosed: () => {
+        request.onClosed();
+        load();
+        archive.reload();
+      },
+    });
+
   return (
     <Stack spacing={3}>
       <FundingFrame read={read} readLine={(ago) => `Batches as the manager read them ${ago}.`} />
@@ -559,7 +570,15 @@ export function StampsTab({
               {...(group.kind === 'archive'
                 ? {
                     warningDays: archive.stamps?.ttlWarningDays ?? null,
-                    footer: <ArchiveStampsFooter read={archive} onBought={load} />,
+                    footer: (
+                      <ArchiveStampsFooter
+                        read={archive}
+                        onBought={load}
+                        payerNodeId={view.catalogue?.nodeId ?? null}
+                        onFund={onFund}
+                        onWizard={wizardForArchive}
+                      />
+                    ),
                   }
                 : { buy: buyNew.controls })}
               auto={marks.controls}
