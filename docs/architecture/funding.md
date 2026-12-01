@@ -160,9 +160,13 @@ wizard takes five steps:
    the purchase's lines for Buy new, and the purchase's line for an archive stamp once it is usable
    or failed.
 
-Closing the wizard at any step never stops a send or an operation: the tab reads its view again
-and shows each, and opening the wizard again picks up a send still on its way. Fund all and Fund it
-stay, for funding by hand on the Balance tab.
+While the wizard works on its own, sending, waiting for the nodes or running the operation, the step
+under way shows a spinner, a line says what is happening, and the wizard holds itself open: its X is
+off and Esc does nothing. Once a step waits on you or ends, the X at its top right and Esc close it.
+A step that takes longer than usual lets it close too: the wait for the nodes after 2 minutes, a
+send or the operation after 10. A click beside the wizard never closes it. Closing it never stops a
+send or an operation: the tab reads its view again and shows each, and opening the wizard again
+picks up a send still on its way. Fund all and Fund it stay, for funding by hand on the Balance tab.
 
 The Stamps and Chequebooks tabs take Select all and Clear, and a checkbox before each group's name
 ticks or clears that group. The Balance tab takes Clear all only.

@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -21,6 +20,7 @@ import {
   type ArchiveBuyTerms,
 } from '@streaming-monorepo/web2-admin-common';
 
+import { ModalDialog } from '../ModalDialog';
 import { formatShort, formatUnits } from '../funding/amounts';
 import type { FundNeed } from '../funding/balance';
 import { readDaysFrom } from '../funding/DaysPicker';
@@ -145,11 +145,9 @@ function BuyDialogBody({
     return null;
   };
 
-  const close = busy ? undefined : onClose;
-
   if (confirming && choice && row && days !== null) {
     return (
-      <Dialog open onClose={close} maxWidth="sm" fullWidth>
+      <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
         <DialogTitle>{ARCHIVE_CONFIRM_TITLE}</DialogTitle>
         <DialogContent>
           <ArchiveBuyConfirmContent choice={choice} row={row} refusal={refusal} />
@@ -167,7 +165,7 @@ function BuyDialogBody({
             {archiveConfirmLabel(row.costPlur)}
           </Button>
         </DialogActions>
-      </Dialog>
+      </ModalDialog>
     );
   }
 

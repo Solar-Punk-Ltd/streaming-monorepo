@@ -3,7 +3,6 @@ import {
   Alert,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -23,6 +22,7 @@ import {
 import * as api from '../../api';
 import { errorMessage } from '../../errors';
 import { formatTimeLeft, shortHex } from '../../format';
+import { ModalDialog } from '../ModalDialog';
 import { formatUnits } from './amounts';
 import { batchCount, dayCount, type StampCheck } from './stamps';
 import { monoFont } from '../../theme/createAdminTheme';
@@ -189,7 +189,7 @@ export function StampDialog({
 }) {
   const confirm = useStampConfirm(props);
   return (
-    <Dialog open onClose={confirm.busy ? undefined : onCancel} maxWidth="sm" fullWidth>
+    <ModalDialog open onClose={onCancel} closeDisabled={confirm.busy} maxWidth="sm" fullWidth>
       <DialogTitle>{confirm.title}</DialogTitle>
       <DialogContent>{confirm.content}</DialogContent>
       <DialogActions>
@@ -198,6 +198,6 @@ export function StampDialog({
         </Button>
         {confirm.action}
       </DialogActions>
-    </Dialog>
+    </ModalDialog>
   );
 }

@@ -1,5 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField } from '@mui/material';
+import { Alert, Button, DialogActions, DialogContent, DialogTitle, Stack, TextField } from '@mui/material';
+
+import { ModalDialog } from '../ModalDialog';
 
 /**
  * Asks for the operator's own password before a funding write, as every send from the brand wallet and every address
@@ -32,7 +34,7 @@ export function PasswordDialog({
   };
 
   return (
-    <Dialog open onClose={busy ? undefined : onCancel} maxWidth="sm" fullWidth>
+    <ModalDialog open onClose={onCancel} closeDisabled={busy} maxWidth="sm" fullWidth>
       <form onSubmit={(e) => void submit(e)} noValidate>
         <DialogTitle>{title}</DialogTitle>
         <DialogContent>
@@ -60,6 +62,6 @@ export function PasswordDialog({
           </Button>
         </DialogActions>
       </form>
-    </Dialog>
+    </ModalDialog>
   );
 }

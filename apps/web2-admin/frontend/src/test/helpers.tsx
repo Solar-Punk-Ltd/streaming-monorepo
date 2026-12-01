@@ -1,6 +1,6 @@
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
-import { render, waitFor, type RenderResult } from '@testing-library/react';
+import { fireEvent, render, waitFor, type RenderResult } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { vi } from 'vitest';
 import type { ReactNode } from 'react';
@@ -99,6 +99,18 @@ export async function waitForPageHandedBack(): Promise<void> {
   await waitFor(() => {
     if (pageStillHidden()) throw new Error('A closed modal still hides the page from role queries.');
   });
+}
+
+/**
+ * A click on the page beside the open modal. MUI's dialog takes a press and a click that both land on the container
+ * round its paper as one, and closes on it unless the modal keeps itself open.
+ */
+export function clickBesideModal(): void {
+  const containers = document.querySelectorAll('.MuiDialog-container');
+  const beside = containers[containers.length - 1];
+  if (!beside) throw new Error('No modal is open.');
+  fireEvent.mouseDown(beside);
+  fireEvent.click(beside);
 }
 
 /** A fetch that never settles, for asserting loading states. */

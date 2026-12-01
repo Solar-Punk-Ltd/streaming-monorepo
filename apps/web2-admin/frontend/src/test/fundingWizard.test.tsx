@@ -16,14 +16,18 @@ import {
   EARLIER_SEND,
   FundingWizard,
   RUN_FRESH,
+  RUN_SLOW_MS,
+  running,
+  SENDING,
   SLOW_ARRIVAL,
+  TAKING_LONG,
   WIZARD_STEPS,
 } from '../components/funding/FundingWizard';
 import { TRANSFER_POLL_MS } from '../components/funding/TransferProgress';
 import type { FundingWizardRequest, WizardRunProps } from '../components/funding/wizard';
 import { arrivalOf, walletShortfall, wizardTargets } from '../components/funding/wizardPlan';
 import { makeItem, makeNode, makeView, WALLET, xbzz } from './fundingFixtures';
-import { jsonOk, mockFetch, renderWithProviders } from './helpers';
+import { clickBesideModal, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
 
 const FUNDING = '/api/funding';
 const TRANSFERS = '/api/funding/transfers';
@@ -125,6 +129,16 @@ async function wizard() {
   return within(await screen.findByRole('dialog', { name: `Fund the nodes for “${ACTION}”` }));
 }
 
+/** The X at the wizard's top right. */
+const closeX = () => screen.getByRole('button', { name: 'close the dialog' });
+
+/** Esc, pressed on the wizard. */
+const pressEsc = () =>
+  fireEvent.keyDown(screen.getByRole('dialog', { name: `Fund the nodes for “${ACTION}”` }), { key: 'Escape' });
+
+/** The spinner on the step the wizard works on, named after that step, or null while it works on none. */
+const stepSpinner = () => screen.queryByRole('progressbar', { name: / under way$/ });
+
 /** Sends through the Balance tab's dialog with the operator's password. */
 async function send() {
   fireEvent.click(await (await wizard()).findByRole('button', { name: 'Send' }));
@@ -210,11 +224,27 @@ describe('the funding wizard', () => {
     );
     const onClose = vi.fn();
     renderWithProviders(<FundingWizard request={request()} onClose={onClose} />);
+    expect(await needRows()).toHaveLength(2);
+    // What's needed waits on the operator: no spinner, and the wizard can be closed.
+    expect(stepSpinner()).not.toBeInTheDocument();
+    expect(closeX()).toBeEnabled();
     await send();
+    await waitForPageHandedBack();
+
+    // While the send is on its way, its step turns into a spinner, a line says so, and the wizard holds itself open.
+    expect(stepSpinner()).toHaveAccessibleName('Send under way');
+    expect(screen.getByText(SENDING)).toBeInTheDocument();
+    expect(closeX()).toBeDisabled();
 
     settled = true;
     await act(() => vi.advanceTimersByTimeAsync(TRANSFER_POLL_MS));
-    expect(await screen.findByText(/The transfers have settled\./)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        `The transfers have settled. The wizard reads the nodes again every few seconds, and stays open until they hold what “${ACTION}” needs.`,
+      ),
+    ).toBeInTheDocument();
+    expect(stepSpinner()).toHaveAccessibleName('Arrival under way');
+    expect(closeX()).toBeDisabled();
     expect(screen.queryByText("The operation's confirm step")).not.toBeInTheDocument();
 
     await act(() => vi.advanceTimersByTimeAsync(ARRIVAL_POLL_MS));
@@ -226,12 +256,22 @@ describe('the funding wizard', () => {
     expect(await dialog.findByText("The operation's confirm step")).toBeInTheDocument();
     expect(dialog.getByText(`The nodes hold what “${ACTION}” needs. ${RUN_FRESH}`)).toBeInTheDocument();
     expect(activeStepLabel()).toBe('Run');
+    // The confirm step waits on the operator again.
+    expect(stepSpinner()).not.toBeInTheDocument();
+    expect(closeX()).toBeEnabled();
 
     fireEvent.click(dialog.getByRole('button', { name: 'Ask for it' }));
     expect(activeStepLabel()).toBe('Run');
     expect(dialog.queryByText(RUN_FRESH, { exact: false })).not.toBeInTheDocument();
+    expect(stepSpinner()).toHaveAccessibleName('Run under way');
+    expect(dialog.getByText(running(ACTION))).toBeInTheDocument();
+    expect(closeX()).toBeDisabled();
+
     fireEvent.click(dialog.getByRole('button', { name: 'It ended' }));
     expect(completedStepLabels()).toEqual([...WIZARD_STEPS]);
+    expect(stepSpinner()).not.toBeInTheDocument();
+    expect(dialog.queryByText(running(ACTION))).not.toBeInTheDocument();
+    expect(closeX()).toBeEnabled();
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -253,12 +293,16 @@ describe('the funding wizard', () => {
     serve(() => view);
     renderWithProviders(<FundingWizard request={request()} onClose={vi.fn()} />);
     await send();
+    await waitForPageHandedBack();
     await act(() => vi.advanceTimersByTimeAsync(TRANSFER_POLL_MS));
     await screen.findByText(/The transfers have settled\./);
 
     view = viewWith(xbzz('1.5'), '10000000000000000');
+    expect(closeX()).toBeDisabled();
     await act(() => vi.advanceTimersByTimeAsync(ARRIVAL_SLOW_MS));
     expect(await screen.findByText(SLOW_ARRIVAL)).toBeInTheDocument();
+    // Slow to arrive, the wizard lets itself be closed: a failed transfer would never show.
+    expect(closeX()).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Send what is still missing' }));
 
     expect(await needRows()).toEqual(['stage-1-uploader1.2 xBZZ—']);
@@ -278,7 +322,8 @@ describe('the funding wizard', () => {
     expect(posts(fetchMock)).toHaveLength(0);
   });
 
-  it('closes midway without stopping the send, and opens again on what is still running', async () => {
+  it('holds itself open while its send is on its way, until that takes long, and closing then stops nothing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetchMock = serve(BEFORE, () => sentItems(false));
     const onClose = vi.fn();
     const closing = request();
@@ -286,7 +331,15 @@ describe('the funding wizard', () => {
     await send();
     await screen.findByRole('table', { name: 'Transfers sent' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(closeX()).toBeDisabled();
+    pressEsc();
+    clickBesideModal();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByText(TAKING_LONG)).not.toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(RUN_SLOW_MS));
+    expect(await screen.findByText(TAKING_LONG)).toBeInTheDocument();
+    fireEvent.click(closeX());
     expect(onClose).toHaveBeenCalledTimes(1);
     // The tab reads its view again, which finds what was asked for.
     expect(closing.onClosed).toHaveBeenCalledTimes(1);
@@ -305,18 +358,45 @@ describe('the funding wizard', () => {
     expect(await screen.findByText(EARLIER_SEND)).toBeInTheDocument();
   });
 
-  it('closes while the operation runs without stopping it', async () => {
+  it('holds itself open while the operation runs, until that takes long, and closing then stops nothing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetchMock = serve(ARRIVED);
     const onClose = vi.fn();
-    const running = request({ needs: new Map() });
-    renderWithProviders(<FundingWizard request={running} onClose={onClose} />);
+    const operation = request({ needs: new Map() });
+    renderWithProviders(<FundingWizard request={operation} onClose={onClose} />);
     const dialog = await wizard();
     fireEvent.click(await dialog.findByRole('button', { name: 'Ask for it' }));
 
-    fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    expect(closeX()).toBeDisabled();
+    pressEsc();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(() => vi.advanceTimersByTimeAsync(RUN_SLOW_MS));
+    expect(await dialog.findByText(TAKING_LONG)).toBeInTheDocument();
+    // Still under way, so the spinner stays.
+    expect(stepSpinner()).toHaveAccessibleName('Run under way');
+    fireEvent.click(closeX());
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(running.onClosed).toHaveBeenCalledTimes(1);
+    expect(operation.onClosed).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET') !== 'GET')).toEqual([]);
+  });
+
+  it('stays open on a click beside it, and the X at its top right closes it', async () => {
+    serve(BEFORE);
+    const onClose = vi.fn();
+    const closing = request();
+    renderWithProviders(<FundingWizard request={closing} onClose={onClose} />);
+    const dialog = await wizard();
+    await dialog.findByRole('table', { name: 'What the nodes need' });
+
+    clickBesideModal();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(closing.onClosed).not.toHaveBeenCalled();
+    expect(dialog.getByRole('table', { name: 'What the nodes need' })).toBeInTheDocument();
+
+    fireEvent.click(dialog.getByRole('button', { name: 'close the dialog' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(closing.onClosed).toHaveBeenCalledTimes(1);
   });
 
   it('starts afresh for each request, even under the same action', async () => {

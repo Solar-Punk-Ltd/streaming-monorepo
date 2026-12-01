@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -26,6 +25,7 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import { formatTimeLeft, shortHex } from '../../format';
+import { ModalDialog } from '../ModalDialog';
 import { chunkCount, formatCapacity } from '../archive/archiveText';
 import { formatShort, formatUnits, roundUpUnits } from './amounts';
 import type { FundNeed } from './balance';
@@ -176,12 +176,11 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, on
   const choice: BatchBuyChoice | null =
     quote && days !== null ? { depth, immutable, days, costPlur: quote.costPlur } : null;
   const changed = days !== BATCH_BUY_DEFAULT_DAYS || depth !== startDepth || immutable !== startImmutable;
-  const close = busy ? undefined : onClose;
   const title = purpose === 'catalogue' ? 'Buy a new catalogue batch' : `Buy a new batch for ${node.label}`;
 
   if (confirming && choice && quote && days !== null) {
     return (
-      <Dialog open onClose={close} maxWidth="sm" fullWidth>
+      <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
         <DialogTitle>{BUY_CONFIRM_TITLE}</DialogTitle>
         <DialogContent>
           <BuyConfirmContent offer={offer} choice={choice} quote={quote} refusal={refusal} />
@@ -199,7 +198,7 @@ function BuyBody({ offer, postage, busy, refusal, onConfirm, onClose, onFund, on
             {buyConfirmLabel(quote)}
           </Button>
         </DialogActions>
-      </Dialog>
+      </ModalDialog>
     );
   }
 

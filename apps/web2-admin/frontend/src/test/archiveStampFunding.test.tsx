@@ -121,6 +121,7 @@ describe('buying an archive stamp the catalogue node cannot pay for yet', () => 
     fireEvent.click(run.getByRole('button', { name: 'Buy for 5.218 xBZZ' }));
 
     expect(await run.findByText('Being bought: depth 22, 5.218 xBZZ.')).toBeInTheDocument();
+    expect(run.getByText('The catalogue node pays once its transaction is mined.')).toBeInTheDocument();
     expect(JSON.parse(String(postsTo(fetchMock, PURCHASES)[0]?.[1]?.body))).toEqual({
       depth: 22,
       days: 30,
@@ -129,10 +130,23 @@ describe('buying an archive stamp the catalogue node cannot pay for yet', () => 
     });
     expect(run.queryByText(PURCHASE_DONE)).not.toBeInTheDocument();
 
+    stamps = withWallet(xbzz('94.782'), {
+      purchases: [{ ...bought, state: 'waiting_usable', batchId: '12'.repeat(32) }],
+    });
+    await act(() => vi.advanceTimersByTimeAsync(PURCHASE_POLL_MS));
+    expect(await run.findByText('Bought, waiting to be usable: depth 22, 5.218 xBZZ.')).toBeInTheDocument();
+    expect(
+      run.getByText(
+        'The catalogue node can stamp with it once the network has seen the purchase, usually in a few minutes.',
+      ),
+    ).toBeInTheDocument();
+    expect(run.queryByText(PURCHASE_DONE)).not.toBeInTheDocument();
+
     stamps = withWallet(xbzz('94.782'), { purchases: [{ ...bought, state: 'usable', batchId: '12'.repeat(32) }] });
     await act(() => vi.advanceTimersByTimeAsync(PURCHASE_POLL_MS));
     expect(await run.findByText(PURCHASE_DONE)).toBeInTheDocument();
     expect(run.getByText('Bought and usable: depth 22, 5.218 xBZZ.')).toBeInTheDocument();
+    expect(run.queryByText(/once the network has seen the purchase/)).not.toBeInTheDocument();
     expect(run.onStep.mock.calls.map(([step]) => step)).toEqual(['progress', 'done']);
     expect(run.onShort).not.toHaveBeenCalled();
   });

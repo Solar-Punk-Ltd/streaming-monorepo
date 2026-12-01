@@ -1,5 +1,7 @@
-import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle } from '@mui/material';
+import { Button, DialogActions, DialogContent, DialogContentText, DialogTitle } from '@mui/material';
 import type { ReactNode } from 'react';
+
+import { ModalDialog } from './ModalDialog';
 
 export function ConfirmDialog({
   open,
@@ -21,7 +23,7 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   return (
-    <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth>
+    <ModalDialog open={open} onClose={onCancel} closeDisabled={busy} maxWidth="xs" fullWidth>
       <DialogTitle>{title}</DialogTitle>
       <DialogContent>
         <DialogContentText component="div">{message}</DialogContentText>
@@ -34,6 +36,6 @@ export function ConfirmDialog({
           {confirmText}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ModalDialog>
   );
 }

@@ -18,7 +18,6 @@ import {
   Checkbox,
   Chip,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -40,6 +39,7 @@ import { fetchArchiveOptions } from '../../api';
 import { errorMessage } from '../../errors';
 import { formatTimeLeft, shortHex } from '../../format';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { ModalDialog } from '../ModalDialog';
 import { useSnackbar } from '../Snackbar';
 import { formatBytes, formatUtc, isPlainClick, STREAM_PAGE_LINK_LABEL } from '../export/exportText';
 import { dayCount } from '../funding/stamps';
@@ -373,7 +373,14 @@ function UseStampDialog({
   }, [open, job.streamId, inUse, need, renditions]);
 
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth aria-labelledby="use-stamp-title">
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      closeDisabled={busy}
+      maxWidth="sm"
+      fullWidth
+      aria-labelledby="use-stamp-title"
+    >
       <DialogTitle id="use-stamp-title">Use another archive stamp</DialogTitle>
       <DialogContent>
         {error ? <Alert severity="error">{error}</Alert> : null}
@@ -419,7 +426,7 @@ function UseStampDialog({
           Use this stamp
         </Button>
       </DialogActions>
-    </Dialog>
+    </ModalDialog>
   );
 }
 
@@ -629,7 +636,7 @@ export function ArchivePanel() {
 
   return (
     <>
-      <Dialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="archive-panel-title">
+      <ModalDialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="archive-panel-title">
         {view === 'choose' ? (
           <>
             <DialogTitle id="archive-panel-title">
@@ -763,7 +770,6 @@ export function ArchivePanel() {
               ) : null}
             </DialogContent>
             <DialogActions>
-              <Button onClick={closePanel}>Close</Button>
               <Button
                 variant="contained"
                 disabled={busy || !options || options.refusal !== null || selected.length === 0 || target === ''}
@@ -889,11 +895,10 @@ export function ArchivePanel() {
                   {archiveActionLabel('cancel', current)}
                 </Button>
               ) : null}
-              <Button onClick={closePanel}>Close</Button>
             </DialogActions>
           </>
         )}
-      </Dialog>
+      </ModalDialog>
       {current ? (
         <UseStampDialog
           job={current}

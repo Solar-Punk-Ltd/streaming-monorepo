@@ -34,6 +34,6 @@ export interface FundingWizardRequest {
    * button that asks for it, its progress, and its results with each transaction on the block explorer.
    */
   run: (props: WizardRunProps) => ReactNode;
-  /** Said when the wizard closes, at any step, so the tab reads the view again and follows what was asked for. */
+  /** Said when the wizard closes, so the tab reads the view again and follows what was asked for. */
   onClosed: () => void;
 }

@@ -1269,7 +1269,7 @@ describe('the funding wizard, from the Stamps tab', () => {
     const wizard = within(await screen.findByRole('dialog', { name: 'Fund the nodes for “Top up 1 batch”' }));
     expect(await wizard.findByRole('table', { name: 'What the nodes need' })).toBeInTheDocument();
     const views = viewsOf(fetchMock);
-    fireEvent.click(wizard.getByRole('button', { name: 'Close' }));
+    fireEvent.click(wizard.getByRole('button', { name: 'close the dialog' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(viewsOf(fetchMock)).toBeGreaterThan(views));

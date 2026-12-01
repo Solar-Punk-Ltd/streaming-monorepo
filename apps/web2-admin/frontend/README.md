@@ -542,8 +542,12 @@ wallet, so there is no password, only a confirm dialog.
   modal: the tab's own confirm step, read again at today's price (`useStampConfirm`), its progress
   (`StampProgress`), and Done with each transaction's link (`StampRun` in
   `components/funding/WizardRuns.tsx`). A node short again at that price takes it back to What's
-  needed with only the difference. Closing it stops nothing, and the tab reads its view again. Any
-  other problem turns the button off.
+  needed with only the difference. While it works on its own, the step under way shows a spinner, a
+  line says what is happening, and it holds itself open (`closeDisabled` of
+  `components/ModalDialog.tsx`) until the step ends or takes longer than usual (`ARRIVAL_SLOW_MS`,
+  `RUN_SLOW_MS`). Otherwise the X at its top right and Esc close it, and a click beside it never
+  does. Closing it stops nothing, and the tab reads its view again. Any other problem turns the
+  button off.
 - The dialog reads the view again and lists each batch with its days and cost, or its new depth.
   Each top-up carries the price the page quoted, and the API refuses it if postage costs more by
   then, so a top-up never costs more than the dialog said.
@@ -639,6 +643,13 @@ Who can sign in. An admin adds and removes users and signs anyone out. Everyone 
 Everyone can change their own password. `#/account` redirects here.
 
 ## How the console behaves
+
+### Modals
+
+Every modal is drawn by `components/ModalDialog.tsx`: an X at its top right closes it, as Esc does,
+and a click beside it never does. While a modal works, buying, sending or saving, its X is off and
+Esc does nothing, as its Cancel is off. A modal has no Close button of its own; Cancel and Back stay
+beside the button they answer.
 
 ### Downloading a recording
 

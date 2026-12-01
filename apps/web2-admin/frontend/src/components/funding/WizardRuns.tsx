@@ -472,6 +472,21 @@ export type ArchivePick = Omit<ArchiveBuyChoice, 'costPlur'>;
 export const NO_STAMP_PRICE = 'The price of postage could not be read, so the stamp cannot be priced.';
 
 /**
+ * What an archive stamp on its way waits for, said under its line in the wizard as Buy new says it of a batch, or null
+ * once the purchase has ended.
+ */
+export function archivePurchaseWait(purchase: ArchiveStampPurchase): string | null {
+  switch (purchase.state) {
+    case 'buying':
+      return 'The catalogue node pays once its transaction is mined.';
+    case 'waiting_usable':
+      return 'The catalogue node can stamp with it once the network has seen the purchase, usually in a few minutes.';
+    default:
+      return null;
+  }
+}
+
+/**
  * An archive stamp in the wizard: the stamp chosen in the buy dialog, priced afresh at the terms the admin answers
  * now, on the catalogue node's wallet, its confirm step as the dialog draws it, then `purchase`, the archive's purchase
  * call, and the purchase's line as the Stamps tab lists it, until it is usable or failed.
@@ -512,12 +527,16 @@ export function ArchiveBuyRun({
   }
 
   const latest = bought ? (archive.stamps?.purchases.find((each) => each.id === bought.id) ?? bought) : null;
+  const wait = latest ? archivePurchaseWait(latest) : null;
   const progress: PurchaseProgress | null = latest
     ? {
         lines: (
-          <Typography variant="body2" sx={{ color: latest.state === 'failed' ? 'error.main' : 'text.primary' }}>
-            {purchaseLine(latest)}
-          </Typography>
+          <Stack spacing={1}>
+            <Typography variant="body2" sx={{ color: latest.state === 'failed' ? 'error.main' : 'text.primary' }}>
+              {purchaseLine(latest)}
+            </Typography>
+            {wait ? <Typography variant="body2">{wait}</Typography> : null}
+          </Stack>
         ),
         ended: !purchaseRunning(latest),
       }

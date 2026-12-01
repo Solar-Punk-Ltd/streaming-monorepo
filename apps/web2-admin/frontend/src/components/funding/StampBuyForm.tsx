@@ -1,15 +1,5 @@
 import type { ReactNode } from 'react';
-import {
-  Alert,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Stack,
-  TextField,
-  Typography,
-} from '@mui/material';
+import { Alert, Button, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
 import {
   XBZZ_DECIMALS,
   XDAI_DECIMALS,
@@ -17,6 +7,7 @@ import {
   type StampBuyWallet,
 } from '@streaming-monorepo/web2-admin-common';
 
+import { ModalDialog } from '../ModalDialog';
 import { formatShort } from './amounts';
 import { fundWithMargin, type FundNeed } from './balance';
 import { DaysPicker, readDaysFrom } from './DaysPicker';
@@ -143,10 +134,9 @@ export function StampBuyForm(props: StampBuyFormProps) {
   const fundingOnly =
     problem !== null && needs !== null && props.chosen && read !== null && props.problemFor(UNREAD_WALLET) === null;
   const wizard = props.onWizard && needs && fundingOnly ? () => props.onWizard?.(needs) : null;
-  const close = busy ? undefined : onClose;
 
   return (
-    <Dialog open onClose={close} maxWidth="sm" fullWidth>
+    <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
       <DialogTitle>{title}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ pt: 1 }}>
@@ -231,6 +221,6 @@ export function StampBuyForm(props: StampBuyFormProps) {
           {costPlur !== null ? `Next: ${formatShort(costPlur, XBZZ_DECIMALS)} xBZZ` : 'Next'}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ModalDialog>
   );
 }

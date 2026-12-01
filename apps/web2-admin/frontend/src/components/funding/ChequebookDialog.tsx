@@ -3,7 +3,6 @@ import {
   Alert,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -19,6 +18,7 @@ import { XBZZ_DECIMALS, type FundingChequebookOperationsAnswer } from '@streamin
 
 import * as api from '../../api';
 import { errorMessage } from '../../errors';
+import { ModalDialog } from '../ModalDialog';
 import { formatUnits } from './amounts';
 import {
   availableAfter,
@@ -212,7 +212,7 @@ export function ChequebookDialog({
 }) {
   const confirm = useChequebookConfirm(props);
   return (
-    <Dialog open onClose={confirm.busy ? undefined : onCancel} maxWidth="md" fullWidth>
+    <ModalDialog open onClose={onCancel} closeDisabled={confirm.busy} maxWidth="md" fullWidth>
       <DialogTitle>{confirm.title}</DialogTitle>
       <DialogContent>{confirm.content}</DialogContent>
       <DialogActions>
@@ -221,6 +221,6 @@ export function ChequebookDialog({
         </Button>
         {confirm.action}
       </DialogActions>
-    </Dialog>
+    </ModalDialog>
   );
 }

@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
-  Dialog,
-  DialogActions,
+  CircularProgress,
   DialogContent,
   DialogTitle,
   Stack,
@@ -19,6 +18,7 @@ import {
 } from '@mui/material';
 import type { FundingTransferItem, FundingTransferKind, FundingView } from '@streaming-monorepo/web2-admin-common';
 
+import { ModalDialog } from '../ModalDialog';
 import { formatUnits } from './amounts';
 import { allNodes, checkSend, fundAll, GAS_WEI, TOKENS, type FundNeed } from './balance';
 import type { FollowedBulk } from './BulkProgress';
@@ -48,16 +48,40 @@ export const RUN_FRESH = "What it asks for below is read again now, at today's p
 export const SLOW_ARRIVAL =
   'The manager does not read all of it on the nodes yet. A transfer can take a few minutes to show, and one that failed never does: check the transfers above before you send what is still missing.';
 
+/** Said while the wizard's own send is on its way. */
+export const SENDING =
+  'Sending from the brand wallet. The wizard stays open until each transfer is mined, usually within a minute.';
+
+/** Said while the operation runs, of the action as its button names it. */
+export function running(action: string): string {
+  return `“${action}” is under way. The wizard stays open until it ends.`;
+}
+
+/** How long the wizard holds itself open over a send or the operation before it says that takes longer than usual. */
+export const RUN_SLOW_MS = 10 * 60_000;
+
+/** Said once a send or the operation takes longer than usual, when the wizard can be closed again. */
+export const TAKING_LONG =
+  'This takes longer than usual. It carries on without the wizard, so you can close it and follow it on the tab.';
+
+/** How often the wizard's clock moves while a send or the operation runs, to tell when that takes long. */
+const CLOCK_MS = 10_000;
+
 /**
  * Where the wizard is: what is needed and the send (`needs`), the send's transfers on their way (`sending`), waiting
  * until the nodes hold what they need (`arriving`), and the operation itself (`run`): its confirm step, its progress,
- * and done.
+ * and done. `since` is when the stage began.
  */
 type Stage =
   | { kind: 'needs' }
-  | { kind: 'sending' }
+  | { kind: 'sending'; since: number }
   | { kind: 'arriving'; since: number }
-  | { kind: 'run'; step: WizardRunStep };
+  | { kind: 'run'; step: WizardRunStep; since: number };
+
+/** Whether the wizard works on its own, so it holds itself open: the send, the wait for the nodes, the operation. */
+function working(stage: Stage): boolean {
+  return stage.kind === 'sending' || stage.kind === 'arriving' || (stage.kind === 'run' && stage.step === 'progress');
+}
 
 /** The step the stepper marks: Run for the operation's confirm step and progress, every step done once it ended. */
 function activeStep(stage: Stage): number {
@@ -172,9 +196,10 @@ function requestIdOf(request: FundingWizardRequest): number {
  * difference alone.
  *
  * It reads the view as it opens, and counts what each node is to hold from that reading. A send already on its way is
- * followed first, so the wizard never races it. Closing it at any step is safe: what was sent or asked for carries on,
- * the tab reads its view again (`onClosed`) and shows it, and opening it again starts from what is still missing.
- * Each request starts it afresh.
+ * followed first, so the wizard never races it. While it works, the step under way turns into a spinner, a line says
+ * what is happening, and the wizard holds itself open until the step ends or takes longer than usual. Closing it never
+ * stops what was sent or asked for: the tab reads its view again (`onClosed`) and shows it, and opening it again starts
+ * from what is still missing. Each request starts it afresh.
  */
 export function FundingWizard({ request, onClose }: { request: FundingWizardRequest; onClose: () => void }) {
   return <Wizard key={requestIdOf(request)} request={request} onClose={onClose} />;
@@ -200,9 +225,9 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
     setTargets(wizardTargets(view, request.needs));
     if (view.openBulkId) {
       setFollowed({ bulkId: view.openBulkId, items: [], settled: false });
-      setStage({ kind: 'sending' });
+      setStage({ kind: 'sending', since: Date.now() });
     } else if (request.needs.size === 0) {
-      setStage({ kind: 'run', step: 'confirm' });
+      setStage({ kind: 'run', step: 'confirm', since: Date.now() });
     }
   }, [view, targets, request.needs]);
 
@@ -212,7 +237,9 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
     [view, targets, stage.kind],
   );
   useEffect(() => {
-    if (arrival && arrival.missing.size === 0 && !arrival.unread) setStage({ kind: 'run', step: 'confirm' });
+    if (arrival && arrival.missing.size === 0 && !arrival.unread) {
+      setStage({ kind: 'run', step: 'confirm', since: Date.now() });
+    }
   }, [arrival]);
 
   useEffect(() => {
@@ -233,6 +260,20 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
 
   const slow = stage.kind === 'arriving' && now - stage.since >= ARRIVAL_SLOW_MS;
 
+  // While a send or the operation runs, a clock moves, so the wizard can tell once that takes longer than usual.
+  const ticking = stage.kind === 'sending' || (stage.kind === 'run' && stage.step === 'progress');
+  useEffect(() => {
+    if (!ticking) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => clearInterval(timer);
+  }, [ticking]);
+  const takingLong = ticking && now - stage.since >= RUN_SLOW_MS;
+
+  // It holds itself open while it works, until a step takes longer than usual: closing then stops nothing.
+  const busy = working(stage);
+  const holdOpen = busy && !slow && !takingLong;
+  const step = activeStep(stage);
+
   // The operation found a node short again at the price it read: back to Send with what that reading says it lacks.
   const onShort = useCallback((missing: ReadonlyMap<string, FundNeed>, reading: FundingView) => {
     setNeeds(missing);
@@ -240,7 +281,7 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
     setFollowed(null);
     setStage({ kind: 'needs' });
   }, []);
-  const onStep = useCallback((step: WizardRunStep) => setStage({ kind: 'run', step }), []);
+  const onStep = useCallback((next: WizardRunStep) => setStage({ kind: 'run', step: next, since: Date.now() }), []);
 
   const close = () => {
     request.onClosed();
@@ -248,14 +289,29 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
   };
 
   return (
-    <Dialog open onClose={close} maxWidth="md" fullWidth aria-labelledby="funding-wizard-title">
+    <ModalDialog
+      open
+      onClose={close}
+      closeDisabled={holdOpen}
+      maxWidth="md"
+      fullWidth
+      aria-labelledby="funding-wizard-title"
+    >
       <DialogTitle id="funding-wizard-title">{`Fund the nodes for “${request.action}”`}</DialogTitle>
       <DialogContent>
         <Stack spacing={2}>
-          <Stepper activeStep={activeStep(stage)} alternativeLabel>
-            {WIZARD_STEPS.map((label) => (
+          <Stepper activeStep={step} alternativeLabel>
+            {WIZARD_STEPS.map((label, index) => (
               <Step key={label}>
-                <StepLabel>{label}</StepLabel>
+                <StepLabel
+                  icon={
+                    busy && index === step ? (
+                      <CircularProgress size={24} aria-label={`${label} under way`} />
+                    ) : undefined
+                  }
+                >
+                  {label}
+                </StepLabel>
               </Step>
             ))}
           </Stepper>
@@ -266,8 +322,10 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
             <NeedsStep view={view} needs={needs} labels={labels} onSend={() => setSending(true)} onCheckAgain={load} />
           ) : null}
 
-          {stage.kind === 'sending' && followed && followed.items.length === 0 && !followed.settled ? (
-            <Typography variant="body2">{EARLIER_SEND}</Typography>
+          {stage.kind === 'sending' && followed ? (
+            <Typography variant="body2">
+              {followed.items.length === 0 && !followed.settled ? EARLIER_SEND : SENDING}
+            </Typography>
           ) : null}
           {followed && (stage.kind === 'sending' || stage.kind === 'arriving') ? (
             <TransferProgress
@@ -283,8 +341,7 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
           {stage.kind === 'arriving' ? (
             <Stack spacing={1}>
               <Typography variant="body2">
-                The transfers have settled. The wizard reads the nodes again every few seconds until they hold what “
-                {request.action}” needs.
+                {`The transfers have settled. The wizard reads the nodes again every few seconds, and stays open until they hold what “${request.action}” needs.`}
               </Typography>
               {slow ? <Alert severity="warning">{SLOW_ARRIVAL}</Alert> : null}
               {slow && arrival && arrival.missing.size > 0 ? (
@@ -308,14 +365,14 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
               {stage.step === 'confirm' ? (
                 <Typography variant="body2">{`The nodes hold what “${request.action}” needs. ${RUN_FRESH}`}</Typography>
               ) : null}
+              {stage.step === 'progress' ? <Typography variant="body2">{running(request.action)}</Typography> : null}
               {request.run({ onShort, onStep })}
             </Stack>
           ) : null}
+
+          {takingLong ? <Alert severity="warning">{TAKING_LONG}</Alert> : null}
         </Stack>
       </DialogContent>
-      <DialogActions>
-        <Button onClick={close}>Close</Button>
-      </DialogActions>
 
       {sending && view ? (
         <SendDialog
@@ -323,11 +380,11 @@ function Wizard({ request, onClose }: { request: FundingWizardRequest; onClose: 
           onSent={(answer) => {
             setSending(false);
             setFollowed({ bulkId: answer.bulkId, items: answer.items, settled: false });
-            setStage({ kind: 'sending' });
+            setStage({ kind: 'sending', since: Date.now() });
           }}
           onCancel={() => setSending(false)}
         />
       ) : null}
-    </Dialog>
+    </ModalDialog>
   );
 }
