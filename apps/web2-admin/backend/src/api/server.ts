@@ -6,6 +6,7 @@ import {
   FUNDING_AUTO_TOPUP_PATH,
   FUNDING_HISTORY_PATH,
   FUNDING_PATH,
+  FUNDING_RUNS_PATH,
   NOTIFICATIONS_PATH,
   VERSION_PATH,
   type VersionInfo,
@@ -21,6 +22,7 @@ import type { ArchiveService } from '../domain/archive/ArchiveService.js';
 import type { ExportService } from '../domain/export/ExportService.js';
 import type { FeedIdentity } from '../domain/feedIdentity.js';
 import type { FundingHistoryService } from '../domain/funding/FundingHistoryService.js';
+import type { FundingRuns } from '../domain/funding/FundingRunService.js';
 import type { FundingService } from '../domain/funding/FundingService.js';
 import type { StampAutoTopUpService } from '../domain/funding/StampAutoTopUpService.js';
 import { IngestService } from '../domain/IngestService.js';
@@ -49,6 +51,7 @@ import { createFeedRouter } from './routes/feed.js';
 import { createAutoTopUpRouter } from './routes/autoTopUp.js';
 import { createFundingRouter } from './routes/funding.js';
 import { createFundingHistoryRouter } from './routes/fundingHistory.js';
+import { createFundingRunsRouter } from './routes/fundingRuns.js';
 import { createHealthRouter } from './routes/health.js';
 import { createInternalRouter } from './routes/internal.js';
 import { createNotificationsRouter } from './routes/notifications.js';
@@ -102,6 +105,11 @@ export interface ApiDeps {
    * that are not about it, and then `/api/funding/history` answers 404.
    */
   fundingHistory?: FundingHistoryService;
+  /**
+   * The funding runs: the funding wizard kept on the server, in the header of every page. Absent in the tests that are
+   * not about it, and then `/api/funding/runs` answers 404.
+   */
+  fundingRuns?: FundingRuns;
   /**
    * The Notifications page: the channels a notice goes out on, and their save, switch, removal and test notice. Absent
    * in the tests that are not about it, and then `/api/notifications` answers 404.
@@ -226,6 +234,12 @@ export function startApiServer(deps: ApiDeps, port: number, host: string): ApiSe
 
   if (deps.fundingHistory) {
     app.use(FUNDING_HISTORY_PATH, createFundingHistoryRouter({ history: deps.fundingHistory, requireAuth }));
+  }
+  if (deps.fundingRuns) {
+    app.use(
+      FUNDING_RUNS_PATH,
+      createFundingRunsRouter({ fundingRuns: deps.fundingRuns, authService: deps.authService, requireAuth }),
+    );
   }
 
   app.use(

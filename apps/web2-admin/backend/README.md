@@ -1915,6 +1915,32 @@ notices, migration 037. Nothing is written or audited. `docs/architecture/fundin
 | ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/funding/history` | `FundingHistoryView`: one page of lines, the newest first unless `order=oldest`, and `nextCursor` for the page after it, null once a page ends the history. The query takes `group` and `result`, each joined by commas, `from` and `to` in ISO 8601, `target`, `user` and `tx`, texts of up to 100 characters found anywhere in a line's target, executing user and transaction hash in any case, `order`, `limit` (50, at most 200) and `cursor`. A value outside these, or a parameter given twice, is `400 validation_error` with a sentence each |
 
+### Funding runs
+
+A use of the funding wizard is a run, kept on the server and listed in the header of every page for every signed-in
+user (`fundingRun.ts` in common names the paths, the shapes and the rule a run is read by). At most five runs are open
+at once, and an open run holds what its operation acts on: the ticked batches, the ticked chequebooks, Buy new's row or
+the archive whose stamp it buys. `FundingRunRepository` keeps the runs, their holds and what was done to each in
+migration 038's `funding_runs`, `funding_run_holds` and `funding_run_events`; a start counts the open runs and takes a
+free place under one lock. Where a run stands is worked out from live readings each time it is read.
+`docs/architecture/funding-runs.md` is the design.
+
+Every route is a session route, and the writes pass the same-site check. A body or an id of the wrong shape is
+`400 validation_error` with a sentence each. A step that cannot be done now is `409 funding_run_refused` with its
+`problem` and a sentence: `limit`, `in_run` with the `runId` of the run that holds what the start named, `unknown`,
+`not_chosen`, `turn`, `not_now` or `not_set_up`. A refusal of the send's or the operation's own service is answered as
+its own route answers it.
+
+| Method | Path                              | Answer                                                                                                                                                                                                                                 |
+| ------ | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/funding/runs`               | `FundingRunsResponse`: the open runs, oldest first, then the finished ones nobody dismissed, with `Cache-Control: no-store`                                                                                                            |
+| POST   | `/api/funding/runs`               | Takes `FundingRunStartRequest`: the choice, the title and what each node needs. `201` and the `FundingRun`                                                                                                                             |
+| GET    | `/api/funding/runs/:id`           | The `FundingRun`; `404 funding_run_not_found` for a run never started, a cancelled one or a dismissed one                                                                                                                              |
+| POST   | `/api/funding/runs/:id/needs`     | Takes `FundingRunNeedsRequest` and answers the `FundingRun`: the needs and their targets fixed afresh                                                                                                                                  |
+| POST   | `/api/funding/runs/:id/send`      | Takes the acting user's own password, checked as the Balance tab's send checks it: `401 invalid_credentials` when it is wrong, `429 too_many_attempts` once locked out. `202` and the `FundingRun`, its send asked of the brand wallet |
+| POST   | `/api/funding/runs/:id/operation` | Takes `FundingRunOperationRequest`: the kind and the operation's own request, checked as that operation's own route checks it. No password. `202` and the `FundingRun`                                                                 |
+| POST   | `/api/funding/runs/:id/actions`   | Takes `FundingRunActionRequest`: `cancel`, `end` or `dismiss`. Answers `FundingRunsResponse`                                                                                                                                           |
+
 ## Exporting a recording
 
 A user exports a finished recording, published or not, from its stream's page:
