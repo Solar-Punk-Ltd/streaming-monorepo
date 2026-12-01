@@ -184,6 +184,7 @@ let manager: FakeManager;
 let audit: InMemoryAuditLog;
 let republished: StreamRow[];
 let exportBusy: string | null;
+let importBusy: string | null;
 let service: ArchiveService;
 let segments: Map<string, BuiltFile[]>;
 
@@ -198,7 +199,7 @@ function makeService(over: Partial<ArchiveServiceOptions> = {}): ArchiveService 
     new FakeArchiveThumbnails(),
     manager,
     { republishWithState: async (_actor, stream) => void republished.push(stream) },
-    { exportHoldingPlace: async () => exportBusy },
+    { exportHoldingPlace: async () => exportBusy, importHoldingPlace: async () => importBusy },
     audit,
     {
       settings: SETTINGS,
@@ -295,6 +296,7 @@ beforeEach(() => {
   audit = new InMemoryAuditLog();
   republished = [];
   exportBusy = null;
+  importBusy = null;
   service = makeService();
 });
 
@@ -558,6 +560,35 @@ describe('ArchiveService', () => {
     node.release();
     await service.settled();
     assert.equal(await service.archiveHoldingPlace(), null, 'a finished archive holds nothing');
+  });
+
+  it('shares the place with an upload: no start and no Resume while one holds it, in the sentence that names it', async () => {
+    recorded();
+    importBusy =
+      'The upload of "Trailer" is receiving its file, started by other-operator. One upload, export or archive runs at a time.';
+    await assert.rejects(
+      () => service.start(TEST_OPERATOR, 'stream-1', { renditions: ['360p'], target: { batchId: BATCH } }),
+      (error) => error instanceof ArchiveRefusedError && error.problem === 'busy' && error.message === importBusy,
+    );
+    importBusy = null;
+    node.holdAfter = 30;
+    await service.start(TEST_OPERATOR, 'stream-1', { renditions: ['720p'], target: { batchId: BATCH } });
+    await until(() => node.held, 'copying');
+    const pausing = service.act(OTHER_OPERATOR, jobId(), { action: 'pause' });
+    node.release();
+    await pausing;
+
+    store.importHolds = true;
+    importBusy = 'The upload of "Trailer" is checking its file, started by other-operator.';
+    await assert.rejects(
+      () => service.act(TEST_OPERATOR, jobId(), { action: 'resume' }),
+      (error) => error instanceof ArchiveRefusedError && error.problem === 'busy' && error.message === importBusy,
+    );
+    store.importHolds = false;
+    importBusy = null;
+    await service.act(TEST_OPERATOR, jobId(), { action: 'resume' });
+    await service.settled();
+    assert.equal((await job()).state, 'done');
   });
 
   it('gives the place up on a user pause, and takes it again on Resume only once no export holds it', async () => {

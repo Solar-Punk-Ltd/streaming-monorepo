@@ -24,7 +24,7 @@ import { recordAudit, type AuditAction, type AuditLog } from '../AuditLog.js';
 import { withoutCatalogueNode } from '../catalogueNodeText.js';
 import { ExportNotFoundError, ExportRefusedError, StreamNotFoundError } from '../errors/index.js';
 import type { CatalogueTarget } from '../FeedGateway.js';
-import type { ArchivePlace } from '../jobPlace.js';
+import type { ArchivePlace, ImportPlace } from '../jobPlace.js';
 import { Logger } from '../Logger.js';
 import type { ExportRow, ExportStore, ExportView } from './ExportRepository.js';
 import type { Joiner } from './Joiner.js';
@@ -90,6 +90,11 @@ export interface ExportServiceOptions {
    * says which archive holds it. None in the tests that are not about it.
    */
   archives?: ArchivePlace;
+  /**
+   * The import, which shares the place and the buffer: while it holds the place, no export starts, and the refusal says
+   * which upload holds it. None in the tests that are not about it.
+   */
+  imports?: ImportPlace;
 }
 
 /** `complete` when every segment was read; otherwise the export has been paused with the reason, or moved on. */
@@ -272,6 +277,11 @@ export class ExportService {
     }
   }
 
+  /** For the import: whether a finished export's file is kept on the server, which an import's start deletes. */
+  async keptExport(): Promise<boolean> {
+    return (await this.store.get())?.state === 'done';
+  }
+
   // --- what a user does --------------------------------------------------------
 
   /**
@@ -343,11 +353,12 @@ export class ExportService {
       if (!created) {
         const now = await this.store.view(actor.userId);
         const archive = await this.options.archives?.archiveHoldingPlace();
+        const upload = await this.options.imports?.importHoldingPlace();
         throw new ExportRefusedError(
           'busy',
           now && EXPORT_ACTIVE_STATES.includes(now.state)
             ? busyMessage(now)
-            : (archive ?? 'Another export started first. One export runs at a time.'),
+            : (archive ?? upload ?? 'Another export started first. One export runs at a time.'),
         );
       }
       // A job still running for an export deleted with its stream stops before its folder goes.
@@ -1108,6 +1119,8 @@ export class ExportService {
     if (view && EXPORT_ACTIVE_STATES.includes(view.state)) return { problem: 'busy', message: busyMessage(view) };
     const archive = await this.options.archives?.archiveHoldingPlace();
     if (archive) return { problem: 'busy', message: archive };
+    const upload = await this.options.imports?.importHoldingPlace();
+    if (upload) return { problem: 'busy', message: upload };
     const ffmpeg = await this.ffmpegProblem();
     if (ffmpeg) return { problem: 'no_ffmpeg', message: ffmpeg };
     const node = await this.readNode();
@@ -1239,19 +1252,33 @@ export class ExportService {
     await rm(this.folder(id), { recursive: true, force: true });
   }
 
-  /** Deletes the folders of exports that are gone, and answers how many. Only names an export could have are touched. */
+  /**
+   * Deletes the folders that neither the export's row nor the import's names (`keptFolders`), nor `keep`, and answers
+   * how many. The import's sweep keeps the same set, so neither deletes the other's buffer. Only names an id could have
+   * are touched.
+   */
   private async sweep(keep: string | null): Promise<number> {
+    const kept = new Set((await this.store.keptFolders()).map((id) => id.toLowerCase()));
+    if (keep) kept.add(keep.toLowerCase());
     const names = await readdir(this.options.dir).catch(() => [] as string[]);
-    const gone = names.filter((name) => UUID_NAME.test(name) && name !== keep);
+    const gone = names.filter((name) => UUID_NAME.test(name) && !kept.has(name.toLowerCase()));
     await Promise.all(gone.map((name) => this.removeFolder(name)));
     return gone.length;
   }
 
-  /** The bytes in every export folder, all of which a start deletes once its own export is created. */
+  /**
+   * The bytes in every folder a start deletes once its own export is created: the kept export's, and any a deleted
+   * export left behind. The import's folder is not among them, since the import keeps it.
+   */
   private async foldersBytes(): Promise<number> {
+    const kept = new Set((await this.store.keptFolders()).map((id) => id.toLowerCase()));
+    const own = (await this.store.get())?.id.toLowerCase();
+    if (own) kept.delete(own);
     const names = await readdir(this.options.dir).catch(() => [] as string[]);
     const sizes = await Promise.all(
-      names.filter((name) => UUID_NAME.test(name)).map((name) => treeBytes(this.folder(name))),
+      names
+        .filter((name) => UUID_NAME.test(name) && !kept.has(name.toLowerCase()))
+        .map((name) => treeBytes(this.folder(name))),
     );
     return sizes.reduce((sum, size) => sum + size, 0);
   }

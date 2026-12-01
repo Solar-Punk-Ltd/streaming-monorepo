@@ -310,6 +310,8 @@ export class InMemoryArchiveStore implements ArchiveStore {
   readonly archivedOnly = new Map<string, boolean>();
   /** Whether an export holds the place, as stream_exports would say. */
   exportHolds = false;
+  /** Whether an import holds the place, as stream_imports would say. */
+  importHolds = false;
 
   constructor(private readonly titles: (streamId: string) => string | null) {}
 
@@ -337,6 +339,7 @@ export class InMemoryArchiveStore implements ArchiveStore {
 
   async createJob(input: NewArchiveJob): Promise<{ row: ArchiveJobRow } | { refused: PlaceRefusal }> {
     if (this.exportHolds) return { refused: 'export' };
+    if (this.importHolds) return { refused: 'import' };
     if (this.job && this.job.state !== 'done') return { refused: 'archive' };
     const now = new Date();
     this.rows = [];
@@ -432,6 +435,7 @@ export class InMemoryArchiveStore implements ArchiveStore {
     change: ArchiveJobChange,
   ): Promise<ArchiveJobRow | { refused: PlaceRefusal } | null> {
     if (this.exportHolds) return { refused: 'export' };
+    if (this.importHolds) return { refused: 'import' };
     return this.transition(id, from, change);
   }
 

@@ -133,9 +133,13 @@ export interface ArchivePublisher {
   republishWithState(actor: Actor, stream: StreamRow): Promise<unknown>;
 }
 
-/** Whether an export holds the job's place, in the sentence that says which; null when none does. */
+/**
+ * Whether an export or an import holds the job's place, in the sentence that says which; null when none does. The
+ * import's answer is the import service's `importHoldingPlace`, absent where no import is wired.
+ */
 export interface ArchiveExports {
   exportHoldingPlace(): Promise<string | null>;
+  importHoldingPlace?(): Promise<string | null>;
 }
 
 export interface ArchiveServiceOptions {
@@ -426,6 +430,10 @@ export class ArchiveService {
     this.purchaseAnswerWaitMs = options.purchaseAnswerWaitMs ?? DEFAULT_PURCHASE_ANSWER_WAIT_MS;
     this.now = options.now ?? Date.now;
   }
+  /** The export or the import that holds the place the three jobs share, in the sentence that says which, or null. */
+  private async otherJobHoldingPlace(): Promise<string | null> {
+    return (await this.exports.exportHoldingPlace()) ?? (await this.exports.importHoldingPlace?.()) ?? null;
+  }
 
   private get settings(): ArchiveSettings {
     return this.options.settings;
@@ -690,9 +698,9 @@ export class ArchiveService {
     });
     if ('refused' in created) {
       const message =
-        created.refused === 'export'
-          ? ((await this.exports.exportHoldingPlace()) ??
-            'An export started first. One archive or export runs at a time.')
+        created.refused !== 'archive'
+          ? ((await this.otherJobHoldingPlace()) ??
+            'An export or an upload started first. One archive, export or upload runs at a time.')
           : ((await this.archiveHoldingPlace()) ??
             'Another archive started first. One archive or export runs at a time.');
       throw new ArchiveRefusedError('busy', message);
@@ -764,8 +772,8 @@ export class ArchiveService {
         if (resumed && 'refused' in resumed) {
           throw new ArchiveRefusedError(
             'busy',
-            (await this.exports.exportHoldingPlace()) ??
-              'An export holds the place. The archive can resume once it is done.',
+            (await this.otherJobHoldingPlace()) ??
+              'An export or an upload holds the place. The archive can resume once it is done.',
           );
         }
         if (!resumed) throw notNow();
@@ -860,7 +868,8 @@ export class ArchiveService {
       if (moved) {
         throw new ArchiveRefusedError(
           'busy',
-          (await this.exports.exportHoldingPlace()) ?? 'An export holds the place. Confirm again once it is done.',
+          (await this.otherJobHoldingPlace()) ??
+            'An export or an upload holds the place. Confirm again once it is done.',
         );
       }
       throw new ArchiveRefusedError('not_now', 'The archive moved on, so it cannot buy a stamp now.');
@@ -2182,7 +2191,10 @@ export class ArchiveService {
       ? await this.store.transitionTakingPlace(view.id, from, change)
       : await this.store.transition(view.id, from, change);
     if (moved && 'refused' in moved) {
-      throw new ArchiveRefusedError('busy', (await this.exports.exportHoldingPlace()) ?? 'An export holds the place.');
+      throw new ArchiveRefusedError(
+        'busy',
+        (await this.otherJobHoldingPlace()) ?? 'An export or an upload holds the place.',
+      );
     }
     if (!moved) throw notNow();
     logger.info(
@@ -2335,8 +2347,8 @@ export class ArchiveService {
       };
     }
     if (view && view.state !== 'done') return { problem: 'busy', message: busyMessage(view) };
-    const exportBusy = await this.exports.exportHoldingPlace();
-    if (exportBusy) return { problem: 'busy', message: exportBusy };
+    const otherBusy = await this.otherJobHoldingPlace();
+    if (otherBusy) return { problem: 'busy', message: otherBusy };
     const node = nodeOf(catalogueRow);
     if ('problem' in node) return { problem: 'no_node', message: node.problem };
     // An archived quality takes a further copy, so only a recording none of whose qualities has finished is refused.
