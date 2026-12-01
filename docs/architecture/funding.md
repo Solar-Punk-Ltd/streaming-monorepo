@@ -154,6 +154,9 @@ are funding ones, a node short of xBZZ or holding no xDAI. Any other problem tur
 is a dialog that funds the short nodes from the brand wallet and then runs the operation, all in the
 one modal, in five steps. Its title is "Fund the nodes for" the operation.
 
+Each use of the wizard is a run on the admin server, which every signed-in user finds in the header
+of every page and can open and continue: [funding-runs.md](funding-runs.md).
+
 With nothing to fund, the wizard opens at Run once it has read the view. What's needed, Send and
 Arrival read "Not needed", and the title names the operation alone, such as "Buy an archive stamp".
 A send from the brand wallet still on its way is followed first, as below.

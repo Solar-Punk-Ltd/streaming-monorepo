@@ -7,6 +7,7 @@ export * from './chequebookPlan.js';
 export * from './funding.js';
 export * from './fundingHistory.js';
 export * from './export.js';
+export * from './fundingRun.js';
 export * from './ingest.js';
 export * from './lostRecordings.js';
 export * from './notifications.js';

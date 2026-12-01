@@ -1,0 +1,201 @@
+# Funding runs
+
+This is a concepts page. It explains how the funding wizard runs on the admin server: what a run
+holds, how the admin reads where it stands, how runs share the brand wallet and the manager, and
+how every signed-in user finds a run in the header of every page.
+[funding.md](funding.md#the-funding-wizard) explains the wizard's steps and what each funds.
+
+A **run** is one use of the funding wizard. Start Wizard starts it, and it lives on the server
+until it has finished and someone dismisses it. A reload, another page, another browser and another
+user's console all show the same run at the same step.
+
+## What a run holds
+
+| What            | In full                                                                                                                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| What was chosen | The operation and its details: the ticked batches with their days or steps, the ticked chequebooks and their target, Buy new's node, depth, days and kind, an archive stamp's depth, days and label, and for the archive panel's stamp the archive it is for |
+| Its title       | The operation as its button or its dialog named it, such as "Top up 3 batches"                                                                                                                                                                               |
+| The needs       | What each node is sent, as the console worked it out when the run started, and each node's target: the xBZZ it held when the admin fixed the need, plus what it is sent                                                                                      |
+| The sends       | Each send the run made from the brand wallet, by its id in the send journal                                                                                                                                                                                  |
+| The operation   | The operation's own record, once asked for: the stamp bulk, the chequebook bulk, the batch purchase, or the archive stamp's purchase, an archive's among them                                                                                                |
+| Who did what    | Who started it, who made each send, who asked for the operation, who cancelled, ended or dismissed it, and when                                                                                                                                              |
+| Its state       | `open`, `done` or `failed`                                                                                                                                                                                                                                   |
+
+The price, the costs and the chequebook moves are read again at the Run step, so the run holds none
+of them.
+
+A run names its send and its operation's record before it asks for either: it writes the id first,
+and the send or the operation is then journalled under that id. A record therefore always has its
+run, whatever stops the admin between the two writes, and an id that no record carries was never
+asked for.
+
+## Starting a run
+
+Start Wizard, on the Stamps tab, the Chequebooks tab, Buy new, Buy archive stamp and the archive
+panel's new stamp, starts a run with what was chosen and what each node needs. The admin checks
+that the choice names nodes and batches the manager lists, and that each need names a node the
+choice makes pay. It then fixes each node's target from its own reading of the node.
+
+- **Five runs at once.** At most five runs are open, for the whole admin. A sixth Start Wizard is
+  refused with "All five funding runs are in use. Wait for one to finish, then start the wizard
+  again." A finished run holds no place.
+- **Each node, batch and chequebook in one run.** An open run holds every node it funds or that
+  pays, every batch it tops up or dilutes, and every chequebook it moves. An archive stamp's run
+  holds the catalogue node, which pays for the stamp. Start Wizard on anything an open run holds
+  opens that run's wizard. A finished run holds nothing.
+- **With nothing to fund** the run starts at Run.
+
+## Where a run stands
+
+A run stores its state and no step. Each time it is read, the admin works out where it stands from
+three live readings: the state of its send, the nodes' balances against their targets, and the
+progress of its operation's record. It takes the first line that holds:
+
+| The reading                                                     | Step          | The wizard shows                                       |
+| --------------------------------------------------------------- | ------------- | ------------------------------------------------------ |
+| The run has finished, or its operation is at its end            | Done          | The results, and whether it is done or failed          |
+| The operation's record exists                                   | Run           | The operation's progress                               |
+| A send of the run has a transfer that is still on its way       | Send          | The transfers                                          |
+| Every node holds its target, or the run had nothing to fund     | Run           | The operation's confirm step, at the price read afresh |
+| A send was made and has settled, and a node is under its target | Arrival       | The transfers and what is still missing                |
+| A node is under its target, and no send was made for it         | What's needed | Each node and what it is sent                          |
+
+- A node the manager cannot read counts as under its target, and no send is offered until it is
+  read.
+- The send a run stands on is the latest it made since its needs were last fixed.
+- Arrival is slow once the send has been settled for 2 minutes with a node still under its target.
+  The run then offers **Send what is still missing**, which sends the difference alone.
+- A run found at Run with a node short again at the price read afresh takes its needs anew: the
+  console says what each node needs now, the admin fixes the targets again from its own reading,
+  and the run is at What's needed with the difference.
+- The read that finds the operation at its end finishes the run: it writes `done` or `failed`,
+  frees the run's place and releases what it held. A run finishes at the first end its record comes
+  to. What is done to the record after that, such as Check again on a failed batch purchase, is the
+  record's own, on its tab.
+
+**When an operation is at its end:**
+
+| The record                      | Under way while                                                | Done                 | Failed                                      |
+| ------------------------------- | -------------------------------------------------------------- | -------------------- | ------------------------------------------- |
+| A stamp bulk, a chequebook bulk | an item still holds up a new bulk                              | every item confirmed | an item failed or its outcome stays unknown |
+| A batch purchase                | it is buying, waiting for a usable batch, restarting or moving | the purchase is done | the purchase failed                         |
+| An archive stamp's purchase     | it is buying or waiting for a usable stamp                     | the stamp is usable  | the purchase failed                         |
+
+The admin runs no timer for a run and sends no notice about one. A run moves when someone reads it,
+and every console reads the runs every few seconds.
+
+## Taking turns
+
+Runs share the brand wallet and the manager, each of which carries one thing at a time.
+
+- **The brand wallet sends one send at a time.** While another send is on its way, a run's, the
+  Balance tab's or auto top-up's, a run at What's needed waits, and its status says "Waits for
+  another send from the brand wallet". Send comes on once that send has settled.
+- **The manager carries one stamp bulk and one chequebook bulk at a time.** While another stamp
+  operation is on its way, a stamp run at Run waits and says so, and a chequebook run waits the
+  same way for other chequebook moves. A purchase waits for nothing: one purchase runs on a node at
+  a time, and a node is in one run.
+- **A wait is a step held, never a step queued.** The admin stores no password and no confirm. Once
+  the turn is free, a user presses Send or confirms the operation.
+
+The Balance tab's send and the jobs of [auto top-up](funding.md#auto-top-up) work outside the runs.
+They take their turn at the brand wallet and the manager as a run does.
+
+## The steps a user takes
+
+| Step                  | When it is offered                                                       | What the admin does                                                                                      |
+| --------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Send                  | At What's needed, and at Arrival once it is slow, while the turn is free | Checks the acting user's own password, then sends each node what it lacks of its target now, as one send |
+| Fix the needs afresh  | At Run, before the operation is asked for                                | Replaces the needs with what the console read, and fixes the targets from its own reading                |
+| Ask for the operation | At Run, while the turn is free                                           | Checks that the request names what the run chose and nothing else, then asks the operation's own service |
+| Cancel                | While nothing has moved: no send made and no operation asked for         | Gives the run up. It leaves the list at once and frees its place and what it held                        |
+| End run               | Once a send was made and has settled, before the operation is asked for  | Ends the run as failed. What was sent stays on the nodes. It frees its place and what it held            |
+| Dismiss               | Once the run has finished, done or failed                                | Takes it off the list, for everyone                                                                      |
+
+- The operation's request is the one its confirm step built at the price read then. It carries the
+  same batches, each once, with the same days or steps; the same target, and the chosen chequebooks
+  that still move; the same node, purpose, depth, kind and days; the same archive stamp. The
+  operation's own service checks the rest as it does outside a run, and its refusal is said in the
+  confirm step: a price that moved, a wallet that is short, a batch whose depth changed.
+- A run ended by a user says "Ended by" the user "before the operation was asked for. What was sent
+  stays on the nodes."
+- Each step gets an audit entry with the run's id and who took it. The send and the operation keep
+  their own audit entries.
+
+## The header and the list
+
+The header of every page shows one **Funding** indicator beside the export's and the archive's, for
+every signed-in user, while there is a run. It shows how many runs there are. The console reads the
+runs every 5 seconds while one is open, and every 10 seconds otherwise, so the indicator follows a
+run without anything being open.
+
+The indicator opens the list of the runs: the open ones first, oldest first, then the finished ones
+nobody dismissed. Each line shows the run's title, who started it and where it stands:
+
+| Where the run stands                          | The line says                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------- |
+| What's needed                                 | Waits for a send to 2 nodes                                      |
+| What's needed, another send on its way        | Waits for another send from the brand wallet                     |
+| Send                                          | Sending to 2 nodes                                               |
+| Arrival                                       | Waits for the funds to arrive on 1 node                          |
+| Arrival, slow                                 | The funds are slow to arrive on 1 node                           |
+| Run, before the confirm                       | Waits for its confirm                                            |
+| Run, another operation of its kind on its way | Waits for another stamp operation, or for other chequebook moves |
+| Run, the operation under way                  | Under way                                                        |
+| Done                                          | Done, or Failed with the reason                                  |
+
+A line opens the run's wizard, over whichever page is shown. A finished run's line has Dismiss.
+
+The indicator is orange while a run waits for a person or has failed: at What's needed or at the
+confirm with the turn free, at a slow arrival, and once failed. It is green when every run in the
+list is done, and takes the look's accent otherwise.
+
+With a run open, the admin reads the manager for the runs at most once in 5 seconds, whoever asks:
+every console's read within that time shares one reading. A step a user takes reads afresh. With no
+run open, the list is answered from the database alone.
+
+## The wizard
+
+The wizard draws the run it is given and holds no step of its own. Every step it takes goes to the
+admin, and the answer is the run as it stands then.
+
+- It closes at any moment with the X or Esc. Closing it stops nothing: the run stays in the list,
+  and anyone opens it again there.
+- Any signed-in user opens and continues any run. Send asks for the password of the user who
+  presses it.
+- The Run step reads the nodes and the price afresh each time it is shown.
+- The archive panel's new stamp is a run of its own kind. It names the archive it is for, and its
+  operation is the confirm of that archive's purchase. The archive then follows the purchase as it
+  does any other.
+
+## The API
+
+Every route is a session route under `/api/funding/runs`, and the writes pass the same-site check.
+The shapes are in the admin's common package, `fundingRun.ts`.
+
+| Route                 | Takes                            | Answers                                                                                                 |
+| --------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /`               |                                  | The runs: the open ones and the finished ones nobody dismissed                                          |
+| `POST /`              | The choice, the title, the needs | 201 and the run; 409 `funding_run_refused` with `limit`, or with `in_run` and the id of the run to open |
+| `GET /:id`            |                                  | The run; 404 `funding_run_not_found`                                                                    |
+| `POST /:id/needs`     | The needs                        | The run                                                                                                 |
+| `POST /:id/send`      | The acting user's password       | 202 and the run; 401 `invalid_credentials`, 429 `too_many_attempts`                                     |
+| `POST /:id/operation` | The operation's own request      | 202 and the run                                                                                         |
+| `POST /:id/actions`   | `cancel`, `end` or `dismiss`     | The runs                                                                                                |
+
+A step that does not apply where the run stands is refused with 409 `funding_run_refused` and
+`not_now`, one that waits its turn with `turn`, and an operation that names something the run did
+not choose with `not_chosen`. A run answers what can be done to it now in `actions`, so the console
+offers those steps alone.
+
+## The tables
+
+Migration 038 adds three tables:
+
+- `funding_runs`: one row a run, with the choice, the needs and the state. An open run holds one of
+  five slots, each once, so the database keeps open runs to five.
+- `funding_run_holds`: what the open runs hold. Its primary key is the kind and the key of a hold,
+  so the database keeps each node, batch and chequebook to one open run. A run's rows go when it
+  leaves `open`.
+- `funding_run_events`: what was done to a run, in order, with who did it, and for a send and for
+  the operation the id of its record.
