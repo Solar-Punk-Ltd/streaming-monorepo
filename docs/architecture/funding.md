@@ -28,21 +28,24 @@ One admin holds one brand wallet.
 ## The Funding page
 
 The page has four tabs. The first three keep what you tick, type and choose while you stay on the Funding
-page, so a trip to the Balance tab to fund the nodes loses nothing. A reload starts afresh.
+page, so switching tabs loses nothing. A reload starts afresh.
 
 ### Balance tab
 
 The brand wallet's balances, then every node grouped by stage, each with its wallet's balances.
 You type an amount beside a node, which ticks its row, and send from the brand wallet. Clear all
-empties every amount at once. The password is asked again before every send.
+empties every amount at once. The password is asked again before every send. The funding wizard of
+the Stamps and Chequebooks tabs sends on its own and leaves these amounts as they are.
 
 ### Stamps tab
 
 The catalogue batch first, then the archive stamps, then each stage's batches. You choose Top up or Dilute and tick batches,
 one at a time, a stage at a time or all at once. One days slider, any whole number of days from 1,
 or 1 or 2 dilution steps, applies to every ticked batch, and each row shows what its batch has left
-after the operation and what it costs. A confirm dialog, without the password, comes before the
-operation runs, because each node pays from its own wallet and nothing leaves the brand wallet.
+after the operation and what it costs. Start Wizard, under the tables, opens the funding wizard for
+the operation, such as "Top up 3 batches" ([Funding the nodes](#funding-the-nodes)): it sends each
+node what it lacks for the operation, then asks for the operation in a confirm step without the
+password, because each node pays from its own wallet and nothing more leaves the brand wallet.
 
 - Every batch the manager reads whole, usable and not expired can be topped up.
 - A dilution takes at most 2 steps and must leave the batch 7 days or more.
@@ -81,11 +84,13 @@ first: it pays its peers for every recording it copies onto an archive stamp.
 
 You type one target in xBZZ, 1 xBZZ or more, and tick chequebooks. One under the target takes a
 deposit of the difference from its node's wallet, one over it a withdrawal of the difference into
-its node's wallet, and one at the target is left as it is. Apply, behind a confirm dialog without
-the password, starts the moves.
+its node's wallet, and one at the target is left as it is. Start Wizard, under the tables, opens the
+funding wizard for the moves, counting only the chequebooks that move, such as "Apply 2 chequebook
+moves": it sends each node what it lacks for its deposit or its gas, then asks for the moves in a
+confirm step without the password.
 
 - The admin works each move out again from the balance it reads when the request arrives, and
-  never moves more than the dialog showed. A chequebook that grew since takes a smaller deposit,
+  never moves more than the confirm step showed. A chequebook that grew since takes a smaller deposit,
   and one that paid out since a smaller withdrawal, so a withdrawal never leaves it under the
   target. A chequebook already at the target or past it refuses the request.
 - A busy node keeps paying its peers, so a deposit lands near the target rather than on it.
@@ -113,22 +118,22 @@ The settings of [auto top-up](#auto-top-up), and what its three jobs are doing.
   how a stamp the Stamps tab no longer lists, such as a batch its node holds no more, is switched
   off.
 
-### Fund all and Select all
+### Funding the nodes
 
 Each node pays for its own stamp and chequebook operations, so the Stamps and Chequebooks tabs show
-any node short of xBZZ or out of xDAI. One Fund all button, beside the tab's action button, fills in
-on the Balance tab what every short node needs, leaving every other amount as it was:
+any node short of xBZZ or out of xDAI. The funding wizard ([The funding wizard](#the-funding-wizard))
+sends each short node what it needs from the brand wallet before it asks for the operation:
 
-- **For a stamp operation**, Fund all on the Stamps tab and the funding wizard, buying a batch or an
+- **For a stamp operation**, a top-up or a dilution on the Stamps tab, and buying a batch or an
   archive stamp too: enough xBZZ to bring the node to the operation's cost plus 10% of that cost,
   `cost × 1.10 − what it holds`, rounded up to three decimals. The margin covers a price that rises
-  while the xBZZ is on its way. The Balance tab says while a field holds such an amount.
-- **For a chequebook deposit**, Fund all on the Chequebooks tab: exactly the xBZZ the node lacks,
-  rounded up to three decimals. A deposit's amount does not move with the price.
+  while the xBZZ is on its way.
+- **For a chequebook deposit**, on the Chequebooks tab: exactly the xBZZ the node lacks, rounded up
+  to three decimals. A deposit's amount does not move with the price.
 - **For the gas**, 0.01 xDAI for a node with none.
 
-Fund all and the funding wizard come only while a node lacks what the operation itself costs: the
-margin changes the amount, not when funding is asked for.
+The wizard sends to a node only while it lacks what the operation itself costs: the margin changes
+the amount, not when funding is asked for.
 
 ### The funding wizard
 
@@ -146,8 +151,9 @@ A send from the brand wallet still on its way is followed first, as below.
 
 The steps:
 
-1. **What's needed:** each node and what it needs, as Fund all would enter it. The wizard counts each
-   node's target from the balances it reads as it opens: what the node held, plus what it needs.
+1. **What's needed:** each node and what it needs, sized as [Funding the nodes](#funding-the-nodes)
+   says. The wizard counts each node's target from the balances it reads as it opens: what the node
+   held, plus what it needs.
    While the brand wallet is short, it names the shortfall of each token and the wallet's address,
    and goes no further until Check again finds the wallet funded. A node whose address is not
    confirmed stops it too: confirm it on the Balance tab.
@@ -175,6 +181,8 @@ send or the operation after 10. A click beside the wizard never closes it. Closi
 send or an operation: the tab reads its view again and shows each, and opening the wizard again
 picks up a send still on its way.
 
+### Select all
+
 The Stamps and Chequebooks tabs take Select all and Clear, and a checkbox before each group's name
 ticks or clears that group. The Balance tab takes Clear all only.
 
@@ -194,9 +202,9 @@ replaced, and 30 days (`BATCH_BUY_DEFAULT_DAYS`). The depth, the kind for a rung
 be changed, a whole number of days from 2. The calculator shows the cost in xBZZ, the life in days
 at today's price, what the batch holds before its fullest bucket fills (Swarm's effective volume of
 an unencrypted batch without erasure coding, not its `2^depth` chunks), the paying node's wallet,
-and what the wallet is short of, in xBZZ rounded up to three decimals as Fund all rounds, such as
-"The node's wallet is 0.219 xBZZ short of the batch's cost.". The archive stamp's dialog shares this
-form and says the same of the catalogue node's wallet.
+and what the wallet is short of, in xBZZ rounded up to three decimals as the funding wizard rounds,
+such as "The node's wallet is 0.219 xBZZ short of the batch's cost.". The archive stamp's dialog
+shares this form and says the same of the catalogue node's wallet.
 The dialog's one button, Start Wizard, closes it and opens the funding wizard, named for the
 dialog, such as "Buy a new batch for rung-720p" ([The funding wizard](#the-funding-wizard)). The
 wizard fills a short wallet with the price margin, then buys the batch as chosen in its own modal.

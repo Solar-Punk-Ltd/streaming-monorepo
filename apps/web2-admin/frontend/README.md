@@ -447,9 +447,11 @@ set up. What the API does behind each tab is in the backend's [Funding](../backe
   free again once the API says every transfer is `settled`, and the page keeps reading while any
   is `watched`.
 - Amounts are exact both ways, as wei (18 decimals) and PLUR (16).
+- The funding wizard of the Stamps and Chequebooks tabs sends from the brand wallet on its own and
+  leaves these amounts as they are.
 
 **Stamps** tops up or dilutes the batches the nodes upload with. Each node pays from its own
-wallet, so there is no password, only a confirm dialog.
+wallet, so the operation asks no password, only a confirm step in the funding wizard.
 
 - A row per batch, the catalogue's on top, then the archive stamps, then each stage's: a tick box,
   the batch's short id with Copy and an Immutable chip, the node's card, its depth, time left and
@@ -465,7 +467,8 @@ wallet, so there is no password, only a confirm dialog.
   for the catalogue, to 40, each with what it holds before its fullest bucket fills, Swarm's
   effective volume as the archive stamp's dialog shows it, with its chunks as the title, and what it
   costs. Under them the picked depth's life at today's price, the node's wallet, and what it is
-  short of in xBZZ, rounded up to three decimals as Fund all rounds (the common `stampWalletProblem`).
+  short of in xBZZ, rounded up to three decimals as the funding wizard rounds (the common
+  `stampWalletProblem`).
   A rung's batch is mutable or immutable; the catalogue's is immutable. The dialog's one button,
   Start Wizard, is on while every check passes or the wallet is all that keeps the batch from being
   bought. It closes the dialog and opens the funding wizard, named for the dialog, which sends the
@@ -535,32 +538,34 @@ wallet, so there is no password, only a confirm dialog.
   Each ticked row shows its time left after, its cost in xBZZ, and its node's xBZZ after. Dilute
   takes 1 or 2 steps, and each row shows its new depth and time left after.
 - A row shows in red what its node lacks, and a dilution that would leave its batch under 7 days or
-  take it past depth 40 is refused there. Fund all opens Balance with every short node ticked and
-  what it needs filled in: the xBZZ to bring it to its operations' cost plus 10% of that cost
-  (`FUND_PRICE_MARGIN_PERCENT` in `components/funding/balance.ts`), rounded up to three decimals,
-  which Balance says above its tables while a field holds it, and 0.01 xDAI for one with none.
-- While the only problems are a node short of xBZZ or holding no xDAI, Top up or Dilute stays on
-  and opens the funding wizard (`docs/architecture/funding.md`, "The funding wizard"), as every
-  funding operation does: Buy new and Buy an archive stamp, and the archive panel's new stamp, too.
+  take it past depth 40 is refused there. The funding wizard sends each short node the xBZZ to bring
+  it to its operations' cost plus 10% of that cost (`FUND_PRICE_MARGIN_PERCENT` in
+  `components/funding/balance.ts`, `stampFundNeeds` in `stamps.ts`), rounded up to three decimals,
+  and 0.01 xDAI to one with none.
+- Start Wizard, under the tables, opens the funding wizard (`docs/architecture/funding.md`, "The
+  funding wizard") for the operation, such as "Top up 3 batches", as every funding operation does:
+  Buy new and Buy an archive stamp, and the archive panel's new stamp, too. It is on while nothing
+  stands in the way, or only a node short of xBZZ or holding no xDAI; any other problem, a bulk
+  still on its way among them, turns it off.
   It says what each node needs and whether the brand wallet holds it, sends it behind the password,
   reads the nodes every 10 seconds until each holds its target, and then runs the operation in the
   same modal. With nothing to fund it opens at Run once it has read the view: What's needed, Send
   and Arrival read "Not needed" (`NOT_NEEDED`), and its title is the operation alone
-  (`wizardTitle`). The operation's run is the tab's own confirm step, read again at today's price
+  (`wizardTitle`). The operation's run is its confirm step, read again at today's price
   (`useStampConfirm`), its progress (`StampProgress`), and Done with each transaction's link (`StampRun` in
   `components/funding/WizardRuns.tsx`). A node short again at that price takes it back to What's
   needed with only the difference. While it works on its own, the step under way shows a spinner, a
   line says what is happening, and it holds itself open (`closeDisabled` of
   `components/ModalDialog.tsx`) until the step ends or takes longer than usual (`ARRIVAL_SLOW_MS`,
   `RUN_SLOW_MS`). Otherwise the X at its top right and Esc close it, and a click beside it never
-  does. Closing it stops nothing, and the tab reads its view again. Any other problem turns the
-  button off.
-- The dialog reads the view again and lists each batch with its days and cost, or its new depth.
-  Each top-up carries the price the page quoted, and the API refuses it if postage costs more by
-  then, so a top-up never costs more than the dialog said.
+  does. Closing it stops nothing, and the tab reads its view again.
+- The confirm step reads the view again and lists each batch with its days and cost, or its new
+  depth. Each top-up carries the price the page quoted, and the API refuses it if postage costs more
+  by then, so a top-up never costs more than the confirm step said.
 
 **Chequebooks** brings the chequebooks of the catalogue node and the stages' nodes to a target
-balance. Each node pays from its own wallet, so there is no password, only a confirm dialog.
+balance. Each node pays from its own wallet, so the moves ask no password, only a confirm step in
+the funding wizard.
 
 - A row per chequebook, the catalogue node's first, since it pays its peers for every recording it
   copies onto an archive stamp, then each stage's under its name: a tick box, the node's card, the
@@ -568,10 +573,11 @@ balance. Each node pays from its own wallet, so there is no password, only a con
   xDAI. A gateway's is shown read-only.
 - The target is in xBZZ, at least 1. Each ticked row then shows its move: a deposit from the node's
   wallet when it is under the target, a withdrawal into the node's wallet when it is over, or no
-  change. Fund all works as on the Stamps tab, with exactly what a deposit lacks and no margin, and
-  Apply opens the funding wizard as Top up does, which runs the moves in its modal through
-  `useChequebookConfirm` and `ChequebookProgress` (`ChequebookRun`).
-- The dialog lists each move with every digit, and says each move is worked out again from the
+  change. Start Wizard opens the funding wizard as on the Stamps tab, for the moves by their count,
+  such as "Apply 2 chequebook moves", a chequebook at the target not counted. It sends exactly what
+  a deposit lacks, with no margin (`fundNeeds` in `components/funding/balance.ts`), and runs the
+  moves in its modal through `useChequebookConfirm` and `ChequebookProgress` (`ChequebookRun`).
+- The confirm step lists each move with every digit, and says each move is worked out again from the
   balance read when it is sent and never moves more than listed. A busy node keeps paying its
   peers, so its balance lands near the target, not on it.
 - The page follows each move through Sent, Mined and Confirmed. A move is confirmed once its block

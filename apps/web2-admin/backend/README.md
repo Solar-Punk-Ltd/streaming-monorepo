@@ -1487,8 +1487,8 @@ The Stamps tab tops up and dilutes the batches the nodes upload with, and
 the archive stamps, each named with the `nodeId` of the node that holds it as
 the manager's inventory lists it in `archiveBatches`. Each node pays for its own operations from its own wallet: a top-up in xBZZ, and
 the gas of either kind in xDAI. The admin signs nothing for them and nothing
-leaves the brand wallet, so a stamp request takes the page's confirm dialog
-and no password. `src/domain/funding/FundingStampService.ts` is the service,
+leaves the brand wallet, so a stamp request takes the funding wizard's confirm
+step and no password. `src/domain/funding/FundingStampService.ts` is the service,
 which `src/index.ts` builds with the client of the manager's funding API and
 which the funding service answers the two routes and the view's open stamp
 bulk with. The arithmetic is `stampQuote.ts` of `web2-admin-common`, the one
@@ -1547,7 +1547,7 @@ manager read for this request:
 costs that for each of the batch's `2^depth` chunks. That price may be lower
 than the one the page quoted the top-up at, never higher: a top-up whose
 price has risen since the page read it is refused, so it never costs more
-than the confirm dialog showed. A dilution raises the depth by its steps,
+than the confirm step showed. A dilution raises the depth by its steps,
 `expectedDepth + steps`, for the gas alone.
 
 **Journalled, answered, then relayed in turn.** Every item is written to
@@ -1661,8 +1661,8 @@ xBZZ than there is. Then it is refused, in this order, nothing journalled:
    chequebook bulk up, nor a chequebook bulk either of them: each has a lock
    and a check of its own.
 
-**The move, worked out again, never more than the dialog showed.** The
-confirm dialog listed `chequebookMove(target, availablePlur)`, the target less
+**The move, worked out again, never more than the confirm step showed.** The
+confirm step listed `chequebookMove(target, availablePlur)`, the target less
 the available balance the page showed: a deposit of the difference when the
 chequebook is under the target and a withdrawal of it when the chequebook is
 over. Between that reading and the request a busy node pays its peers out of
@@ -1778,7 +1778,7 @@ batch, or a single-node stage's own, or of the catalogue batch, once that one no
 longer pays: it has expired, its node holds it no more, or none is set
 ([docs/architecture/funding.md](../../../docs/architecture/funding.md#buying-a-new-batch)).
 The node pays from its own wallet, through the manager's funding API, so a
-purchase takes the page's confirm dialog and no password.
+purchase takes the funding wizard's confirm step and no password.
 `src/domain/funding/BatchPurchaseService.ts` is the service, which `src/index.ts`
 builds with the client of the manager's funding API and the catalogue move's
 port (`batchPurchasePorts.ts`), and which the funding service answers the routes
@@ -2129,7 +2129,7 @@ measuring, buying, copying or verifying.
 
 ### Buying a stamp
 
-A buy choice is the depth, the days, a label and the cost the dialog showed.
+A buy choice is the depth, the days, a label and the cost the confirm step showed.
 The admin prices it again at the price the manager's inventory reads now, and a
 cost that differs is refused as `price_moved`, with the new cost, so what is
 spent is what a user confirmed. `archiveBuyProblem` checks the rest, the

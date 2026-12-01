@@ -6,7 +6,7 @@
 
 import { formatRoundedUnits, XBZZ_DECIMALS } from './funding.js';
 
-/** The decimals a shortfall is said in, rounded up: three, as Fund all enters an amount. */
+/** The decimals a shortfall is said in, rounded up: three, as the funding wizard rounds what it sends. */
 export const SHORTFALL_PLACES = 3;
 
 /** Who pays for a stamp and what it is, as the wallet's sentences name them. */
