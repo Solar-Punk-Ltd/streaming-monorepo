@@ -1,12 +1,13 @@
 /**
  * Uploading a video against the RUNNING backend: the import wired into the start beside the export and the archive,
- * its routes mounted with the part that receives a file, and its job taking a whole file. Booting needs no ffmpeg.
+ * its routes mounted with the part that receives a file, and its job taking a whole file, from the last part or from
+ * the watch its boot starts. Booting needs no ffmpeg.
  * Nothing reaches a Bee node: the fresh instance has no catalogue node, so a start is refused, and the job pauses at
  * its check, for want of ffmpeg or because the file is no video. See README.md for how the suite runs.
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -23,8 +24,8 @@ import {
   type ImportOptionsResponse,
   type Stream,
 } from '@streaming-monorepo/web2-admin-common';
-import pg from 'pg';
 
+import { Database } from '../../src/domain/Database.js';
 import { ImportRepository } from '../../src/domain/import/ImportRepository.js';
 
 import { api, cleanup, login, raw, releaseStack, requireStack, stack } from './helpers.js';
@@ -36,7 +37,9 @@ const FILE = Buffer.from('not a video, in two parts');
 
 const created = new Set<string>();
 let buffer: string;
-let pool: pg.Pool;
+/** The instance's database, read as the backend reads it: BIGINT as a number. */
+let database: Database;
+let pool: Database['pool'];
 let brandOwner: string;
 let upload: Stream;
 
@@ -57,20 +60,51 @@ async function importNow(): Promise<ImportCurrentResponse['import']> {
   return (await api<ImportCurrentResponse>('GET', IMPORT_PATH)).import;
 }
 
+/** What a start makes, which the fresh instance refuses: the import's row, receiving, and its folder in the buffer. */
+async function madeImport(): Promise<string> {
+  const id = randomUUID();
+  const made = await new ImportRepository(pool).create({
+    id,
+    streamId: upload.id,
+    file: { fileName: 'talk.mp4', sizeBytes: FILE.length, lastModified: null },
+    batchId: 'a'.repeat(64),
+    feedOwner: brandOwner,
+    anchor: new Date(),
+    qualities: ['source'],
+    startedByUserId: null,
+    startedBy: 'itest',
+  });
+  assert.ok('row' in made, JSON.stringify(made));
+  await mkdir(path.join(buffer, id), { recursive: true });
+  return id;
+}
+
+/** The import once it is paused, or as it stands after `ms`. */
+async function pausedWithin(ms: number): Promise<ImportCurrentResponse['import']> {
+  const deadline = Date.now() + ms;
+  let now = await importNow();
+  while (now?.state !== 'paused' && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    now = await importNow();
+  }
+  return now;
+}
+
 before(async () => {
   // A buffer of the suite's own, so the export's and the import's sweeps at boot touch no other backend's folders.
   buffer = await mkdtemp(path.join(os.tmpdir(), 'import-boot-itest-'));
   process.env.EXPORT_DIR = buffer;
   await requireStack();
   await login();
-  pool = new pg.Pool({ connectionString: stack().databaseUrl, max: 2 });
+  database = new Database(stack().databaseUrl);
+  pool = database.pool;
   brandOwner = (await api<{ feed: { owner: string } }>('GET', '/api/config')).feed.owner;
   upload = await createUpload('itest upload');
 });
 
 after(async () => {
   await cleanup(created);
-  await pool?.end();
+  await database?.close();
   await releaseStack();
   delete process.env.EXPORT_DIR;
   await rm(buffer, { recursive: true, force: true });
@@ -113,22 +147,7 @@ describe('the upload, wired into the running backend', () => {
   });
 
   it('takes a file in parts, hands the whole file to the job, and holds the place the export and the archive share', async () => {
-    // What a start makes, which the fresh instance refuses: the row, and the import's folder in the buffer.
-    const id = randomUUID();
-    const made = await new ImportRepository(pool).create({
-      id,
-      streamId: upload.id,
-      file: { fileName: 'talk.mp4', sizeBytes: FILE.length, lastModified: null },
-      batchId: 'a'.repeat(64),
-      feedOwner: brandOwner,
-      anchor: new Date(),
-      qualities: ['source'],
-      startedByUserId: null,
-      startedBy: 'itest',
-    });
-    assert.ok('row' in made, JSON.stringify(made));
-    await mkdir(path.join(buffer, id), { recursive: true });
-
+    const id = await madeImport();
     const half = 10;
     const first = await raw('PUT', `${importFilePath(id)}?offset=0`, { raw: FILE.subarray(0, half) });
     assert.equal(first.status, 200, first.text);
@@ -141,12 +160,7 @@ describe('the upload, wired into the running backend', () => {
     assert.deepEqual(last.body, { bytesReceived: FILE.length });
 
     // The last part wakes the job, which pauses at its check: no ffmpeg here, or ffprobe finds no video.
-    const deadline = Date.now() + 20_000;
-    let now = await importNow();
-    while (now?.state !== 'paused' && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      now = await importNow();
-    }
+    const now = await pausedWithin(20_000);
     assert.equal(now?.state, 'paused', JSON.stringify(now));
     assert.equal(now?.streamId, upload.id);
     assert.ok(['problem', 'file'].includes(now?.pauseReason ?? ''), JSON.stringify(now));
@@ -179,5 +193,20 @@ describe('the upload, wired into the running backend', () => {
     const cancelled = await api<ImportCurrentResponse>('POST', importActionPath(id), { body: { action: 'cancel' } });
     assert.deepEqual(cancelled, { import: null });
     await assert.rejects(stat(path.join(buffer, id)), { code: 'ENOENT' }, 'the buffer is emptied');
+  });
+
+  it('carries on with a whole file left receiving: the watch the boot starts hands it to the job', async () => {
+    // As a stopped process can leave it: the whole file in the buffer and counted, and no part left to wake the job.
+    const id = await madeImport();
+    await writeFile(path.join(buffer, id, 'upload'), FILE);
+    assert.equal(await new ImportRepository(pool).countPart(id, 0, FILE.length, new Date()), FILE.length);
+
+    // The watch looks every ten seconds.
+    const now = await pausedWithin(30_000);
+    assert.equal(now?.state, 'paused', JSON.stringify(now));
+    assert.ok(['problem', 'file'].includes(now?.pauseReason ?? ''), JSON.stringify(now));
+
+    const cancelled = await api<ImportCurrentResponse>('POST', importActionPath(id), { body: { action: 'cancel' } });
+    assert.deepEqual(cancelled, { import: null });
   });
 });
