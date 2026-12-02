@@ -140,11 +140,11 @@ export function isFundingHistoryResult(value: unknown): value is FundingHistoryR
   return (FUNDING_HISTORY_RESULTS as readonly unknown[]).includes(value);
 }
 
-/** What a view calls each result. */
+/** What a view calls each result, in one word: why a line failed is in its details. */
 export const FUNDING_HISTORY_RESULT_NAMES: Readonly<Record<FundingHistoryResult, string>> = {
   pending: 'Pending',
-  done: 'Done',
-  failed: 'Failed',
+  done: 'Success',
+  failed: 'Failure',
   unknown: 'Unknown',
 };
 

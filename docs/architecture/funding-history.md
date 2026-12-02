@@ -12,19 +12,27 @@ it holds what the admin did and nothing else.
 
 A line is one action, and the tab opens with the newest first.
 
-| It shows       | Which is                                                                             |
-| -------------- | ------------------------------------------------------------------------------------ |
-| When           | The moment the action was asked for. For a notice, the moment its channel last tried |
-| What           | The action: a send, a top-up, a dilution, a purchase, a chequebook move, and so on   |
-| Node and stamp | The node it was for, by the label it had then, and the stamp, by its batch id        |
-| Amount         | What it moved or cost, in xBZZ or xDAI                                               |
-| Who            | The user who did it, by the username they had then, or "Auto top-up"                 |
-| Result         | Pending, Done, Failed or Unknown, with the reason beside a failed one                |
-| Transaction    | A link to its transaction on Gnosis Chain, for an action that has one                |
+| Column         | Which is                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| Date           | The moment the action was asked for. For a notice, the moment its channel last tried     |
+| Action         | A send, a top-up, a dilution, a purchase, a chequebook move, and so on                   |
+| Target         | The node, by the label it had then, and under it the stamp's batch id or a send's wallet |
+| Amount         | What it moved or cost, in xBZZ or xDAI, to two decimals; `<0.01` for under a hundredth   |
+| Executing user | The user who did it, by the username they had then, or "Auto top-up"                     |
+| Result         | Success, Pending, Failure or Unknown                                                     |
+| Transaction    | A link to its transaction on Gnosis Chain, for an action that has one                    |
 
-Opening a line shows its details: the numbers a settings save changed, before and after; a notice's
-title and text and how many times its channel was tried; a purchase's steps, each with its moment;
-the depth a dilution took a batch from and to; the send or the operation an item was part of.
+A chequebook move's target is its node alone: the admin keeps no chequebook's address.
+
+Each column but Transaction sorts by its header. Date reads the lines again in its order, the newest
+first or the oldest first. Another column sorts the lines read so far, and the tab says so while
+more are left to read.
+
+Details opens a modal with the line in full: the date, the target with its whole address, the exact
+amount, the executing user, the result and why a failed one failed, and the whole transaction hash.
+Under them come the details of its kind: the numbers a settings save changed, before and after; a
+notice's title and text and how many times its channel was tried; a purchase's steps, each with its
+moment; the depth a dilution took a batch from and to; the send or the operation an item was part of.
 
 One send from the brand wallet is a line for each of its transfers, and one stamp operation or
 chequebook operation is a line for each of its items, since each has a transaction and a result of
@@ -44,9 +52,10 @@ its own.
   | Auto top-up settings | The numbers saved, stamps marked and unmarked, a job paused or resumed, Run now |
   | Notifications        | Each notice on each channel, and each test notice                               |
 
-- **Result** picks among Pending, Done, Failed and Unknown.
+- **Result** picks among Success, Pending, Failure and Unknown.
 - **From** and **To** bound the lines by their moment.
-- **Order** is by a line's moment: the newest first, or the oldest first. Lines of one moment, to
+- **Order** is by a line's moment, which the Date column's header turns: the newest first, or the
+  oldest first. Lines of one moment, to
   the millisecond, follow their ids as text. A notice line's id is `notice:` and its row's number
   padded with zeros to 19 digits, so the notices of one moment keep their own order among the rest.
 - A page holds 50 lines, and the tab reads the page after it on demand. A line that arrives while

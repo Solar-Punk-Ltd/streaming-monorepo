@@ -1,9 +1,12 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
   Button,
   CircularProgress,
+  DialogContent,
+  DialogTitle,
+  Divider,
   Link,
   Paper,
   Stack,
@@ -13,6 +16,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TableSortLabel,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -38,20 +42,26 @@ import { formatDateTime } from '../../dateUtil';
 import { errorMessage } from '../../errors';
 import { shortHex } from '../../format';
 import { monoFont } from '../../theme/createAdminTheme';
+import { ModalDialog } from '../ModalDialog';
 import { txUrl } from './balance';
 import {
   HISTORY_JOB_NAMES,
   HISTORY_SETTINGS,
+  historyAmountShort,
   historyAmountText,
   historyFrom,
   historyRangeProblem,
+  historyTarget,
   historyTo,
   ITEM_STATE_NAMES,
   PURCHASE_PURPOSE_NAMES,
   purchaseStateName,
   runOutcomeText,
   settingText,
+  sortHistoryLines,
   xbzzExact,
+  type HistorySortDirection,
+  type HistorySortKey,
 } from './history';
 
 /** A label with its value beside it, the value the label's next sibling. */
@@ -77,26 +87,45 @@ function Hex({ value }: { value: string }) {
   );
 }
 
-/** What the Node and stamp column says of a line. */
-function Subject({ line }: { line: FundingHistoryLine }) {
-  const stamps =
-    line.stamp === null && (line.kind === 'auto_topup_mark' || line.kind === 'auto_topup_unmark')
-      ? line.detail.stamps.length
-      : 0;
+/** Text kept on one line, so a narrow screen scrolls the table rather than breaking its cells. */
+const ONE_LINE = { whiteSpace: 'nowrap' } as const;
+
+/** What the Target column says of a line: the node, and under it the address the action was on, centred. */
+function Target({ line }: { line: FundingHistoryLine }) {
+  const target = historyTarget(line);
+  if (target.name === null && target.address === null && target.note === null) return <>—</>;
   return (
-    <Stack>
-      {line.node ? <Typography variant="body2">{line.node.label}</Typography> : null}
-      {line.stamp ? (
-        <Typography variant="caption">
-          {line.stamp.label ? `${line.stamp.label} · ` : null}
-          <Hex value={line.stamp.batchId} />
+    <Stack sx={{ alignItems: 'center' }}>
+      {target.name ? (
+        <Typography variant="body2" sx={ONE_LINE}>
+          {target.name}
         </Typography>
       ) : null}
-      {stamps > 0 ? <Typography variant="caption">{stamps === 1 ? '1 stamp' : `${stamps} stamps`}</Typography> : null}
-      {!line.node && !line.stamp && stamps === 0 ? '—' : null}
+      {target.address ? (
+        <Typography
+          variant="caption"
+          title={target.address}
+          sx={{ ...ONE_LINE, fontFamily: monoFont, color: 'text.secondary' }}
+        >
+          ({shortHex(target.address)})
+        </Typography>
+      ) : null}
+      {target.note ? (
+        <Typography variant="caption" sx={ONE_LINE}>
+          {target.note}
+        </Typography>
+      ) : null}
     </Stack>
   );
 }
+
+/** The colour each result is said in. */
+const RESULT_COLORS: Readonly<Record<FundingHistoryResult, string | undefined>> = {
+  pending: undefined,
+  done: 'success.main',
+  failed: 'error.main',
+  unknown: 'warning.main',
+};
 
 /** The details of a settings save: each number before and after, the ones that changed marked. */
 function SettingsDetail({
@@ -209,7 +238,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
     case 'chequebook_withdraw':
       return (
         <Stack spacing={0.5}>
-          <Fact label="Target">{xbzzExact(line.detail.targetPlur)}</Fact>
+          <Fact label="Target balance">{xbzzExact(line.detail.targetPlur)}</Fact>
           <Fact label="Available then">{xbzzExact(line.detail.availablePlur)}</Fact>
           <Fact label="State">{ITEM_STATE_NAMES[line.detail.state]}</Fact>
           <Fact label="Part of operation">
@@ -271,64 +300,135 @@ function Detail({ line }: { line: FundingHistoryLine }) {
   }
 }
 
-const COLUMNS = 8;
-
-/** One action, and its details under it while it is open. */
-function Line({ line, open, onToggle }: { line: FundingHistoryLine; open: boolean; onToggle: () => void }) {
-  const detailId = `history-detail-${line.id}`;
+/** One action on one line, and Details, which opens all that is known of it. */
+function Line({ line, onDetails }: { line: FundingHistoryLine; onDetails: () => void }) {
   return (
-    <>
-      <TableRow data-line={line.id}>
-        <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDateTime(line.at)}</TableCell>
-        <TableCell>{FUNDING_HISTORY_KIND_NAMES[line.kind]}</TableCell>
-        <TableCell>
-          <Subject line={line} />
-        </TableCell>
-        <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-          {line.amount ? historyAmountText(line.amount) : '—'}
-        </TableCell>
-        <TableCell>{line.actor.name}</TableCell>
-        <TableCell>
-          <Stack>
-            <Typography variant="body2" sx={line.result === 'failed' ? { color: 'error.main' } : undefined}>
-              {FUNDING_HISTORY_RESULT_NAMES[line.result]}
-            </Typography>
-            {line.result === 'failed' && line.reason ? (
-              <Typography variant="caption" sx={{ color: 'error.main' }}>
-                {line.reason}
-              </Typography>
-            ) : null}
+    <TableRow data-line={line.id}>
+      <TableCell sx={ONE_LINE}>{formatDateTime(line.at)}</TableCell>
+      <TableCell sx={ONE_LINE}>{FUNDING_HISTORY_KIND_NAMES[line.kind]}</TableCell>
+      <TableCell align="center">
+        <Target line={line} />
+      </TableCell>
+      <TableCell
+        align="right"
+        title={line.amount ? historyAmountText(line.amount) : undefined}
+        sx={{ ...ONE_LINE, fontVariantNumeric: 'tabular-nums' }}
+      >
+        {line.amount ? historyAmountShort(line.amount) : '—'}
+      </TableCell>
+      <TableCell sx={ONE_LINE}>{line.actor.name}</TableCell>
+      <TableCell sx={{ ...ONE_LINE, color: RESULT_COLORS[line.result] }}>
+        {FUNDING_HISTORY_RESULT_NAMES[line.result]}
+      </TableCell>
+      <TableCell sx={ONE_LINE}>
+        {line.txHash ? (
+          <Link href={txUrl(line.txHash)} target="_blank" rel="noopener noreferrer" sx={{ fontFamily: monoFont }}>
+            {shortHex(line.txHash)}
+          </Link>
+        ) : null}
+      </TableCell>
+      <TableCell align="right" sx={ONE_LINE}>
+        <Button size="small" onClick={onDetails} aria-haspopup="dialog">
+          Details
+        </Button>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/**
+ * A line's details, in a modal: what the table shows, in full, why it failed, and what is known of its kind. Its X at
+ * the top right closes it.
+ */
+function LineDetails({ line, onClose }: { line: FundingHistoryLine; onClose: () => void }) {
+  const target = historyTarget(line);
+  const noTarget = target.name === null && target.address === null && target.note === null;
+  return (
+    <ModalDialog open onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="history-line-title">
+      <DialogTitle id="history-line-title">{FUNDING_HISTORY_KIND_NAMES[line.kind]}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2}>
+          <Stack spacing={0.5}>
+            <Fact label="Date">{formatDateTime(line.at)}</Fact>
+            <Fact label="Target">
+              {noTarget ? (
+                '—'
+              ) : (
+                <Stack component="span">
+                  {target.name ? <span>{target.name}</span> : null}
+                  {target.address ? (
+                    <Box component="span" sx={{ fontFamily: monoFont }}>
+                      {target.address}
+                    </Box>
+                  ) : null}
+                  {target.note ? <span>{target.note}</span> : null}
+                </Stack>
+              )}
+            </Fact>
+            <Fact label="Amount">{line.amount ? historyAmountText(line.amount) : '—'}</Fact>
+            <Fact label="Executing user">{line.actor.name}</Fact>
+            <Fact label="Result">{FUNDING_HISTORY_RESULT_NAMES[line.result]}</Fact>
+            {line.reason ? <Fact label="Why it failed">{line.reason}</Fact> : null}
+            <Fact label="Transaction">
+              {line.txHash ? (
+                <Link href={txUrl(line.txHash)} target="_blank" rel="noopener noreferrer" sx={{ fontFamily: monoFont }}>
+                  {line.txHash}
+                </Link>
+              ) : (
+                '—'
+              )}
+            </Fact>
           </Stack>
-        </TableCell>
-        <TableCell>
-          {line.txHash ? (
-            <Link href={txUrl(line.txHash)} target="_blank" rel="noopener noreferrer" sx={{ fontFamily: monoFont }}>
-              {shortHex(line.txHash)}
-            </Link>
-          ) : null}
-        </TableCell>
-        <TableCell align="right">
-          <Button size="small" onClick={onToggle} aria-expanded={open} aria-controls={open ? detailId : undefined}>
-            {open ? 'Hide' : 'Details'}
-          </Button>
-        </TableCell>
-      </TableRow>
-      {open ? (
-        <TableRow>
-          <TableCell colSpan={COLUMNS} id={detailId} aria-label={`Details of ${FUNDING_HISTORY_KIND_NAMES[line.kind]}`}>
-            <Detail line={line} />
-          </TableCell>
-        </TableRow>
-      ) : null}
-    </>
+          <Divider />
+          <Detail line={line} />
+        </Stack>
+      </DialogContent>
+    </ModalDialog>
+  );
+}
+
+/** The table's columns: the key each sorts by, or null for one that does not sort. */
+const COLUMNS: readonly { key: HistorySortKey | null; label: string; align?: 'center' | 'right' }[] = [
+  { key: 'date', label: 'Date' },
+  { key: 'action', label: 'Action' },
+  { key: 'target', label: 'Target', align: 'center' },
+  { key: 'amount', label: 'Amount', align: 'right' },
+  { key: 'user', label: 'Executing user' },
+  { key: 'result', label: 'Result' },
+  { key: null, label: 'Transaction' },
+];
+
+/** A column's header that sorts the table by it, and shows the way it sorts while it does. */
+function SortHeader({
+  sortKey,
+  label,
+  align,
+  sort,
+  onSort,
+}: {
+  sortKey: HistorySortKey;
+  label: string;
+  align?: 'center' | 'right';
+  sort: { key: HistorySortKey; direction: HistorySortDirection };
+  onSort: (key: HistorySortKey) => void;
+}) {
+  const active = sort.key === sortKey;
+  return (
+    <TableCell align={align} sx={ONE_LINE} sortDirection={active ? sort.direction : false}>
+      <TableSortLabel active={active} direction={active ? sort.direction : 'asc'} onClick={() => onSort(sortKey)}>
+        {label}
+      </TableSortLabel>
+    </TableCell>
   );
 }
 
 /**
  * The Funding page's History tab (`docs/architecture/funding-history.md`): every funding action taken through the
- * admin, the newest first, a page at a time, from `GET /api/funding/history`. The filters, the action groups, the
- * results, a range of days and the order, read the first page again when they change, and Show more reads the page
- * after the last one shown with its `nextCursor`. Opening a line shows its details.
+ * admin, a page at a time, from `GET /api/funding/history`. The filters, the action groups, the results and a range
+ * of days, read the first page again when they change, and Show more reads the page after the last one shown with its
+ * `nextCursor`. Each column but Transaction sorts by its header: Date reads the lines again in its order, the newest
+ * first as the tab opens or the oldest first, and another column sorts the lines read, which the tab says while more
+ * are left. Details opens all that is known of a line in a modal.
  *
  * The range is of whole days in the browser's own time zone: From is the start of its day, and To the end of its day,
  * which the query takes as the start of the day after it.
@@ -344,7 +444,11 @@ export function HistoryTab() {
   const [moreError, setMoreError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [reads, setReads] = useState(0);
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [sort, setSort] = useState<{ key: HistorySortKey; direction: HistorySortDirection }>({
+    key: 'date',
+    direction: 'desc',
+  });
+  const [detailOf, setDetailOf] = useState<FundingHistoryLine | null>(null);
   // Which read the page on screen comes from, so a page after it that lands once the filters changed is dropped.
   const generation = useRef(0);
 
@@ -360,7 +464,7 @@ export function HistoryTab() {
     setError(null);
     setMoreError(null);
     setLoadingMore(false);
-    setOpen(new Set());
+    setDetailOf(null);
     if (rangeProblem) return;
     api
       .fetchFundingHistory(query)
@@ -388,13 +492,23 @@ export function HistoryTab() {
     }
   };
 
-  const toggle = (id: string) =>
-    setOpen((shown) => {
-      const next = new Set(shown);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  /** A header pressed: Date reads the lines again in the other order, and another column sorts the lines read. */
+  const sortBy = (key: HistorySortKey) => {
+    if (key === 'date') {
+      const direction: HistorySortDirection =
+        sort.key !== 'date' ? (order === 'newest' ? 'desc' : 'asc') : sort.direction === 'desc' ? 'asc' : 'desc';
+      setSort({ key, direction });
+      setOrder(direction === 'desc' ? 'newest' : 'oldest');
+      return;
+    }
+    setSort((current) =>
+      current.key === key
+        ? { key, direction: current.direction === 'asc' ? 'desc' : 'asc' }
+        : { key, direction: 'asc' },
+    );
+  };
+
+  const lines = useMemo(() => (page ? sortHistoryLines(page.lines, sort.key, sort.direction) : []), [page, sort]);
 
   return (
     <Stack spacing={2}>
@@ -455,18 +569,6 @@ export function HistoryTab() {
               helperText={rangeProblem ?? undefined}
               slotProps={{ inputLabel: { shrink: true } }}
             />
-            <ToggleButtonGroup
-              size="small"
-              exclusive
-              value={order}
-              onChange={(_event, next: FundingHistoryOrder | null) => {
-                if (next) setOrder(next);
-              }}
-              aria-label="Order"
-            >
-              <ToggleButton value="newest">Newest first</ToggleButton>
-              <ToggleButton value="oldest">Oldest first</ToggleButton>
-            </ToggleButtonGroup>
           </Stack>
         </Stack>
       </Paper>
@@ -498,29 +600,42 @@ export function HistoryTab() {
       ) : null}
 
       {page !== null && page.lines.length > 0 ? (
-        <TableContainer component={Paper} variant="outlined">
+        <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
           <Table size="small" aria-label="Funding history">
             <TableHead>
               <TableRow>
-                <TableCell>When</TableCell>
-                <TableCell>What</TableCell>
-                <TableCell>Node and stamp</TableCell>
-                <TableCell align="right">Amount</TableCell>
-                <TableCell>Who</TableCell>
-                <TableCell>Result</TableCell>
-                <TableCell>Transaction</TableCell>
+                {COLUMNS.map((column) =>
+                  column.key === null ? (
+                    <TableCell key={column.label} sx={ONE_LINE}>
+                      {column.label}
+                    </TableCell>
+                  ) : (
+                    <SortHeader
+                      key={column.key}
+                      sortKey={column.key}
+                      label={column.label}
+                      sort={sort}
+                      onSort={sortBy}
+                      {...(column.align ? { align: column.align } : {})}
+                    />
+                  ),
+                )}
                 <TableCell />
               </TableRow>
             </TableHead>
             <TableBody>
-              {page.lines.map((line) => (
-                <Fragment key={line.id}>
-                  <Line line={line} open={open.has(line.id)} onToggle={() => toggle(line.id)} />
-                </Fragment>
+              {lines.map((line) => (
+                <Line key={line.id} line={line} onDetails={() => setDetailOf(line)} />
               ))}
             </TableBody>
           </Table>
         </TableContainer>
+      ) : null}
+
+      {page !== null && sort.key !== 'date' && page.nextCursor ? (
+        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+          {`Sorted among the ${page.lines.length} lines read. Show more reads further lines.`}
+        </Typography>
       ) : null}
 
       {moreError ? <Alert severity="error">{moreError}</Alert> : null}
@@ -531,6 +646,8 @@ export function HistoryTab() {
           </Button>
         </Box>
       ) : null}
+
+      {detailOf ? <LineDetails line={detailOf} onClose={() => setDetailOf(null)} /> : null}
     </Stack>
   );
 }

@@ -620,18 +620,24 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
 (`docs/architecture/funding-history.md`). It reads `GET /api/funding/history` a page at a time
 (`components/funding/HistoryTab.tsx`), the newest first.
 
-- A line per action: when, what, the node and the stamp, the amount, who, and the result, with the
-  reason in red beside a failed one. A line with a transaction links to it on the block explorer the
-  Balance tab links to; one without shows no link. Amounts are exact, xBZZ with 16 decimals and xDAI
-  with 18.
-- Details opens a line under it: a send's address, state and block; a purchase's terms and its steps;
-  a top-up's days, a dilution's depths and a chequebook move's target; the numbers a settings save
-  changed, before and after; the stamps a mark was put on or taken off; a job paused or resumed; how
-  Run jobs now went; a notice's channel, title, text and tries; a test notice's channel.
-- Filters: the action groups and the results, any number of each with none meaning all, From and To
-  as whole days in the browser's time zone, and Newest first or Oldest first. A change reads the
-  first page again, with the query the common `fundingHistorySearch` writes; To before From reads
-  nothing and says so. Show more reads the page after the last one shown with its `nextCursor`.
+- A line per action, in the columns Date, Action, Target, Amount, Executing user, Result and
+  Transaction, each cell on one line, so a narrow screen scrolls the table. The target is the node
+  and, centred under it, the stamp's batch id or a send's wallet in short; a chequebook move names
+  its node alone. Amounts are rounded to two decimals, `<0.01` for under a hundredth, with the exact
+  amount on hover. The result is one word: Success, Pending, Failure or Unknown. A line with a
+  transaction links to it on the block explorer the Balance tab links to; one without shows no link.
+- Each column but Transaction sorts by its header (`sortHistoryLines` in `history.ts`). Date reads
+  the history again in its order, the newest or the oldest first; another column sorts the lines
+  read, and a line under the table says so while Show more has more to read.
+- Details opens a modal (`components/ModalDialog.tsx`) with the line in full, why a failed one
+  failed, and what its kind adds: a send's address, state and block; a purchase's terms and its
+  steps; a top-up's days, a dilution's depths and a chequebook move's target balance; the numbers a
+  settings save changed, before and after; the stamps a mark was put on or taken off; a job paused or
+  resumed; how Run jobs now went; a notice's channel, title, text and tries; a test notice's channel.
+- Filters: the action groups and the results, any number of each with none meaning all, and From and
+  To as whole days in the browser's time zone. A change reads the first page again, with the query
+  the common `fundingHistorySearch` writes; To before From reads nothing and says so. Show more reads
+  the page after the last one shown with its `nextCursor`.
 - When the history cannot be read, the tab says why with Retry.
 
 ### Notifications, `#/notifications`

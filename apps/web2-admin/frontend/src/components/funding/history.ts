@@ -1,19 +1,109 @@
 import {
+  FUNDING_HISTORY_KIND_NAMES,
+  FUNDING_HISTORY_RESULT_NAMES,
   XBZZ_DECIMALS,
   XDAI_DECIMALS,
   type AutoTopUpSettings,
   type FundingHistoryAmount,
   type FundingHistoryDetailByKind,
+  type FundingHistoryLine,
   type FundingItemState,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { formatUnits } from './amounts';
+import { formatShort, formatUnits } from './amounts';
 import { JOB_TITLES } from './autoTopUp';
 
 /** An amount of a line, exact, with its unit: xBZZ from PLUR with 16 decimals, xDAI from wei with 18. */
 export function historyAmountText(amount: FundingHistoryAmount): string {
   const decimals = amount.unit === 'xBZZ' ? XBZZ_DECIMALS : XDAI_DECIMALS;
   return `${formatUnits(amount.value, decimals)} ${amount.unit}`;
+}
+
+/**
+ * An amount of a line as the table shows it: rounded half up to two decimals, and `<0.01` for one above zero that
+ * rounds to nothing. The line's details show it exact, and its transaction to the last digit.
+ */
+export function historyAmountShort(amount: FundingHistoryAmount): string {
+  const decimals = amount.unit === 'xBZZ' ? XBZZ_DECIMALS : XDAI_DECIMALS;
+  return `${formatShort(amount.value, decimals, 2)} ${amount.unit}`;
+}
+
+/**
+ * What the Target column says of a line: the node, by the label it had then, and under it the address the action was
+ * on, the stamp's batch id or a send's wallet. A line with no node names its stamp by its label, and a change of marks
+ * on several stamps counts them. A chequebook move names its node alone, since the admin keeps no chequebook's address.
+ */
+export interface HistoryTarget {
+  name: string | null;
+  address: string | null;
+  note: string | null;
+}
+
+export function historyTarget(line: FundingHistoryLine): HistoryTarget {
+  const stamps =
+    line.stamp === null && (line.kind === 'auto_topup_mark' || line.kind === 'auto_topup_unmark')
+      ? line.detail.stamps.length
+      : 0;
+  return {
+    name: line.node?.label ?? line.stamp?.label ?? null,
+    address: line.stamp?.batchId ?? (line.kind === 'wallet_send' ? line.detail.toAddress : null),
+    note: stamps === 0 ? null : stamps === 1 ? '1 stamp' : `${stamps} stamps`,
+  };
+}
+
+/** The columns the table sorts by. Date is the order the server reads the lines in; the others sort the lines read. */
+export type HistorySortKey = 'date' | 'action' | 'target' | 'amount' | 'user' | 'result';
+export type HistorySortDirection = 'asc' | 'desc';
+
+/** What a line sorts by in a text column, or '' for a line with nothing there. */
+function sortText(line: FundingHistoryLine, key: Exclude<HistorySortKey, 'date' | 'amount'>): string {
+  switch (key) {
+    case 'action':
+      return FUNDING_HISTORY_KIND_NAMES[line.kind];
+    case 'target': {
+      const target = historyTarget(line);
+      return [target.name, target.address, target.note].filter((part) => part !== null).join(' ');
+    }
+    case 'user':
+      return line.actor.name;
+    case 'result':
+      return FUNDING_HISTORY_RESULT_NAMES[line.result];
+  }
+}
+
+/** An amount's base units, or null for a line with none, or with one that is not a whole number. */
+function amountUnits(amount: FundingHistoryAmount | null): bigint | null {
+  if (amount === null || !/^\d+$/.test(amount.value)) return null;
+  return BigInt(amount.value);
+}
+
+/**
+ * The lines read, sorted by a column other than Date in `direction`. Amounts sort by their unit first, xBZZ before
+ * xDAI, then by their value. A line with nothing in the column comes last either way, and lines that tie keep the
+ * order they were read in, which is by their moment. Date leaves the lines as the server read them.
+ */
+export function sortHistoryLines(
+  lines: readonly FundingHistoryLine[],
+  key: HistorySortKey,
+  direction: HistorySortDirection,
+): FundingHistoryLine[] {
+  if (key === 'date') return [...lines];
+  const sign = direction === 'asc' ? 1 : -1;
+  const compare = (a: FundingHistoryLine, b: FundingHistoryLine): number => {
+    if (key === 'amount') {
+      const [ua, ub] = [amountUnits(a.amount), amountUnits(b.amount)];
+      if (ua === null || ub === null) return ua === ub ? 0 : ua === null ? 1 : -1;
+      if (a.amount?.unit !== b.amount?.unit) return (a.amount?.unit ?? '').localeCompare(b.amount?.unit ?? '');
+      return ua === ub ? 0 : sign * (ua < ub ? -1 : 1);
+    }
+    const [ta, tb] = [sortText(a, key), sortText(b, key)];
+    if (ta === '' || tb === '') return ta === tb ? 0 : ta === '' ? 1 : -1;
+    return sign * ta.localeCompare(tb);
+  };
+  return lines
+    .map((line, index) => ({ line, index }))
+    .sort((a, b) => compare(a.line, b.line) || a.index - b.index)
+    .map(({ line }) => line);
 }
 
 /** PLUR as exact xBZZ, for a detail. */
