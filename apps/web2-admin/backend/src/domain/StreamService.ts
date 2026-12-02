@@ -259,6 +259,7 @@ export class StreamService {
       title: input.title,
       description: '',
       tags: [],
+      links: [],
       media_type: input.mediaType,
       scheduled_start_time: null,
       publish_key: newPublishKey(),

@@ -424,6 +424,7 @@ describe('a thumbnail by its reference', () => {
         title,
         description: 'a stream whose image the network gives no more',
         tags: [],
+        links: [],
         media_type: 'video',
         scheduled_start_time: null,
         publish_key: newPublishKey(),
