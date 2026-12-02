@@ -875,7 +875,8 @@ open over whichever page is shown.
   node", "The funds are slow to arrive on 1 node", "Waits for its confirm", "Waits for another
   stamp operation" (or for other chequebook moves, or another archive stamp's purchase), "Under
   way", "Done", or "Failed" with the reason. A line opens its run's wizard in place of the list. A
-  finished run's line has Dismiss, which takes it off the list for everyone.
+  finished run's line has Dismiss, which takes it off the list for everyone. Dismiss all, on the
+  line that says how many places are in use, dismisses every finished run, one after the other.
 - **Starting a run.** Start Wizard starts a run with what was chosen and opens its wizard. On a
   batch, a chequebook, a Buy new row or an archive that an open run holds, it opens that run's
   wizard instead. While five runs are open it starts none and says "All five funding runs are in

@@ -556,6 +556,55 @@ describe('the list of the funding runs', () => {
     expect(screen.queryByRole('status', { name: 'funding runs' })).not.toBeInTheDocument();
   });
 
+  it('dismisses every finished run with Dismiss all, on the line of the places in use, one after the other', async () => {
+    const open = AT.needs();
+    const failed = AT.failed({ id: RUN_C, kind: 'archive_stamp', title: 'Buy an archive stamp' });
+    let runs = answer(open, AT.done({ id: RUN_B, title: 'Top up 1 batch' }), failed);
+    let answerFirst = () => undefined as void;
+    const firstAnswered = new Promise<void>((resolve) => (answerFirst = resolve));
+    const fetchMock = serve(
+      () => runs,
+      [
+        {
+          method: 'POST',
+          path: fundingRunActionsPath(RUN_B),
+          respond: async () => {
+            await firstAnswered;
+            return jsonOk((runs = answer(open, failed)));
+          },
+        },
+        { method: 'POST', path: fundingRunActionsPath(RUN_C), respond: () => jsonOk((runs = answer(open))) },
+      ],
+    );
+    const posts = () =>
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([input]) => String(input));
+    renderHeader();
+    const list = await openList();
+
+    const places = within(list).getByText('1 of 5 places in use. A finished run holds none.');
+    const dismissAll = within(list).getByRole('button', { name: 'Dismiss all' });
+    expect(dismissAll.parentElement).toBe(places.parentElement);
+    const row = getComputedStyle(places.parentElement!);
+    expect(row.flexDirection).toBe('row');
+    // The same gap on each side as the lines: their words start 16 px in, and their Dismiss ends 16 px in.
+    const line = getComputedStyle(within(list).getByRole('button', { name: /Buy an archive stamp/ }));
+    const lineDismiss = getComputedStyle(within(list).getAllByRole('button', { name: 'Dismiss' })[0]!.parentElement!);
+    expect([line.paddingLeft, lineDismiss.right]).toEqual(['16px', '16px']);
+    expect([row.paddingLeft, row.paddingRight]).toEqual([line.paddingLeft, lineDismiss.right]);
+
+    fireEvent.click(dismissAll);
+    await waitFor(() => expect(posts()).toEqual([fundingRunActionsPath(RUN_B)]));
+    expect(dismissAll).toBeDisabled();
+    for (const line of within(list).getAllByRole('button', { name: 'Dismiss' })) expect(line).toBeDisabled();
+
+    answerFirst();
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
+    expect(posts()).toEqual([fundingRunActionsPath(RUN_B), fundingRunActionsPath(RUN_C)]);
+    expect(bodyOf(fetchMock, fundingRunActionsPath(RUN_C))).toEqual({ action: 'dismiss' });
+    expect(within(list).getByText('Top up 2 batches')).toBeInTheDocument();
+    expect(within(list).queryByRole('button', { name: 'Dismiss all' })).not.toBeInTheDocument();
+  });
+
   it("opens a run's wizard from its line, in place of the list", async () => {
     serve(() => answer(AT.needs(), AT.confirm({ id: RUN_B, title: 'Apply 2 chequebook moves' })));
     renderHeader();

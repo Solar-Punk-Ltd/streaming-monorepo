@@ -196,6 +196,8 @@ stands, in the colour of its own state:
 | Done                                          | Done, or Failed with the reason                                                                        |
 
 A line opens the run's wizard, over whichever page is shown. A finished run's line has Dismiss.
+Dismiss all, on the line that says how many places are in use, dismisses every finished run, one
+after the other.
 
 The indicator is orange while a run waits for a person or has failed: at What's needed or at the
 confirm with the turn free, at a slow arrival, and once failed. It is green when every run in the
