@@ -25,6 +25,14 @@ export interface FundingHistorySourceQuery {
   /** The range of a line's moment: at `from` or after it, and before `to`. Null leaves that end open. */
   from: Date | null;
   to: Date | null;
+  /**
+   * Texts a line's target, executing user and transaction hash must hold, any case, or null for no search: the target
+   * is the node's label and id, the stamp's batch id with `0x` and its label, and a send's wallet; the user is the
+   * username, or the system's name for the admin's own. A line with nothing there matches no such text.
+   */
+  target: string | null;
+  user: string | null;
+  tx: string | null;
   order: FundingHistoryOrder;
   /** The most lines to answer, 1 or more. */
   limit: number;

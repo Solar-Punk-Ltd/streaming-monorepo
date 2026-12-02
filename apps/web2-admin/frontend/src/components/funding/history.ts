@@ -6,7 +6,9 @@ import {
   type AutoTopUpSettings,
   type FundingHistoryAmount,
   type FundingHistoryDetailByKind,
+  type FundingHistoryGroup,
   type FundingHistoryLine,
+  type FundingHistoryResult,
   type FundingItemState,
 } from '@streaming-monorepo/web2-admin-common';
 
@@ -30,12 +32,15 @@ export function historyAmountShort(amount: FundingHistoryAmount): string {
 
 /**
  * What the Target column says of a line: the node, by the label it had then, and under it the address the action was
- * on, the stamp's batch id or a send's wallet. A line with no node names its stamp by its label, and a change of marks
- * on several stamps counts them. A chequebook move names its node alone, since the admin keeps no chequebook's address.
+ * on, the stamp's batch id or a send's wallet, with what that address is. A line with no node names its stamp by its
+ * label, and a change of marks on several stamps counts them. A chequebook move names its node alone, since the admin
+ * keeps no chequebook's address.
  */
 export interface HistoryTarget {
   name: string | null;
   address: string | null;
+  /** What the address is, as a copy of it is called: null with no address. */
+  addressLabel: 'Batch id' | 'Wallet address' | null;
   note: string | null;
 }
 
@@ -44,11 +49,78 @@ export function historyTarget(line: FundingHistoryLine): HistoryTarget {
     line.stamp === null && (line.kind === 'auto_topup_mark' || line.kind === 'auto_topup_unmark')
       ? line.detail.stamps.length
       : 0;
+  const wallet = line.kind === 'wallet_send' ? line.detail.toAddress : null;
   return {
     name: line.node?.label ?? line.stamp?.label ?? null,
-    address: line.stamp?.batchId ?? (line.kind === 'wallet_send' ? line.detail.toAddress : null),
+    address: line.stamp?.batchId ?? wallet,
+    addressLabel: line.stamp ? 'Batch id' : wallet !== null ? 'Wallet address' : null,
     note: stamps === 0 ? null : stamps === 1 ? '1 stamp' : `${stamps} stamps`,
   };
+}
+
+/** The columns that filter the history, each from an icon in its header. Amount has none. */
+export type HistoryFilterColumn = 'date' | 'action' | 'target' | 'user' | 'result' | 'tx';
+
+/** The filters as they are set: the groups and results ticked, the days picked and the texts typed. */
+export interface HistoryFilters {
+  groups: FundingHistoryGroup[];
+  results: FundingHistoryResult[];
+  fromDay: string;
+  toDay: string;
+  target: string;
+  user: string;
+  tx: string;
+}
+
+export const NO_HISTORY_FILTERS: HistoryFilters = {
+  groups: [],
+  results: [],
+  fromDay: '',
+  toDay: '',
+  target: '',
+  user: '',
+  tx: '',
+};
+
+/** Whether a column's filter holds anything, which its icon shows. */
+export function historyFilterOn(filters: HistoryFilters, column: HistoryFilterColumn): boolean {
+  switch (column) {
+    case 'date':
+      return filters.fromDay !== '' || filters.toDay !== '';
+    case 'action':
+      return filters.groups.length > 0;
+    case 'result':
+      return filters.results.length > 0;
+    case 'target':
+    case 'user':
+    case 'tx':
+      return filters[column].trim() !== '';
+  }
+}
+
+/** The filters with one column's emptied, the others kept. */
+export function clearHistoryFilter(filters: HistoryFilters, column: HistoryFilterColumn): HistoryFilters {
+  switch (column) {
+    case 'date':
+      return { ...filters, fromDay: '', toDay: '' };
+    case 'action':
+      return { ...filters, groups: [] };
+    case 'result':
+      return { ...filters, results: [] };
+    case 'target':
+    case 'user':
+    case 'tx':
+      return { ...filters, [column]: '' };
+  }
+}
+
+/**
+ * A choice ticked or unticked: added when it was not chosen, taken out when it was, the choices kept in the order they
+ * are offered in, so one set of choices always asks the same query.
+ */
+export function toggledChoice<T>(chosen: readonly T[], choice: T, offered: readonly T[]): T[] {
+  const next = chosen.includes(choice) ? chosen.filter((each) => each !== choice) : [...chosen, choice];
+  return offered.filter((each) => next.includes(each));
 }
 
 /** The columns the table sorts by. Date is the order the server reads the lines in; the others sort the lines read. */

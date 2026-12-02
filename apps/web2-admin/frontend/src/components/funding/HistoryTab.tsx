@@ -1,14 +1,22 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
   Alert,
   Box,
   Button,
+  Checkbox,
   CircularProgress,
   DialogContent,
   DialogTitle,
   Divider,
+  FormControlLabel,
+  FormGroup,
+  IconButton,
   Link,
   Paper,
+  Popover,
   Stack,
   Table,
   TableBody,
@@ -18,18 +26,20 @@ import {
   TableRow,
   TableSortLabel,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
 } from '@mui/material';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import FilterAltIcon from '@mui/icons-material/FilterAlt';
+import FilterAltOutlinedIcon from '@mui/icons-material/FilterAltOutlined';
 import {
   FUNDING_HISTORY_GROUP_NAMES,
   FUNDING_HISTORY_GROUPS,
   FUNDING_HISTORY_KIND_NAMES,
   FUNDING_HISTORY_RESULT_NAMES,
   FUNDING_HISTORY_RESULTS,
+  FUNDING_HISTORY_SEARCH_MAX,
   NOTIFICATION_CHANNEL_NAMES,
-  type FundingHistoryGroup,
   type FundingHistoryLine,
   type FundingHistoryOrder,
   type FundingHistoryQuery,
@@ -38,28 +48,37 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
+import { copyText } from '../../clipboard';
 import { formatDateTime } from '../../dateUtil';
 import { errorMessage } from '../../errors';
 import { shortHex } from '../../format';
 import { monoFont } from '../../theme/createAdminTheme';
+import { CopyButton } from '../CopyButton';
 import { ModalDialog } from '../ModalDialog';
+import { useSnackbar } from '../Snackbar';
 import { txUrl } from './balance';
 import {
+  clearHistoryFilter,
   HISTORY_JOB_NAMES,
   HISTORY_SETTINGS,
   historyAmountShort,
   historyAmountText,
+  historyFilterOn,
   historyFrom,
   historyRangeProblem,
   historyTarget,
   historyTo,
   ITEM_STATE_NAMES,
+  NO_HISTORY_FILTERS,
   PURCHASE_PURPOSE_NAMES,
   purchaseStateName,
   runOutcomeText,
   settingText,
   sortHistoryLines,
+  toggledChoice,
   xbzzExact,
+  type HistoryFilterColumn,
+  type HistoryFilters,
   type HistorySortDirection,
   type HistorySortKey,
 } from './history';
@@ -87,10 +106,82 @@ function Hex({ value }: { value: string }) {
   );
 }
 
+/**
+ * A value that copies itself whole when it is clicked, and says so: an address, a hash or an id. It shows the value
+ * short, or whole when asked to, and the whole of it on hover.
+ */
+function CopyOnClick({ value, label, whole = false }: { value: string; label: string; whole?: boolean }) {
+  const snackbar = useSnackbar();
+  const shown = whole ? value : shortHex(value);
+  const copy = async () => {
+    if ((await copyText(value)) === 'copied') snackbar.success(`${label} copied to your clipboard.`);
+    else snackbar.error(`Could not copy the ${label.toLowerCase()}.`);
+  };
+  return (
+    <Link
+      component="button"
+      type="button"
+      underline="hover"
+      title={`${value}\nClick to copy`}
+      aria-label={`Copy ${label.toLowerCase()} ${shown}`}
+      onClick={(event: MouseEvent) => {
+        event.stopPropagation();
+        void copy();
+      }}
+      sx={{
+        color: 'inherit',
+        fontFamily: monoFont,
+        verticalAlign: 'baseline',
+        textAlign: 'left',
+        overflowWrap: 'anywhere',
+      }}
+    >
+      {shown}
+    </Link>
+  );
+}
+
 /** Text kept on one line, so a narrow screen scrolls the table rather than breaking its cells. */
 const ONE_LINE = { whiteSpace: 'nowrap' } as const;
 
-/** What the Target column says of a line: the node, and under it the address the action was on, centred. */
+/**
+ * The Details column, kept in view at the table's right edge while a narrow screen scrolls the rest, on a background
+ * of its own so the cells it covers do not show through.
+ */
+const DETAILS_CELL = {
+  ...ONE_LINE,
+  position: 'sticky',
+  right: 0,
+  zIndex: 1,
+  bgcolor: 'background.paper',
+  borderLeft: 1,
+  borderLeftColor: 'divider',
+} as const;
+
+/**
+ * Details' header cell, in the corner where the header row and the Details column meet: above both, since the other
+ * column names slide under it sideways and the lines' Details cells slide under it as the lines scroll.
+ */
+const DETAILS_HEAD_CELL = { ...DETAILS_CELL, zIndex: 3 } as const;
+
+/** A column name, on the table's own background while the lines scroll under it. */
+const HEAD_CELL = { ...ONE_LINE, bgcolor: 'background.paper' } as const;
+
+/**
+ * The table's frame, in which the lines scroll under the column names: as tall as the screen leaves below the page's
+ * heading and tabs, and 320 px at least, so the column names stay in view and so does the scrollbar a narrow screen
+ * scrolls the table sideways with.
+ */
+const TABLE_FRAME = {
+  overflowX: 'auto',
+  overflowY: 'auto',
+  maxHeight: 'max(320px, calc(100dvh - 264px))',
+} as const;
+
+/**
+ * What the Target column says of a line: the node, and under it the address the action was on, centred. A click on
+ * the address copies it whole.
+ */
 function Target({ line }: { line: FundingHistoryLine }) {
   const target = historyTarget(line);
   if (target.name === null && target.address === null && target.note === null) return <>—</>;
@@ -101,13 +192,9 @@ function Target({ line }: { line: FundingHistoryLine }) {
           {target.name}
         </Typography>
       ) : null}
-      {target.address ? (
-        <Typography
-          variant="caption"
-          title={target.address}
-          sx={{ ...ONE_LINE, fontFamily: monoFont, color: 'text.secondary' }}
-        >
-          ({shortHex(target.address)})
+      {target.address && target.addressLabel ? (
+        <Typography variant="caption" sx={{ ...ONE_LINE, color: 'text.secondary' }}>
+          (<CopyOnClick value={target.address} label={target.addressLabel} />)
         </Typography>
       ) : null}
       {target.note ? (
@@ -168,9 +255,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
       return (
         <Stack spacing={0.5}>
           <Fact label="To">
-            <Box component="span" sx={{ fontFamily: monoFont }}>
-              {line.detail.toAddress}
-            </Box>
+            <CopyOnClick value={line.detail.toAddress} label="Wallet address" whole />
           </Fact>
           <Fact label="State">{ITEM_STATE_NAMES[line.detail.state]}</Fact>
           <Fact label="Block">{line.detail.blockNumber ?? '—'}</Fact>
@@ -191,7 +276,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           <Fact label="Amount per chunk">{line.detail.amountPerChunkPlur} PLUR</Fact>
           {line.detail.replacesBatchId ? (
             <Fact label="In place of">
-              <Hex value={line.detail.replacesBatchId} />
+              <CopyOnClick value={line.detail.replacesBatchId} label="Batch id" />
             </Fact>
           ) : null}
           <Fact label="State">{purchaseStateName(line.detail.state)}</Fact>
@@ -254,7 +339,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
         <Box component="ul" sx={{ m: 0, pl: 2.5 }} aria-label="Stamps">
           {line.detail.stamps.map((stamp) => (
             <li key={stamp.batchId}>
-              <Hex value={stamp.batchId} />
+              <CopyOnClick value={stamp.batchId} label="Batch id" />
               {stamp.nodeId ? ` on ${stamp.nodeId}` : null}
             </li>
           ))}
@@ -300,6 +385,71 @@ function Detail({ line }: { line: FundingHistoryLine }) {
   }
 }
 
+/**
+ * What a line holds for debugging: its id, its node's id, its moment in UTC, and the line whole as the API answered
+ * it, to copy as JSON. It is open from the start for a line that failed or whose result is unknown.
+ */
+function DebugDetails({ line }: { line: FundingHistoryLine }) {
+  const snackbar = useSnackbar();
+  const json = JSON.stringify(line, null, 2);
+  const copyJson = async () => {
+    if ((await copyText(json)) === 'copied') snackbar.success('The line copied to your clipboard as JSON.');
+    else snackbar.error('Could not copy the line.');
+  };
+  return (
+    <Accordion
+      defaultExpanded={line.result === 'failed' || line.result === 'unknown'}
+      disableGutters
+      variant="outlined"
+      slotProps={{ transition: { unmountOnExit: true } }}
+    >
+      <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+        <Typography variant="subtitle2">For debugging</Typography>
+      </AccordionSummary>
+      <AccordionDetails>
+        <Stack spacing={1}>
+          <Stack spacing={0.5}>
+            <Fact label="Line id">
+              <CopyOnClick value={line.id} label="Line id" whole />
+            </Fact>
+            {line.node ? (
+              <Fact label="Node id">
+                <CopyOnClick value={line.node.id} label="Node id" whole />
+              </Fact>
+            ) : null}
+            <Fact label="Moment, UTC">{line.at}</Fact>
+          </Stack>
+          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+            The line as the API answered it:
+          </Typography>
+          <Box
+            component="pre"
+            sx={{
+              m: 0,
+              p: 1,
+              maxHeight: 240,
+              overflow: 'auto',
+              fontFamily: monoFont,
+              fontSize: '0.75rem',
+              bgcolor: 'action.hover',
+              borderRadius: 1,
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+            }}
+          >
+            {json}
+          </Box>
+          <Box>
+            <Button size="small" startIcon={<ContentCopyIcon />} onClick={() => void copyJson()}>
+              Copy as JSON
+            </Button>
+          </Box>
+        </Stack>
+      </AccordionDetails>
+    </Accordion>
+  );
+}
+
 /** One action on one line, and Details, which opens all that is known of it. */
 function Line({ line, onDetails }: { line: FundingHistoryLine; onDetails: () => void }) {
   return (
@@ -327,7 +477,7 @@ function Line({ line, onDetails }: { line: FundingHistoryLine; onDetails: () => 
           </Link>
         ) : null}
       </TableCell>
-      <TableCell align="right" sx={ONE_LINE}>
+      <TableCell align="right" sx={DETAILS_CELL}>
         <Button size="small" onClick={onDetails} aria-haspopup="dialog">
           Details
         </Button>
@@ -337,8 +487,8 @@ function Line({ line, onDetails }: { line: FundingHistoryLine; onDetails: () => 
 }
 
 /**
- * A line's details, in a modal: what the table shows, in full, why it failed, and what is known of its kind. Its X at
- * the top right closes it.
+ * A line's details, in a modal: what the table shows, in full, why it failed, what is known of its kind, and what
+ * it holds for debugging. Its X at the top right closes it.
  */
 function LineDetails({ line, onClose }: { line: FundingHistoryLine; onClose: () => void }) {
   const target = historyTarget(line);
@@ -356,10 +506,10 @@ function LineDetails({ line, onClose }: { line: FundingHistoryLine; onClose: () 
               ) : (
                 <Stack component="span">
                   {target.name ? <span>{target.name}</span> : null}
-                  {target.address ? (
-                    <Box component="span" sx={{ fontFamily: monoFont }}>
-                      {target.address}
-                    </Box>
+                  {target.address && target.addressLabel ? (
+                    <span>
+                      <CopyOnClick value={target.address} label={target.addressLabel} whole />
+                    </span>
                   ) : null}
                   {target.note ? <span>{target.note}</span> : null}
                 </Stack>
@@ -371,9 +521,17 @@ function LineDetails({ line, onClose }: { line: FundingHistoryLine; onClose: () 
             {line.reason ? <Fact label="Why it failed">{line.reason}</Fact> : null}
             <Fact label="Transaction">
               {line.txHash ? (
-                <Link href={txUrl(line.txHash)} target="_blank" rel="noopener noreferrer" sx={{ fontFamily: monoFont }}>
-                  {line.txHash}
-                </Link>
+                <Stack component="span" direction="row" sx={{ alignItems: 'center' }}>
+                  <Link
+                    href={txUrl(line.txHash)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    sx={{ fontFamily: monoFont, overflowWrap: 'anywhere' }}
+                  >
+                    {line.txHash}
+                  </Link>
+                  <CopyButton value={line.txHash} label="Transaction hash" />
+                </Stack>
               ) : (
                 '—'
               )}
@@ -381,85 +539,328 @@ function LineDetails({ line, onClose }: { line: FundingHistoryLine; onClose: () 
           </Stack>
           <Divider />
           <Detail line={line} />
+          <DebugDetails line={line} />
         </Stack>
       </DialogContent>
     </ModalDialog>
   );
 }
 
-/** The table's columns: the key each sorts by, or null for one that does not sort. */
-const COLUMNS: readonly { key: HistorySortKey | null; label: string; align?: 'center' | 'right' }[] = [
-  { key: 'date', label: 'Date' },
-  { key: 'action', label: 'Action' },
-  { key: 'target', label: 'Target', align: 'center' },
-  { key: 'amount', label: 'Amount', align: 'right' },
-  { key: 'user', label: 'Executing user' },
-  { key: 'result', label: 'Result' },
-  { key: null, label: 'Transaction' },
+/**
+ * The table's columns: the key each sorts by and the filter its header opens, null where it has none. Transaction
+ * does not sort, and Amount does not filter.
+ */
+const COLUMNS: readonly {
+  label: string;
+  sort: HistorySortKey | null;
+  filter: HistoryFilterColumn | null;
+  align?: 'center' | 'right';
+}[] = [
+  { label: 'Date', sort: 'date', filter: 'date' },
+  { label: 'Action', sort: 'action', filter: 'action' },
+  { label: 'Target', sort: 'target', filter: 'target', align: 'center' },
+  { label: 'Amount', sort: 'amount', filter: null, align: 'right' },
+  { label: 'Executing user', sort: 'user', filter: 'user' },
+  { label: 'Result', sort: 'result', filter: 'result' },
+  { label: 'Transaction', sort: null, filter: 'tx' },
 ];
 
-/** A column's header that sorts the table by it, and shows the way it sorts while it does. */
-function SortHeader({
-  sortKey,
-  label,
-  align,
+/** The name of the column each filter is in. */
+const FILTER_COLUMN_NAMES: Readonly<Record<HistoryFilterColumn, string>> = {
+  date: 'Date',
+  action: 'Action',
+  target: 'Target',
+  user: 'Executing user',
+  result: 'Result',
+  tx: 'Transaction',
+};
+
+type Sort = { key: HistorySortKey; direction: HistorySortDirection };
+
+/** The icon in front of a column's name that opens its filter, filled in the primary colour while the filter is on. */
+function FilterButton({
+  column,
+  on,
+  onOpen,
+}: {
+  column: HistoryFilterColumn;
+  on: boolean;
+  onOpen: (column: HistoryFilterColumn, anchor: HTMLElement) => void;
+}) {
+  const name = `Filter by ${FILTER_COLUMN_NAMES[column]}${on ? ' (on)' : ''}`;
+  return (
+    <IconButton
+      size="small"
+      color={on ? 'primary' : 'default'}
+      aria-label={name}
+      aria-haspopup="dialog"
+      title={name}
+      onClick={(event) => onOpen(column, event.currentTarget)}
+      sx={{ p: 0.25 }}
+    >
+      {on ? <FilterAltIcon fontSize="inherit" /> : <FilterAltOutlinedIcon fontSize="inherit" />}
+    </IconButton>
+  );
+}
+
+/**
+ * A column's header: the icon of its filter, then its name, which sorts the table by it and shows the way it sorts
+ * while it does. The header is named by the column alone.
+ */
+function HeaderCell({
+  column,
   sort,
   onSort,
+  filterOn,
+  onFilter,
 }: {
-  sortKey: HistorySortKey;
-  label: string;
-  align?: 'center' | 'right';
-  sort: { key: HistorySortKey; direction: HistorySortDirection };
+  column: (typeof COLUMNS)[number];
+  sort: Sort;
   onSort: (key: HistorySortKey) => void;
+  filterOn: boolean;
+  onFilter: (column: HistoryFilterColumn, anchor: HTMLElement) => void;
 }) {
-  const active = sort.key === sortKey;
+  const sortKey = column.sort;
+  const active = sortKey !== null && sort.key === sortKey;
   return (
-    <TableCell align={align} sx={ONE_LINE} sortDirection={active ? sort.direction : false}>
-      <TableSortLabel active={active} direction={active ? sort.direction : 'asc'} onClick={() => onSort(sortKey)}>
-        {label}
-      </TableSortLabel>
+    <TableCell
+      align={column.align}
+      aria-label={column.label}
+      sortDirection={active ? sort.direction : false}
+      sx={HEAD_CELL}
+    >
+      <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
+        {column.filter ? <FilterButton column={column.filter} on={filterOn} onOpen={onFilter} /> : null}
+        {sortKey ? (
+          <TableSortLabel active={active} direction={active ? sort.direction : 'asc'} onClick={() => onSort(sortKey)}>
+            {column.label}
+          </TableSortLabel>
+        ) : (
+          column.label
+        )}
+      </Box>
     </TableCell>
   );
 }
 
 /**
+ * A column's filter, popped up from the icon in its header: the From and To days for Date, the groups for Action and
+ * the results for Result as boxes to tick, and a text for Target, Executing user and Transaction. Each change reads the
+ * history again; Clear empties this column's filter alone.
+ */
+function FilterPopover({
+  column,
+  anchor,
+  filters,
+  rangeProblem,
+  onChange,
+  onClose,
+}: {
+  column: HistoryFilterColumn;
+  anchor: HTMLElement;
+  filters: HistoryFilters;
+  rangeProblem: string | null;
+  onChange: (filters: HistoryFilters) => void;
+  onClose: () => void;
+}) {
+  const titleId = `history-filter-${column}`;
+  const text = (key: 'target' | 'user' | 'tx', help: string) => (
+    <TextField
+      autoFocus
+      size="small"
+      label={`${FILTER_COLUMN_NAMES[key]} contains`}
+      value={filters[key]}
+      onChange={(event) => onChange({ ...filters, [key]: event.target.value })}
+      helperText={help}
+      slotProps={{ htmlInput: { maxLength: FUNDING_HISTORY_SEARCH_MAX, spellCheck: false } }}
+    />
+  );
+
+  let body: ReactNode;
+  switch (column) {
+    case 'date':
+      body = (
+        <Stack spacing={2} sx={{ pt: 1 }}>
+          <TextField
+            type="date"
+            size="small"
+            label="From"
+            value={filters.fromDay}
+            onChange={(event) => onChange({ ...filters, fromDay: event.target.value })}
+            slotProps={{ inputLabel: { shrink: true } }}
+          />
+          <TextField
+            type="date"
+            size="small"
+            label="To"
+            value={filters.toDay}
+            onChange={(event) => onChange({ ...filters, toDay: event.target.value })}
+            error={rangeProblem !== null}
+            helperText={rangeProblem ?? undefined}
+            slotProps={{ inputLabel: { shrink: true } }}
+          />
+        </Stack>
+      );
+      break;
+    case 'action':
+      body = (
+        <FormGroup>
+          {FUNDING_HISTORY_GROUPS.map((group) => (
+            <FormControlLabel
+              key={group}
+              label={FUNDING_HISTORY_GROUP_NAMES[group]}
+              control={
+                <Checkbox
+                  size="small"
+                  checked={filters.groups.includes(group)}
+                  onChange={() =>
+                    onChange({ ...filters, groups: toggledChoice(filters.groups, group, FUNDING_HISTORY_GROUPS) })
+                  }
+                />
+              }
+            />
+          ))}
+        </FormGroup>
+      );
+      break;
+    case 'result':
+      body = (
+        <FormGroup>
+          {FUNDING_HISTORY_RESULTS.map((result) => (
+            <FormControlLabel
+              key={result}
+              label={FUNDING_HISTORY_RESULT_NAMES[result]}
+              control={
+                <Checkbox
+                  size="small"
+                  checked={filters.results.includes(result)}
+                  onChange={() =>
+                    onChange({ ...filters, results: toggledChoice(filters.results, result, FUNDING_HISTORY_RESULTS) })
+                  }
+                />
+              }
+            />
+          ))}
+        </FormGroup>
+      );
+      break;
+    case 'target':
+      body = text('target', "A node's name or id, a batch id, or a wallet address.");
+      break;
+    case 'user':
+      body = text('user', 'A username, or Auto top-up.');
+      break;
+    case 'tx':
+      body = text('tx', 'Any part of the transaction hash.');
+      break;
+  }
+
+  return (
+    <Popover
+      open
+      anchorEl={anchor}
+      onClose={onClose}
+      anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+      slotProps={{
+        paper: {
+          role: 'dialog',
+          'aria-labelledby': titleId,
+          sx: { p: 2, width: 300, maxWidth: 'calc(100vw - 32px)' },
+        },
+      }}
+    >
+      <Stack spacing={1}>
+        <Typography id={titleId} variant="subtitle2">
+          {`Filter by ${FILTER_COLUMN_NAMES[column]}`}
+        </Typography>
+        {body}
+        <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <Button
+            size="small"
+            disabled={!historyFilterOn(filters, column)}
+            onClick={() => onChange(clearHistoryFilter(filters, column))}
+          >
+            Clear
+          </Button>
+        </Box>
+      </Stack>
+    </Popover>
+  );
+}
+
+/** A row of the table that says something of the lines rather than showing one. */
+function StatusRow({ children }: { children: ReactNode }) {
+  return (
+    <TableRow>
+      <TableCell colSpan={COLUMNS.length + 1} sx={{ color: 'text.secondary' }}>
+        {children}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** How long a text filter waits after the last key before the history is read again. */
+const SEARCH_SETTLE_MS = 1_000;
+
+/** A value once it has stayed the same for `wait` milliseconds: what a text filter asks for while it is typed in. */
+function useSettled<T>(value: T, wait: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), wait);
+    return () => clearTimeout(timer);
+  }, [value, wait]);
+  return settled;
+}
+
+/**
  * The Funding page's History tab (`docs/architecture/funding-history.md`): every funding action taken through the
- * admin, a page at a time, from `GET /api/funding/history`. The filters, the action groups, the results and a range
- * of days, read the first page again when they change, and Show more reads the page after the last one shown with its
- * `nextCursor`. Each column but Transaction sorts by its header: Date reads the lines again in its order, the newest
- * first as the tab opens or the oldest first, and another column sorts the lines read, which the tab says while more
- * are left. Details opens all that is known of a line in a modal.
+ * admin, a page at a time, from `GET /api/funding/history`.
+ *
+ * - **Filters** open from the icon in front of a column's name: Date's From and To, Action's groups and Result's
+ *   results to tick, and a text Target, Executing user and Transaction hold. Amount has none. A change reads the first
+ *   page again, a text once its typing stops; the server filters, so every page holds only matching lines.
+ * - **Pages** follow on as the end of the list scrolls into view, read with the last page's `nextCursor`.
+ * - **Sorting**: each column but Transaction sorts by its name. Date reads the lines again in its order, the newest
+ *   first as the tab opens or the oldest first, and another column sorts the lines read so far, which the tab says
+ *   while more are left.
+ * - **Details**, kept in view at the right however wide the table, opens all that is known of a line in a modal.
  *
  * The range is of whole days in the browser's own time zone: From is the start of its day, and To the end of its day,
  * which the query takes as the start of the day after it.
  */
 export function HistoryTab() {
-  const [groups, setGroups] = useState<FundingHistoryGroup[]>([]);
-  const [results, setResults] = useState<FundingHistoryResult[]>([]);
-  const [fromDay, setFromDay] = useState('');
-  const [toDay, setToDay] = useState('');
+  const [filters, setFilters] = useState<HistoryFilters>(NO_HISTORY_FILTERS);
   const [order, setOrder] = useState<FundingHistoryOrder>('newest');
   const [page, setPage] = useState<FundingHistoryView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moreError, setMoreError] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [reads, setReads] = useState(0);
-  const [sort, setSort] = useState<{ key: HistorySortKey; direction: HistorySortDirection }>({
-    key: 'date',
-    direction: 'desc',
-  });
+  const [sort, setSort] = useState<Sort>({ key: 'date', direction: 'desc' });
   const [detailOf, setDetailOf] = useState<FundingHistoryLine | null>(null);
+  const [filtering, setFiltering] = useState<{ column: HistoryFilterColumn; anchor: HTMLElement } | null>(null);
   // Which read the page on screen comes from, so a page after it that lands once the filters changed is dropped.
   const generation = useRef(0);
+  // Whether the page after the last one is being read, so the end coming into view twice reads it once.
+  const reading = useRef(false);
+  // The end of the list: once it is in view, the page after the last one is read.
+  const end = useRef<HTMLDivElement | null>(null);
+  // The table's frame, in which the lines scroll: the end is watched coming into view in it.
+  const frame = useRef<HTMLDivElement | null>(null);
 
+  const target = useSettled(filters.target.trim(), SEARCH_SETTLE_MS);
+  const user = useSettled(filters.user.trim(), SEARCH_SETTLE_MS);
+  const tx = useSettled(filters.tx.trim(), SEARCH_SETTLE_MS);
+  const { groups, results, fromDay, toDay } = filters;
   const rangeProblem = historyRangeProblem(fromDay, toDay);
   const query = useMemo<FundingHistoryQuery>(
-    () => ({ groups, results, from: historyFrom(fromDay), to: historyTo(toDay), order }),
-    [groups, results, fromDay, toDay, order],
+    () => ({ groups, results, from: historyFrom(fromDay), to: historyTo(toDay), target, user, tx, order }),
+    [groups, results, fromDay, toDay, target, user, tx, order],
   );
 
   useEffect(() => {
     const current = ++generation.current;
+    reading.current = false;
     setPage(null);
     setError(null);
     setMoreError(null);
@@ -476,21 +877,45 @@ export function HistoryTab() {
       });
   }, [query, rangeProblem, reads]);
 
-  const showMore = async () => {
-    if (!page?.nextCursor) return;
+  const nextCursor = page?.nextCursor ?? null;
+
+  const readMore = useCallback(async () => {
+    if (nextCursor === null || reading.current) return;
     const current = generation.current;
+    reading.current = true;
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const next = await api.fetchFundingHistory({ ...query, cursor: page.nextCursor });
+      const next = await api.fetchFundingHistory({ ...query, cursor: nextCursor });
       if (current !== generation.current) return;
       setPage((shown) => (shown ? { lines: [...shown.lines, ...next.lines], nextCursor: next.nextCursor } : shown));
     } catch (e) {
-      if (current === generation.current) setMoreError(errorMessage(e, 'The next page could not be read.'));
+      if (current === generation.current) setMoreError(errorMessage(e, 'The next lines could not be read.'));
     } finally {
-      if (current === generation.current) setLoadingMore(false);
+      if (current === generation.current) {
+        reading.current = false;
+        setLoadingMore(false);
+      }
     }
-  };
+  }, [query, nextCursor]);
+
+  // The end of the list coming into view in the table's frame, or within 400 px of the frame's bottom, reads the page
+  // after the last one. The end is watched again after each page, so an end still in view, as in a frame the lines do
+  // not fill, reads on; nothing watches it while a page is read, after a page that could not be read, or once the last
+  // page is in.
+  useEffect(() => {
+    const at = end.current;
+    if (at === null || nextCursor === null || loadingMore || moreError !== null) return;
+    if (typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void readMore();
+      },
+      { root: frame.current, rootMargin: '0px 0px 400px 0px' },
+    );
+    observer.observe(at);
+    return () => observer.disconnect();
+  }, [nextCursor, loadingMore, moreError, readMore]);
 
   /** A header pressed: Date reads the lines again in the other order, and another column sorts the lines read. */
   const sortBy = (key: HistorySortKey) => {
@@ -508,71 +933,13 @@ export function HistoryTab() {
     );
   };
 
+  const openFilter = (column: HistoryFilterColumn, anchor: HTMLElement) => setFiltering({ column, anchor });
+
   const lines = useMemo(() => (page ? sortHistoryLines(page.lines, sort.key, sort.direction) : []), [page, sort]);
+  const shown = page !== null && page.lines.length > 0;
 
   return (
     <Stack spacing={2}>
-      <Paper variant="outlined" sx={{ p: 2 }}>
-        <Stack spacing={1.5}>
-          <Stack spacing={0.5}>
-            <Typography variant="subtitle2" id="history-action">
-              Action
-            </Typography>
-            <ToggleButtonGroup
-              size="small"
-              value={groups}
-              onChange={(_event, next: FundingHistoryGroup[]) => setGroups(next)}
-              aria-labelledby="history-action"
-              sx={{ flexWrap: 'wrap' }}
-            >
-              {FUNDING_HISTORY_GROUPS.map((group) => (
-                <ToggleButton key={group} value={group}>
-                  {FUNDING_HISTORY_GROUP_NAMES[group]}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-          </Stack>
-          <Stack spacing={0.5}>
-            <Typography variant="subtitle2" id="history-result">
-              Result
-            </Typography>
-            <ToggleButtonGroup
-              size="small"
-              value={results}
-              onChange={(_event, next: FundingHistoryResult[]) => setResults(next)}
-              aria-labelledby="history-result"
-              sx={{ flexWrap: 'wrap' }}
-            >
-              {FUNDING_HISTORY_RESULTS.map((result) => (
-                <ToggleButton key={result} value={result}>
-                  {FUNDING_HISTORY_RESULT_NAMES[result]}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-          </Stack>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} useFlexGap sx={{ alignItems: { sm: 'center' } }}>
-            <TextField
-              type="date"
-              size="small"
-              label="From"
-              value={fromDay}
-              onChange={(event) => setFromDay(event.target.value)}
-              slotProps={{ inputLabel: { shrink: true } }}
-            />
-            <TextField
-              type="date"
-              size="small"
-              label="To"
-              value={toDay}
-              onChange={(event) => setToDay(event.target.value)}
-              error={rangeProblem !== null}
-              helperText={rangeProblem ?? undefined}
-              slotProps={{ inputLabel: { shrink: true } }}
-            />
-          </Stack>
-        </Stack>
-      </Paper>
-
       {error ? (
         <Alert
           severity="error"
@@ -586,67 +953,82 @@ export function HistoryTab() {
         </Alert>
       ) : null}
 
-      {!error && !rangeProblem && page === null ? (
+      {shown && sort.key !== 'date' && nextCursor !== null ? (
+        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+          {`Sorted among the ${page.lines.length} lines read so far. Scrolling down reads more.`}
+        </Typography>
+      ) : null}
+
+      <TableContainer component={Paper} variant="outlined" ref={frame} sx={TABLE_FRAME}>
+        <Table size="small" stickyHeader aria-label="Funding history">
+          <TableHead>
+            <TableRow>
+              {COLUMNS.map((column) => (
+                <HeaderCell
+                  key={column.label}
+                  column={column}
+                  sort={sort}
+                  onSort={sortBy}
+                  filterOn={column.filter !== null && historyFilterOn(filters, column.filter)}
+                  onFilter={openFilter}
+                />
+              ))}
+              <TableCell sx={DETAILS_HEAD_CELL} />
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {lines.map((line) => (
+              <Line key={line.id} line={line} onDetails={() => setDetailOf(line)} />
+            ))}
+            {rangeProblem ? <StatusRow>{rangeProblem}</StatusRow> : null}
+            {!error && !rangeProblem && page === null ? (
+              <StatusRow>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                  <CircularProgress size={18} />
+                  <span>Reading the history…</span>
+                </Stack>
+              </StatusRow>
+            ) : null}
+            {page !== null && page.lines.length === 0 ? <StatusRow>No action matches.</StatusRow> : null}
+          </TableBody>
+        </Table>
+        {shown ? <Box ref={end} aria-hidden sx={{ height: '1px' }} /> : null}
+      </TableContainer>
+
+      {loadingMore ? (
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
           <CircularProgress size={18} />
-          <Typography variant="body2">Reading the history…</Typography>
+          <Typography variant="body2">Reading more lines…</Typography>
         </Stack>
       ) : null}
-
-      {page !== null && page.lines.length === 0 ? (
-        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-          No action matches.
-        </Typography>
+      {moreError ? (
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" size="small" onClick={() => void readMore()}>
+              Retry
+            </Button>
+          }
+        >
+          {moreError}
+        </Alert>
       ) : null}
-
-      {page !== null && page.lines.length > 0 ? (
-        <TableContainer component={Paper} variant="outlined" sx={{ overflowX: 'auto' }}>
-          <Table size="small" aria-label="Funding history">
-            <TableHead>
-              <TableRow>
-                {COLUMNS.map((column) =>
-                  column.key === null ? (
-                    <TableCell key={column.label} sx={ONE_LINE}>
-                      {column.label}
-                    </TableCell>
-                  ) : (
-                    <SortHeader
-                      key={column.key}
-                      sortKey={column.key}
-                      label={column.label}
-                      sort={sort}
-                      onSort={sortBy}
-                      {...(column.align ? { align: column.align } : {})}
-                    />
-                  ),
-                )}
-                <TableCell />
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {lines.map((line) => (
-                <Line key={line.id} line={line} onDetails={() => setDetailOf(line)} />
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      ) : null}
-
-      {page !== null && sort.key !== 'date' && page.nextCursor ? (
+      {shown && nextCursor === null ? (
         <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-          {`Sorted among the ${page.lines.length} lines read. Show more reads further lines.`}
+          No more lines.
         </Typography>
       ) : null}
 
-      {moreError ? <Alert severity="error">{moreError}</Alert> : null}
-      {page?.nextCursor ? (
-        <Box>
-          <Button variant="outlined" onClick={() => void showMore()} disabled={loadingMore}>
-            {loadingMore ? 'Reading…' : 'Show more'}
-          </Button>
-        </Box>
+      {filtering ? (
+        <FilterPopover
+          column={filtering.column}
+          anchor={filtering.anchor}
+          filters={filters}
+          rangeProblem={rangeProblem}
+          onChange={setFilters}
+          onClose={() => setFiltering(null)}
+        />
       ) : null}
-
       {detailOf ? <LineDetails line={detailOf} onClose={() => setDetailOf(null)} /> : null}
     </Stack>
   );

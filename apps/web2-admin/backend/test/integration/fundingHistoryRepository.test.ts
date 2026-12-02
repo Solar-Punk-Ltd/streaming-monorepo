@@ -5,8 +5,9 @@
  *
  * What a fake cannot stand in for is the SQL: a line for each row of each source with its result, its actor and its
  * batch id written one way; a settings line's `before` read over every save whatever the page and the range; a
- * purchase's steps from the audit rows that name it; the group, result and range filters; the order both ways, items
- * of one request sharing their moment among them; and no line on two pages.
+ * purchase's steps from the audit rows that name it; the group, result and range filters; the searches by target,
+ * executing user and transaction; the order both ways, items of one request sharing their moment among them; and no
+ * line on two pages.
  *
  * Every row it writes is in the suite's throwaway database; it empties the six tables before each test.
  */
@@ -194,6 +195,9 @@ function query(over: Partial<FundingHistorySourceQuery> = {}): FundingHistorySou
     results: null,
     from: null,
     to: null,
+    target: null,
+    user: null,
+    tx: null,
     order: 'newest',
     limit: 100,
     after: null,
@@ -487,6 +491,60 @@ describe("the history's filters, order and pages", () => {
     assert.deepEqual(kinds(await lines({ kinds: ['stamp_topup'], results: ['failed'] })), []);
   });
 
+  it('searches the target, the executing user and the transaction, in any case, and nothing for a line without one', async () => {
+    const send = await transfer({ node_id: 'stage-1:node-7', created_at: at(1) });
+    const topup = await stampOperation('topup', {
+      requested_by: 'stamp auto top-up',
+      requested_by_kind: 'system',
+      created_at: at(2),
+    });
+    const deposit = await chequebook('deposit', { created_at: at(3) });
+    const bought = `purchase:${await purchase({ started_at: at(4) })}`;
+    const archive = `archive-purchase:${await archivePurchase({ started_at: at(5) })}`;
+    const marked = await audit(
+      'funding.auto_topup.mark',
+      { stamps: [{ batchId: OLD_BARE_BATCH, nodeId: 'stage-3:node-1' }] },
+      at(6),
+    );
+    const unmarked = await audit('funding.auto_topup.unmark', { batchIds: [`0x${OLD_BARE_BATCH}`] }, at(7));
+    const job = await audit('funding.auto_topup.job', { job: 'alert', paused: true }, at(8), 'system');
+    const otherTx = `0x${hex('3c', 32)}`;
+    await sql('UPDATE funding_chequebook_operations SET tx_hash = $1', [otherTx]);
+    const ids = async (over: Partial<FundingHistorySourceQuery>) => (await lines(over)).map((line) => line.id);
+
+    // The target: the node's label and id, a send's wallet, a batch id with 0x however its table keeps it, a stamp's
+    // label, and the stamps a mark names.
+    assert.deepEqual(await ids({ target: 'node 2' }), [deposit]);
+    assert.deepEqual(await ids({ target: 'NODE-7' }), [send]);
+    assert.deepEqual(await ids({ target: `0x${hex('11', 4)}` }), [send]);
+    assert.deepEqual(await ids({ target: `0X${hex('AB', 4)}` }), [topup]);
+    assert.deepEqual(await ids({ target: `0x${hex('cd', 4)}` }), [archive, bought]);
+    assert.deepEqual(await ids({ target: 'talks' }), [archive]);
+    assert.deepEqual(await ids({ target: `0x${hex('ef', 4)}` }), [unmarked, marked]);
+    assert.deepEqual(await ids({ target: 'stage-3' }), [marked]);
+    assert.deepEqual(await ids({ target: '0x' }), [unmarked, marked, archive, bought, topup, send]);
+    // Its own wildcards stand for themselves, and no text is found across two of a line's texts.
+    assert.deepEqual(await ids({ target: 'node_1' }), []);
+    assert.deepEqual(await ids({ target: '%' }), []);
+    assert.deepEqual(await ids({ target: '\\' }), []);
+    assert.deepEqual(await ids({ target: 'node 1 stage' }), []);
+
+    // The executing user: the username, or Auto top-up for the system's, never the name its row kept.
+    assert.deepEqual(await ids({ user: 'ADA' }), [unmarked, marked, bought, send]);
+    assert.deepEqual(await ids({ user: 'top-up' }), [job, topup]);
+    assert.deepEqual(await ids({ user: 'stamp auto' }), []);
+
+    // The transaction hash.
+    assert.deepEqual(await ids({ tx: hex('3C', 4) }), [deposit]);
+    assert.deepEqual(await ids({ tx: TX }), [archive, bought, topup, send]);
+    assert.deepEqual(await ids({ tx: '0x' }), [archive, bought, deposit, topup, send]);
+
+    // The searches hold together, and with the filters.
+    assert.deepEqual(await ids({ target: 'node 1', user: 'ada' }), [bought, send]);
+    assert.deepEqual(await ids({ target: 'node 1', user: 'ada', kinds: ['wallet_send'] }), [send]);
+    assert.deepEqual(await ids({ user: 'grace', tx: TX }), [archive]);
+  });
+
   it('orders by moment then id both ways, the items of one send by their ids', async () => {
     const ids = await seed();
     const sendIds = ids.slice(0, 3).sort();
@@ -509,6 +567,9 @@ describe("the history's filters, order and pages", () => {
           results: null,
           from: null,
           to: null,
+          target: null,
+          user: null,
+          tx: null,
           order,
           limit: 2,
           after: cursor === null ? null : decodeFundingHistoryCursor(cursor),

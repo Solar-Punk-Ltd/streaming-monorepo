@@ -22,17 +22,27 @@ A line is one action, and the tab opens with the newest first.
 | Result         | Success, Pending, Failure or Unknown                                                     |
 | Transaction    | A link to its transaction on Gnosis Chain, for an action that has one                    |
 
-A chequebook move's target is its node alone: the admin keeps no chequebook's address.
+A click on a stamp's batch id or a send's wallet copies it whole. A chequebook move's target is its
+node alone: the admin keeps no chequebook's address.
 
 Each column but Transaction sorts by its header. Date reads the lines again in its order, the newest
 first or the oldest first. Another column sorts the lines read so far, and the tab says so while
 more are left to read.
 
-Details opens a modal with the line in full: the date, the target with its whole address, the exact
-amount, the executing user, the result and why a failed one failed, and the whole transaction hash.
-Under them come the details of its kind: the numbers a settings save changed, before and after; a
-notice's title and text and how many times its channel was tried; a purchase's steps, each with its
-moment; the depth a dilution took a batch from and to; the send or the operation an item was part of.
+The lines scroll in the table's own frame, as tall as the screen leaves below the page's tabs, and
+the column names stay at its top.
+
+Details, which stays in view at the table's right edge however far a narrow screen scrolls it, opens
+a modal with the line in full: the date, the target with its whole address, the exact amount, the
+executing user, the result and why a failed one failed, and the whole transaction hash. Under them
+come the details of its kind: the numbers a settings save changed, before and after; a notice's
+title and text and how many times its channel was tried; a purchase's steps, each with its moment;
+the depth a dilution took a batch from and to; the send or the operation an item was part of.
+
+Last comes what the line holds for debugging: its id, its node's id, its moment in UTC, and the
+line whole as the API answered it, which copies as JSON. It is open from the start when the line
+failed or its result is unknown, and closed otherwise. The addresses, the batch ids and the
+transaction hash in the modal copy as well.
 
 One send from the brand wallet is a line for each of its transfers, and one stamp operation or
 chequebook operation is a line for each of its items, since each has a transaction and a result of
@@ -40,6 +50,11 @@ its own.
 
 ## The filters, the order and the pages
 
+Each column but Amount has a filter, which the icon in front of its name opens. The icon is filled
+while its filter is on, and Clear empties that filter alone. A change reads the first page again.
+
+- **Date** takes From and To, which bound the lines by their moment, as whole days in the browser's
+  time zone.
 - **Action** picks the groups to show, any number of them:
 
   | Group                | Its lines                                                                       |
@@ -52,14 +67,24 @@ its own.
   | Auto top-up settings | The numbers saved, stamps marked and unmarked, a job paused or resumed, Run now |
   | Notifications        | Each notice on each channel, and each test notice                               |
 
+- **Target** is a text the line's target holds: the node's name or id, the stamp's batch id with
+  its `0x` or its label, a send's wallet, or a batch id or node a change of marks names.
+- **Executing user** is a text the username holds, or "Auto top-up" for the admin's own.
 - **Result** picks among Success, Pending, Failure and Unknown.
-- **From** and **To** bound the lines by their moment.
+- **Transaction** is a text the transaction hash holds.
+
+A text is found anywhere in what it is searched in, in any case, and `%`, `_` and `\` stand for
+themselves. It is asked for once the typing has stopped for a second. A line with nothing there shows
+for no text: a settings save has no target, a notice and a settings save no transaction. The backend
+filters, so each page holds only matching lines.
+
 - **Order** is by a line's moment, which the Date column's header turns: the newest first, or the
   oldest first. Lines of one moment, to
   the millisecond, follow their ids as text. A notice line's id is `notice:` and its row's number
   padded with zeros to 19 digits, so the notices of one moment keep their own order among the rest.
-- A page holds 50 lines, and the tab reads the page after it on demand. A line that arrives while
-  you page shows on the first page of the next read.
+- A page holds 50 lines. The tab reads the page after it as the end of the list comes within
+  400 px of the bottom of the table's frame, says so when one could not be read, with Retry, and
+  says when the last is in. A line that arrives while you page shows on the first page of the next read.
 
 ## Where each line is read from
 
@@ -152,6 +177,9 @@ the page after it, or null at the end.
 | `result` | Results joined by commas: `pending`, `done`, `failed`, `unknown`                                        |
 | `from`   | The earliest moment to show, ISO 8601                                                                   |
 | `to`     | The moment to stop before, ISO 8601                                                                     |
+| `target` | A text the line's target holds, in any case, up to 100 characters                                       |
+| `user`   | A text the executing user's name holds, in any case, up to 100 characters                               |
+| `tx`     | A text the transaction hash holds, in any case, up to 100 characters                                    |
 | `order`  | `newest`, the default, or `oldest`                                                                      |
 | `limit`  | The lines of a page, 50 by default and 200 at most                                                      |
 | `cursor` | The `nextCursor` of the page before, with the same filters and order                                    |

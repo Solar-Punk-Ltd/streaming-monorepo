@@ -20,7 +20,8 @@ import type { FundingHistorySourceQuery, FundingJournalHistory } from './Funding
 /**
  * One table of the history: the kinds of line it holds, a `SELECT` that answers each of its rows as a line's `kind`,
  * `at`, `id` and `result` beside the columns of its own, the parameters that `SELECT` takes from `$8` on, and how a
- * row becomes a line.
+ * row becomes a line. The `SELECT` answers as well the texts a search looks in: `search_target`, the line's target,
+ * `search_user`, who asked for it, and `search_tx`, its transaction hash, each null or empty where the line has none.
  *
  * `at` is the row's moment cut to the millisecond, the precision a line and a cursor carry, and `id` is the line's id
  * in the "C" collation, byte by byte, as a string compares in the code, so the order the database pages by is the
@@ -50,6 +51,39 @@ function idSql(source: string, column: string): string {
   return `('${source}:' || ${column}::text) COLLATE "C"`;
 }
 
+// ---------------------------------------------------------------- the searches
+
+/** A batch id as a line answers it, `0x` and its hex digits in lower case, whichever way its table keeps it. */
+function hexSql(column: string): string {
+  return `('0x' || regexp_replace(lower(${column}), '^0x', ''))`;
+}
+
+/** The texts a search looks in, one per line, so that no text of one line is found across two of them. */
+function joinedSql(...columns: string[]): string {
+  return `concat_ws(chr(10), ${columns.join(', ')})`;
+}
+
+/** The system's name as an SQL literal. */
+const SYSTEM_NAME_SQL = `'${FUNDING_HISTORY_SYSTEM_NAME.replaceAll("'", "''")}'`;
+
+/** Who asked for a row, as a search by executing user reads it: the system's name for the admin's own. */
+function userSql(kindColumn: string, nameColumn: string): string {
+  return `CASE WHEN ${kindColumn} = 'system' THEN ${SYSTEM_NAME_SQL} ELSE ${nameColumn} END`;
+}
+
+/** A JSON array at the path in `details`, or an empty one for anything else. */
+function detailsArraySql(path: string): string {
+  return `CASE WHEN jsonb_typeof(details -> '${path}') = 'array' THEN details -> '${path}' ELSE '[]'::jsonb END`;
+}
+
+/**
+ * A text searched for, as an ILIKE pattern that finds it anywhere: its own `%`, `_` and `\` are escaped with a
+ * backslash, LIKE's own escape, so each stands for itself. Null for no search.
+ */
+function containsPattern(text: string | null): string | null {
+  return text === null ? null : `%${text.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+}
+
 // --------------------------------------------------------------- the journals
 
 const TRANSFERS: HistoryPart = {
@@ -58,7 +92,9 @@ const TRANSFERS: HistoryPart = {
     SELECT 'wallet_send'::text AS kind, ${atSql('created_at')} AS at, ${idSql('transfer', 'request_id')} AS id,
            ${itemResultSql('state')} AS result,
            bulk_id::text AS bulk_id, node_id, node_label, to_address, kind AS coin, amount::text AS amount,
-           tx_hash, state, error, block_number, requested_by, requested_by_kind
+           tx_hash, state, error, block_number, requested_by, requested_by_kind,
+           ${joinedSql('node_label', 'node_id', 'to_address')} AS search_target,
+           ${userSql('requested_by_kind', 'requested_by')} AS search_user, tx_hash AS search_tx
       FROM funding_transfers`,
   params: () => [],
   line: (row) => ({
@@ -85,7 +121,9 @@ const STAMP_OPERATIONS: HistoryPart = {
            ${atSql('created_at')} AS at, ${idSql('stamp', 'request_id')} AS id, ${itemResultSql('state')} AS result,
            bulk_id::text AS bulk_id, node_id, node_label, batch_id, days, expected_depth, new_depth,
            amount_per_chunk_plur::text AS amount_per_chunk_plur, cost_plur::text AS cost_plur,
-           tx_hash, state, error, requested_by, requested_by_kind
+           tx_hash, state, error, requested_by, requested_by_kind,
+           ${joinedSql('node_label', 'node_id', hexSql('batch_id'))} AS search_target,
+           ${userSql('requested_by_kind', 'requested_by')} AS search_user, tx_hash AS search_tx
       FROM funding_stamp_operations`,
   params: () => [],
   line: (row) => {
@@ -132,7 +170,8 @@ const CHEQUEBOOK_OPERATIONS: HistoryPart = {
            ${idSql('chequebook', 'request_id')} AS id, ${itemResultSql('state')} AS result,
            bulk_id::text AS bulk_id, node_id, node_label, amount_plur::text AS amount_plur,
            target_plur::text AS target_plur, available_plur::text AS available_plur,
-           tx_hash, state, error, requested_by
+           tx_hash, state, error, requested_by,
+           ${joinedSql('node_label', 'node_id')} AS search_target, requested_by AS search_user, tx_hash AS search_tx
       FROM funding_chequebook_operations`,
   params: () => [],
   line: (row) => ({
@@ -161,14 +200,17 @@ const PURCHASES: HistoryPart = {
            CASE state WHEN 'done' THEN 'done' WHEN 'failed' THEN 'failed' ELSE 'pending' END AS result,
            purpose, node_id, node_label, depth, immutable, days,
            amount_per_chunk_plur::text AS amount_per_chunk_plur, cost_plur::text AS cost_plur, replaces_batch_id,
-           state, batch_id, tx_hash, error, started_by, NULL::text AS label
+           state, batch_id, tx_hash, error, started_by, NULL::text AS label,
+           ${joinedSql('node_label', 'node_id', hexSql('batch_id'))} AS search_target, started_by AS search_user,
+           tx_hash AS search_tx
       FROM batch_purchases
     UNION ALL
     SELECT 'stamp_buy'::text, ${atSql('started_at')}, ${idSql('archive-purchase', 'id')},
            CASE state WHEN 'usable' THEN 'done' WHEN 'failed' THEN 'failed' ELSE 'pending' END,
            'archive', NULL, NULL, depth, NULL, days,
            amount_per_chunk_plur::text, cost_plur::text, NULL,
-           state, batch_id, tx_hash, error, started_by, label
+           state, batch_id, tx_hash, error, started_by, label,
+           ${joinedSql('label', hexSql('batch_id'))}, started_by, tx_hash
       FROM archive_stamp_purchases`,
   params: () => [],
   line: (row) => ({
@@ -221,6 +263,14 @@ const AUDIT_ENTRIES: readonly { action: string; kind: FundingHistoryKind; result
   },
 ];
 
+/** The stamps a mark names in its `details`, each by its batch id and its node, one per line. */
+const MARKED_STAMPS_SQL = `(SELECT string_agg(${joinedSql(hexSql("stamp ->> 'batchId'"), "stamp ->> 'nodeId'")}, chr(10))
+       FROM jsonb_array_elements(${detailsArraySql('stamps')}) AS stamp)`;
+
+/** The batch ids a mark taken off names in its `details`, one per line. */
+const UNMARKED_STAMPS_SQL = `(SELECT string_agg(${hexSql('batch_id')}, chr(10))
+       FROM jsonb_array_elements_text(${detailsArraySql('batchIds')}) AS batch_id)`;
+
 const AUDIT: HistoryPart = {
   kinds: AUDIT_ENTRIES.map((entry) => entry.kind),
   sql: `
@@ -237,7 +287,9 @@ const AUDIT: HistoryPart = {
            CASE action ${AUDIT_ENTRIES.filter((entry) => entry.resultSql !== undefined)
              .map((entry) => `WHEN '${entry.action}' THEN ${entry.resultSql}`)
              .join(' ')} ELSE 'done' END AS result,
-           actor_kind, actor_name, details, before_settings
+           actor_kind, actor_name, details, before_settings,
+           ${joinedSql(MARKED_STAMPS_SQL, UNMARKED_STAMPS_SQL)} AS search_target,
+           ${userSql('actor_kind', 'actor_name')} AS search_user, NULL::text AS search_tx
       FROM entries`,
   // The actions of the kinds asked for, every row of each, so a settings line's `before` is the save before it
   // whatever the range and the page.
@@ -458,8 +510,8 @@ const PARTS: readonly HistoryPart[] = [TRANSFERS, STAMP_OPERATIONS, CHEQUEBOOK_O
 /**
  * The history's lines from the admin's own journals, its purchases and its audit log, in Postgres: the
  * `FundingJournalHistory` of `FundingHistoryStore.ts`, which says where each kind is read from. Each table asked for
- * any of its kinds is read for one page, in the order asked for and after the cursor; the lines are merged and cut to
- * the page, and the purchases on it read their steps. It writes nothing.
+ * any of its kinds is read for one page, with the filters and searches asked for, in the order asked for and after the
+ * cursor; the lines are merged and cut to the page, and the purchases on it read their steps. It writes nothing.
  */
 export class FundingHistoryRepository implements FundingJournalHistory {
   readonly kinds: readonly FundingHistoryKind[] = PARTS.flatMap((part) => part.kinds);
@@ -477,6 +529,10 @@ export class FundingHistoryRepository implements FundingJournalHistory {
   /** One table's lines for the query, `limit` of them at most. */
   private async page(part: HistoryPart, query: FundingHistorySourceQuery): Promise<FundingHistoryLine[]> {
     const newest = query.order === 'newest';
+    const params = part.params(query.kinds);
+    // The searches take the parameters after the table's own, which start at $8. A line with nothing to search in
+    // answers null to ILIKE, so a search leaves it out.
+    const search = 8 + params.length;
     const result = await this.pool.query<Row>(
       `SELECT * FROM (${part.sql}) AS line
         WHERE line.kind = ANY($1::text[])
@@ -485,6 +541,9 @@ export class FundingHistoryRepository implements FundingJournalHistory {
           AND ($4::timestamptz IS NULL OR line.at < $4::timestamptz)
           AND ($5::timestamptz IS NULL
                OR (line.at, line.id COLLATE "C") ${newest ? '<' : '>'} ($5::timestamptz, $6::text COLLATE "C"))
+          AND ($${search}::text IS NULL OR line.search_target ILIKE $${search}::text)
+          AND ($${search + 1}::text IS NULL OR line.search_user ILIKE $${search + 1}::text)
+          AND ($${search + 2}::text IS NULL OR line.search_tx ILIKE $${search + 2}::text)
         ORDER BY line.at ${newest ? 'DESC' : 'ASC'}, line.id COLLATE "C" ${newest ? 'DESC' : 'ASC'}
         LIMIT $7`,
       [
@@ -495,7 +554,10 @@ export class FundingHistoryRepository implements FundingJournalHistory {
         query.after?.at ?? null,
         query.after?.id ?? null,
         query.limit,
-        ...part.params(query.kinds),
+        ...params,
+        containsPattern(query.target),
+        containsPattern(query.user),
+        containsPattern(query.tx),
       ],
     );
     return result.rows.map((row) => part.line(row));

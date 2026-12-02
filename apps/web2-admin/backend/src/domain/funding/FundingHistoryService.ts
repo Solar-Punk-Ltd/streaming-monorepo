@@ -3,6 +3,7 @@ import {
   FUNDING_HISTORY_PAGE_MAX,
   FUNDING_HISTORY_PAGE_SIZE,
   FUNDING_HISTORY_RESULTS,
+  FUNDING_HISTORY_SEARCH_MAX,
   FUNDING_HISTORY_SYSTEM_NAME,
   type FundingHistoryKind,
   type FundingHistoryLine,
@@ -86,6 +87,10 @@ export interface FundingHistoryRequest {
   results: FundingHistoryResult[] | null;
   from: Date | null;
   to: Date | null;
+  /** Texts a line's target, executing user and transaction hash hold, any case, or null for no search. */
+  target: string | null;
+  user: string | null;
+  tx: string | null;
   order: FundingHistoryOrder;
   limit: number;
   after: FundingHistoryCursor | null;
@@ -128,10 +133,25 @@ export function readFundingHistoryQuery(query: Readonly<Record<string, unknown>>
     return date;
   };
 
+  /** A text searched for, trimmed, or null for none or an empty one. */
+  const text = (name: 'target' | 'user' | 'tx'): string | null => {
+    const value = query[name];
+    if (value === undefined) return null;
+    const trimmed = typeof value === 'string' ? value.trim() : null;
+    if (trimmed === null || trimmed.length > FUNDING_HISTORY_SEARCH_MAX) {
+      problems.push(`${name} is a text of up to ${FUNDING_HISTORY_SEARCH_MAX} characters`);
+      return null;
+    }
+    return trimmed === '' ? null : trimmed;
+  };
+
   const groups = list('group', FUNDING_HISTORY_GROUPS, isFundingHistoryGroup);
   const results = list('result', FUNDING_HISTORY_RESULTS, isFundingHistoryResult);
   const from = moment('from');
   const to = moment('to');
+  const target = text('target');
+  const user = text('user');
+  const tx = text('tx');
 
   let order: FundingHistoryOrder = 'newest';
   if (query.order !== undefined) {
@@ -153,7 +173,7 @@ export function readFundingHistoryQuery(query: Readonly<Record<string, unknown>>
   }
 
   if (problems.length > 0) throw new RequestShapeError(problems);
-  return { kinds: fundingHistoryKindsOf(groups ?? []), results, from, to, order, limit, after };
+  return { kinds: fundingHistoryKindsOf(groups ?? []), results, from, to, target, user, tx, order, limit, after };
 }
 
 // -------------------------------------------------------------- the notices
@@ -223,6 +243,9 @@ export class SentNoticeHistory implements FundingHistorySource {
 
   async lines(query: FundingHistorySourceQuery): Promise<FundingHistoryLine[]> {
     if (!query.kinds.includes('notice')) return [];
+    // A notice has no target and no transaction, and it is the admin's own, which the history calls "Auto top-up".
+    if (query.target !== null || query.tx !== null) return [];
+    if (query.user !== null && !FUNDING_HISTORY_SYSTEM_NAME.toLowerCase().includes(query.user.toLowerCase())) return [];
     let states: SentNoticeRow['state'][] | null = null;
     if (query.results !== null) {
       states = [];
@@ -274,6 +297,9 @@ export class FundingHistoryService {
       results: request.results,
       from: request.from,
       to: request.to,
+      target: request.target,
+      user: request.user,
+      tx: request.tx,
       order: request.order,
       // One more than the page, so a page that ends the history answers no cursor.
       limit: request.limit + 1,

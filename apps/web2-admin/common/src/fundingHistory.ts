@@ -175,6 +175,9 @@ export const FUNDING_HISTORY_PAGE_SIZE = 50;
 /** The most lines a page holds. */
 export const FUNDING_HISTORY_PAGE_MAX = 200;
 
+/** The most characters a text the history is searched for holds, once trimmed. */
+export const FUNDING_HISTORY_SEARCH_MAX = 100;
+
 /**
  * `GET /api/funding/history`, as its query string:
  *
@@ -183,6 +186,10 @@ export const FUNDING_HISTORY_PAGE_MAX = 200;
  * - `result`: the results to show, joined the same way. Left out, every result shows.
  * - `from`, `to`: the range of moments, ISO 8601: a line shows when its moment is at `from` or after it, and before
  *   `to`. Either may be left out.
+ * - `target`, `user`, `tx`: texts a line's target, executing user and transaction hash hold, any case, up to
+ *   {@link FUNDING_HISTORY_SEARCH_MAX} characters each. The target is the node's label and id, the stamp's batch id
+ *   with `0x` and its label, and a send's wallet; the user is the username, or "Auto top-up" for the admin's own. A
+ *   line with nothing there shows for no such text. Left out or empty, they search nothing.
  * - `order`: `newest` or `oldest`. Left out, `newest`.
  * - `limit`: the lines of the page, 1 to {@link FUNDING_HISTORY_PAGE_MAX}. Left out, {@link FUNDING_HISTORY_PAGE_SIZE}.
  * - `cursor`: the `nextCursor` of the page before, with the same filters and order, for the page after it. Left out,
@@ -195,6 +202,9 @@ export interface FundingHistoryQuery {
   results?: readonly FundingHistoryResult[];
   from?: string;
   to?: string;
+  target?: string;
+  user?: string;
+  tx?: string;
   order?: FundingHistoryOrder;
   limit?: number;
   cursor?: string;
@@ -207,6 +217,10 @@ export function fundingHistorySearch(query: FundingHistoryQuery): string {
   if (query.results && query.results.length > 0) params.set('result', query.results.join(','));
   if (query.from) params.set('from', query.from);
   if (query.to) params.set('to', query.to);
+  for (const name of ['target', 'user', 'tx'] as const) {
+    const text = query[name]?.trim() ?? '';
+    if (text !== '') params.set(name, text);
+  }
   if (query.order && query.order !== 'newest') params.set('order', query.order);
   if (query.limit !== undefined && query.limit !== FUNDING_HISTORY_PAGE_SIZE) params.set('limit', String(query.limit));
   if (query.cursor) params.set('cursor', query.cursor);

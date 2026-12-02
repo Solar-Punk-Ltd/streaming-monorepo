@@ -85,4 +85,12 @@ describe('the history query', () => {
       '?group=wallet%2Cchequebook&result=failed&from=2026-11-01T00%3A00%3A00.000Z&to=2026-12-01T00%3A00%3A00.000Z&order=oldest&limit=200&cursor=abc',
     );
   });
+
+  it('sends each search trimmed, and leaves out one that is empty', () => {
+    assert.equal(
+      fundingHistorySearch({ target: '  Node 1 ', user: 'ada', tx: '0xAB&c', order: 'oldest' }),
+      '?target=Node+1&user=ada&tx=0xAB%26c&order=oldest',
+    );
+    assert.equal(fundingHistorySearch({ target: '', user: '   ' }), '');
+  });
 });

@@ -123,7 +123,8 @@ The settings of [auto top-up](#auto-top-up), and what its three jobs are doing.
 Every funding action taken through the admin, by a user or by auto top-up, as one timeline: the
 sends, the top-ups and dilutions, the purchases, the chequebook moves, the changes of auto top-up's
 settings and the notices sent. Each line has its result, and a link to its transaction on Gnosis
-Chain where it has one. Filters pick the kind of action, the result and a range of dates.
+Chain where it has one. Each column's filter picks a range of dates, the kind of action or the
+result, or searches the target, the executing user or the transaction.
 [funding-history.md](funding-history.md) explains it.
 
 ### Funding the nodes

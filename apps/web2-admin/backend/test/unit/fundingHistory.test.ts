@@ -136,6 +136,9 @@ function request(over: Partial<FundingHistoryRequest> = {}): FundingHistoryReque
     results: null,
     from: null,
     to: null,
+    target: null,
+    user: null,
+    tx: null,
     order: 'newest',
     limit: 50,
     after: null,
@@ -209,6 +212,15 @@ describe("the history's pages", () => {
     );
   });
 
+  it('asks the journals for the searches as they came', async () => {
+    journals.queries.length = 0;
+    await service.page(request({ kinds: ['wallet_send'], target: 'Node 1', user: 'ada', tx: '0xAB' }));
+    assert.deepEqual(
+      journals.queries.map(({ target, user, tx }) => ({ target, user, tx })),
+      [{ target: 'Node 1', user: 'ada', tx: '0xAB' }],
+    );
+  });
+
   it('shows no notice where no record is kept', async () => {
     const without = new FundingHistoryService({ journals, notices: null });
     assert.deepEqual(await readAll(without, { limit: 10 }), [['transfer:b', 'stamp:a', 'audit:7', 'chequebook:c']]);
@@ -241,7 +253,19 @@ describe("the history's cursor", () => {
 });
 
 function sourceQuery(over: Partial<FundingHistorySourceQuery> = {}): FundingHistorySourceQuery {
-  return { kinds: ['notice'], results: null, from: null, to: null, order: 'newest', limit: 10, after: null, ...over };
+  return {
+    kinds: ['notice'],
+    results: null,
+    from: null,
+    to: null,
+    target: null,
+    user: null,
+    tx: null,
+    order: 'newest',
+    limit: 10,
+    after: null,
+    ...over,
+  };
 }
 
 describe("the notices' source", () => {
@@ -286,6 +310,20 @@ describe("the notices' source", () => {
     assert.deepEqual(
       store.queries.map((query) => query.states),
       [['sent'], ['failed']],
+    );
+  });
+
+  it('answers no notice for a target or a transaction, nor for a user the system is not, and reads nothing for them', async () => {
+    const store = new FakeSentNotices([noticeRow('1', AT)]);
+    const source = new SentNoticeHistory(store);
+    assert.deepEqual(await source.lines(sourceQuery({ target: 'Node 1' })), []);
+    assert.deepEqual(await source.lines(sourceQuery({ tx: '0x' })), []);
+    assert.deepEqual(await source.lines(sourceQuery({ user: 'ada' })), []);
+    assert.equal(store.queries.length, 0);
+    const found = await source.lines(sourceQuery({ user: 'TOP-UP' }));
+    assert.deepEqual(
+      found.map((line) => line.id),
+      [noticeLineId('1')],
     );
   });
 
@@ -383,6 +421,9 @@ describe("the history's query", () => {
       result: 'failed,unknown',
       from: '2026-11-01',
       to: '2026-11-30T12:00:00+01:00',
+      target: '  Node 1  ',
+      user: 'ada',
+      tx: `${'0xAB'.padEnd(100, 'c')}   `,
       order: 'oldest',
       limit: '200',
       cursor: encodeFundingHistoryCursor({ at: new Date(AT), id: 'audit:3' }),
@@ -393,10 +434,15 @@ describe("the history's query", () => {
       results: ['failed', 'unknown'],
       from: new Date('2026-11-01T00:00:00.000Z'),
       to: new Date('2026-11-30T11:00:00.000Z'),
+      target: 'Node 1',
+      user: 'ada',
+      // 100 characters once trimmed, the most a search holds.
+      tx: '0xAB'.padEnd(100, 'c'),
       order: 'oldest',
       limit: 200,
       after: { at: new Date(AT), id: 'audit:3' },
     });
+    assert.deepEqual(readFundingHistoryQuery({ target: '', user: '   ', tx: '\t' }), request());
   });
 
   it('refuses each value outside it, a sentence each', () => {
@@ -407,6 +453,9 @@ describe("the history's query", () => {
           result: 'done,',
           from: '30/11/2026',
           to: ['2026-11-01', '2026-11-02'],
+          target: 'x'.repeat(101),
+          user: ['ada', 'grace'],
+          tx: { hash: '0x' },
           order: 'random',
           limit: '201',
           cursor: 'nope',
@@ -417,6 +466,9 @@ describe("the history's query", () => {
           'result is one or more of pending, done, failed, unknown, joined by commas',
           'from is a moment in ISO 8601, such as 2026-11-30T12:00:00Z',
           'to is a moment in ISO 8601, such as 2026-11-30T12:00:00Z',
+          'target is a text of up to 100 characters',
+          'user is a text of up to 100 characters',
+          'tx is a text of up to 100 characters',
           'order is newest or oldest',
           'limit is a whole number from 1 to 200',
           'cursor is the nextCursor of the page before, as it was answered',
@@ -479,10 +531,21 @@ describe('GET /api/funding/history', () => {
   });
 
   it('answers the page of what the query asks for', async () => {
-    const res = await get('?group=wallet&result=done&order=oldest&limit=20');
+    const res = await get('?group=wallet&result=done&target=Node%201&user=ada&tx=0xab&order=oldest&limit=20');
     assert.equal(res.status, 200);
     assert.deepEqual(((await res.json()) as FundingHistoryView).lines, [lineAt(AT, 'audit:1')]);
-    assert.deepEqual(asked.at(-1), request({ kinds: ['wallet_send'], results: ['done'], order: 'oldest', limit: 20 }));
+    assert.deepEqual(
+      asked.at(-1),
+      request({
+        kinds: ['wallet_send'],
+        results: ['done'],
+        target: 'Node 1',
+        user: 'ada',
+        tx: '0xab',
+        order: 'oldest',
+        limit: 20,
+      }),
+    );
   });
 
   it('answers 400 validation_error with a sentence for each bad value, a value given twice among them', async () => {
