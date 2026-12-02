@@ -276,6 +276,22 @@ describe('The funding run wizard: the steps', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('goes back to the list of the runs with the arrow at its top left, before the title', () => {
+    serve();
+    const openList = vi.fn();
+    const run = makeRun({ step: 'sending', sends: [sendOf(false)], actions: [] });
+    const { wizard, onClose } = drawWizard(run, { openList });
+
+    const back = wizard.getByRole('button', { name: 'back to the funding runs' });
+    const at = getComputedStyle(back);
+    expect([at.position, at.top, at.left]).toEqual(['absolute', '12px', '12px']);
+    expect(getComputedStyle(wizard.getByRole('heading', { name: runWizardTitle(run) })).paddingLeft).toBe('64px');
+
+    fireEvent.click(back);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(openList).toHaveBeenCalledTimes(1);
+  });
+
   it('says a slow arrival, offers Send what is still missing with the difference, and End run', async () => {
     serve();
     const run = makeRun({

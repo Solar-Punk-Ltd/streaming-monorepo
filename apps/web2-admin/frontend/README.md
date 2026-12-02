@@ -881,10 +881,11 @@ open over whichever page is shown.
   wizard instead. While five runs are open it starts none and says "All five funding runs are in
   use. Wait for one to finish, then start the wizard again."
 - **The wizard.** Closing it stops nothing: the run stays in the list, and anyone opens it again
-  there. A run that left the list, cancelled or dismissed by another user, closes its wizard. Each
-  step goes to the admin, and the run as the admin answers it takes the place of the one shown. A
-  step refused reads the runs again and says why; Send says a wrong password as the Balance tab
-  does. Cancel run and End run ask first, "Cancel this run?" and "End this run?".
+  there. The arrow at its top left closes it and opens the list. A run that left the list,
+  cancelled or dismissed by another user, closes its wizard. Each step goes to the admin, and the
+  run as the admin answers it takes the place of the one shown. A step refused reads the runs again
+  and says why; Send says a wrong password as the Balance tab does. Cancel run and End run ask
+  first, "Cancel this run?" and "End this run?".
 
 The console reads the runs every five seconds while a run's wizard is open, and every ten seconds
 otherwise, in the background, so an open console still signs out when idle. A read that finds a

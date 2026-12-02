@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import {
   Alert,
   Button,
@@ -6,6 +7,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  IconButton,
   Stack,
   Step,
   StepLabel,
@@ -15,6 +17,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import {
@@ -348,10 +351,10 @@ function RunSendDialog({
  *
  * While the run works on its own, the step under way is a spinner and a line says what is happening. Cancel run, End
  * run and Dismiss are offered as the run's actions offer them; Cancel run and End run ask first. The wizard closes at any moment with the X or Esc, which
- * stops nothing.
+ * stops nothing, and the arrow at its top left closes it and opens the list of the runs.
  */
 export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): ReactNode {
-  const { fixNeeds, ask, act } = useFundingRuns();
+  const { fixNeeds, ask, act, openList } = useFundingRuns();
   const [sending, setSending] = useState<readonly FundingRunNeedRequest[] | null>(null);
   const [acting, setActing] = useState<FundingRunActionRequest['action'] | null>(null);
   const [asking, setAsking] = useState<FundingRunActionRequest['action'] | null>(null);
@@ -403,7 +406,22 @@ export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): React
 
   return (
     <ModalDialog open onClose={onClose} maxWidth="md" fullWidth aria-labelledby="funding-run-wizard-title">
-      <DialogTitle id="funding-run-wizard-title">{runWizardTitle(run)}</DialogTitle>
+      {/* Mirrors the X at the top right; the title starts after it. */}
+      <Tooltip title="Back to the funding runs">
+        <IconButton
+          aria-label="back to the funding runs"
+          onClick={() => {
+            onClose();
+            openList();
+          }}
+          sx={{ position: 'absolute', top: 12, left: 12 }}
+        >
+          <ArrowBackIcon />
+        </IconButton>
+      </Tooltip>
+      <DialogTitle id="funding-run-wizard-title" sx={{ pl: 8 }}>
+        {runWizardTitle(run)}
+      </DialogTitle>
       <DialogContent>
         <Stack spacing={2}>
           <Typography variant="caption" sx={{ color: 'text.secondary' }}>

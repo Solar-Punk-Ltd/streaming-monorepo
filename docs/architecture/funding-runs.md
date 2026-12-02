@@ -214,6 +214,7 @@ admin, and the answer is the run as it stands then.
 
 - It closes at any moment with the X or Esc. Closing it stops nothing: the run stays in the list,
   and anyone opens it again there.
+- The arrow at its top left goes back: it closes the wizard and opens the list of the runs.
 - A run that left the list, cancelled or dismissed by another user, closes its wizard.
 - Any signed-in user opens and continues any run. Send asks for the password of the user who
   presses it.
