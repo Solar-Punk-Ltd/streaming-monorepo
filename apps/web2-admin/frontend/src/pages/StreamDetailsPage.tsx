@@ -615,8 +615,9 @@ export function StreamDetailsPage() {
               {stream.links.length ? (
                 <Field label="Links">
                   <Stack spacing={0.25}>
-                    {stream.links.map((link) => (
-                      <Typography key={`${link.label} ${link.href}`} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                    {/* By place: two links can be the same, and the list is only read. */}
+                    {stream.links.map((link, index) => (
+                      <Typography key={index} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
                         {link.label}:{' '}
                         <Link href={link.href} target="_blank" rel="noreferrer">
                           {link.href}
