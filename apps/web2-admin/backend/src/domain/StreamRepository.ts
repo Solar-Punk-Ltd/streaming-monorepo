@@ -49,7 +49,12 @@ export interface StreamUpdateData {
   title: string;
   description: string;
   tags: string[];
-  links: StreamLink[];
+  /**
+   * The links to set, an empty list to clear them, or absent to leave them
+   * as they are, so a save without them cannot write back links it read
+   * before another save changed them.
+   */
+  links?: StreamLink[];
   media_type: MediaType;
   scheduled_start_time: string | null;
   /**
@@ -162,6 +167,7 @@ export class StreamRepository {
    * would otherwise ask the operator to republish an entry that is already
    * right. The comparisons read the row as it was, before this SET. A stage
    * is not on the catalogue entry, so it never moves `content_edited_at`.
+   * Absent links are left as the row holds them, and are no edit.
    *
    * A stage change is refused here as well as in the service, so an edit and
    * a publish racing cannot leave a published stream on another stage: the
@@ -183,14 +189,14 @@ export class StreamRepository {
               tags = $5,
               media_type = $6,
               scheduled_start_time = $7,
-              links = $12::jsonb,
+              links = COALESCE($12::jsonb, links),
               content_edited_at = CASE
                 WHEN title IS DISTINCT FROM $3
                   OR description IS DISTINCT FROM $4
                   OR tags IS DISTINCT FROM $5
                   OR media_type IS DISTINCT FROM $6
                   OR scheduled_start_time IS DISTINCT FROM $7
-                  OR links IS DISTINCT FROM $12::jsonb
+                  OR links IS DISTINCT FROM COALESCE($12::jsonb, links)
                 THEN ${CONTENT_EDITED_NOW}
                 ELSE content_edited_at
               END,
@@ -235,7 +241,7 @@ export class StreamRepository {
         data.stage_id !== undefined,
         SUPPORTED_STAGE_ENGINES,
         data.owner ?? null,
-        linksJson(data.links),
+        data.links === undefined ? null : linksJson(data.links),
       ],
     );
     return this.one(result.rows, result.rowCount);

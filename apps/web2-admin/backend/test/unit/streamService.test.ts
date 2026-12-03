@@ -310,6 +310,36 @@ describe('changedFields', () => {
   });
 });
 
+describe('StreamService.update links', () => {
+  it('leaves the links out of a save that has none, so it cannot undo links saved in between', async () => {
+    const { store, service } = setup();
+    const row = store.add(streamRow({ links: [{ label: 'X', href: 'https://x.com/i/broadcasts/abc' }] }));
+    const savedInBetween = [{ label: 'YouTube', href: 'https://youtube.com/live/abc' }];
+    // Another operator's save lands after this save has read the row and before it writes.
+    const read = store.findById.bind(store);
+    store.findById = async (id: string) => {
+      const found = await read(id);
+      store.rows.set(id, { ...store.rows.get(id)!, links: savedInBetween });
+      return found;
+    };
+    const { links: _none, ...withoutLinks } = UNCHANGED;
+
+    const updated = await service.update(TEST_OPERATOR, row.id, { ...withoutLinks, title: 'Renamed' });
+
+    assert.equal(updated.title, 'Renamed');
+    assert.deepEqual(updated.links, savedInBetween);
+  });
+
+  it('writes the links a save has, an empty list among them', async () => {
+    const { store, service } = setup();
+    const row = store.add(streamRow({ links: [{ label: 'X', href: 'https://x.com/i/broadcasts/abc' }] }));
+
+    const cleared = await service.update(TEST_OPERATOR, row.id, { ...UNCHANGED, links: [] });
+
+    assert.deepEqual(cleared.links, []);
+  });
+});
+
 describe('describeStream', () => {
   it('keeps a title with a newline in it on one line, so it cannot forge a log line', () => {
     const forged = describeStream({

@@ -433,6 +433,21 @@ describe('which writes count as a console edit (migration 006)', () => {
     assert.deepEqual(cleared?.links, []);
   });
 
+  it('leaves the links, and the edit stamp, as they are on an update that has none', async () => {
+    const row = await publishedStream();
+    const links = [{ label: 'Watch on X', href: 'https://x.com/i/broadcasts/abc' }];
+    const linked = await streams.update(row.id, { ...sameValues(row), links }, EDITABLE_STATUSES);
+    assert.ok(linked);
+    await setEditStamp(row.id, '2000-01-01T00:00:00.000Z');
+    const { links: _none, ...withoutLinks } = sameValues(linked);
+
+    const resaved = await streams.update(row.id, withoutLinks, EDITABLE_STATUSES);
+
+    assert.ok(resaved);
+    assert.deepEqual(resaved.links, links);
+    assert.equal(resaved.content_edited_at?.toISOString(), '2000-01-01T00:00:00.000Z', 'no links is no edit');
+  });
+
   it('counts a new image always, and a removal only when there was an image', async () => {
     const row = await publishedStream();
 

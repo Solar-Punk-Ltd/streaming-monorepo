@@ -321,7 +321,8 @@ export class StreamService {
         title: input.title,
         description: input.description,
         tags: input.tags,
-        links: input.links ?? existing.links,
+        // Absent stays absent: the row read above may be older than links another save wrote meanwhile.
+        ...(input.links !== undefined ? { links: input.links } : {}),
         media_type: input.mediaType,
         scheduled_start_time: input.scheduledStartTime,
         ...(movesStage ? { stage_id: stageId } : {}),
