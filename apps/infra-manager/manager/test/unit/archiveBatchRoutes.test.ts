@@ -46,7 +46,14 @@ import { createArchiveBatchesRouter } from '../../src/api/routes/archiveBatches.
 import { AsyncLock } from '../../src/domain/AsyncLock.js';
 import type { AuthService } from '../../src/domain/auth/AuthService.js';
 import type { BeeStamp } from '../../src/domain/BeeClient.js';
-import { ArchiveBatchRefusedError, ProfileNotFoundError, StampNotFoundError } from '../../src/domain/errors/index.js';
+import {
+  ArchiveBatchNotFoundError,
+  ArchiveBatchRefusedError,
+  ManagerSettingsChangedError,
+  ProfileNotFoundError,
+  StampNotFoundError,
+} from '../../src/domain/errors/index.js';
+import { Logger } from '../../src/domain/Logger.js';
 import { ArchiveBatchService, archiveBatchWritable } from '../../src/domain/stages/ArchiveBatchService.js';
 import { CatalogueDesignationService } from '../../src/domain/stages/CatalogueDesignationService.js';
 import { InMemoryArchiveBatches } from '../support/InMemoryArchiveBatches.js';
@@ -496,6 +503,111 @@ describe('DELETE /manager-settings/archive-batches/:batchId', () => {
     assert.equal(behind.status, 409);
     assert.equal(behind.body?.error, 'manager_settings_changed');
     assert.equal(api.store.rows.length, 1);
+  });
+});
+
+describe('a removal for the web2 admin, through the funding API', () => {
+  function logged(t: TestContext): string[] {
+    const lines: string[] = [];
+    t.mock.method(Logger.prototype, 'info', (...args: unknown[]) => void lines.push(args.map(String).join(' ')));
+    return lines;
+  }
+
+  it('takes an expired batch off the list at the revision it is at, pushes, and logs the admin user', async (t) => {
+    const lines = logged(t);
+    const api = await testApi(t, {
+      rows: [archiveRow(BATCH), archiveRow(OTHER_BATCH)],
+      held: async (_node, batchId) => stampOf({ batchID: batchId, batchTTL: 0 }),
+    });
+    api.store.currentRevision = 4;
+    await api.service.removeArchiveBatch(`0x${BATCH.toUpperCase()}`, 'alice');
+    assert.deepEqual(
+      api.store.rows.map((row) => row.batchId),
+      [OTHER_BATCH],
+    );
+    assert.equal(api.store.currentRevision, 5);
+    assert.equal(api.changes(), 1);
+    assert.deepEqual(api.asked, [`catalogue:${BATCH}`]);
+    assert.ok(
+      lines.some((line) => line.includes('alice (web2 admin) removed archive batch') && line.includes('expired')),
+      lines.join('\n'),
+    );
+  });
+
+  it('takes off a batch the node dropped, and one whose deployment is gone', async (t) => {
+    for (const error of [new StampNotFoundError('catalogue', BATCH), new ProfileNotFoundError('catalogue')]) {
+      const api = await testApi(t, {
+        rows: [archiveRow(BATCH)],
+        held: async () => {
+          throw error;
+        },
+      });
+      await api.service.removeArchiveBatch(BATCH, 'alice');
+      assert.deepEqual(api.store.rows, [], error.name);
+    }
+  });
+
+  it('keeps a batch with life left and one whose node does not answer, with the sentence why', async (t) => {
+    const cases: Array<[(name: string, batchId: string) => Promise<BeeStamp>, string]> = [
+      [async (_node, batchId) => stampOf({ batchID: batchId }), ARCHIVE_REMOVE_LIVE_REFUSAL],
+      [
+        async () => {
+          throw new Error('connect ECONNREFUSED');
+        },
+        ARCHIVE_REMOVE_UNREAD_REFUSAL,
+      ],
+    ];
+    for (const [held, sentence] of cases) {
+      const api = await testApi(t, { rows: [archiveRow(BATCH)], held });
+      await assert.rejects(
+        api.service.removeArchiveBatch(BATCH, 'alice'),
+        (err: unknown) => err instanceof ArchiveBatchRefusedError && err.message === sentence,
+      );
+      assert.equal(api.store.rows.length, 1);
+      assert.equal(api.changes(), 0);
+    }
+  });
+
+  it('refuses a batch that is no archive batch, and a malformed id', async (t) => {
+    const api = await testApi(t, { rows: [archiveRow(BATCH)] });
+    await assert.rejects(
+      api.service.removeArchiveBatch(OTHER_BATCH, 'alice'),
+      (err: unknown) => err instanceof ArchiveBatchNotFoundError && err.message === ARCHIVE_UNKNOWN_REFUSAL,
+    );
+    await assert.rejects(api.service.removeArchiveBatch('not-a-batch', 'alice'), ArchiveBatchRefusedError);
+    assert.deepEqual(api.asked, []);
+  });
+
+  it('reads the list and the node again when another change moved the list meanwhile', async (t) => {
+    let moves = 1;
+    const api = await testApi(t, {
+      rows: [archiveRow(BATCH)],
+      held: async (_node, batchId) => {
+        if (moves > 0) {
+          moves -= 1;
+          api.store.currentRevision += 1;
+        }
+        return stampOf({ batchID: batchId, batchTTL: 0 });
+      },
+    });
+    await api.service.removeArchiveBatch(BATCH, 'alice');
+    assert.equal(api.asked.length, 2);
+    assert.deepEqual(api.store.rows, []);
+    assert.equal(api.changes(), 1);
+  });
+
+  it('gives up after three tries while the list keeps moving, and keeps the batch', async (t) => {
+    const api = await testApi(t, {
+      rows: [archiveRow(BATCH)],
+      held: async (_node, batchId) => {
+        api.store.currentRevision += 1;
+        return stampOf({ batchID: batchId, batchTTL: 0 });
+      },
+    });
+    await assert.rejects(api.service.removeArchiveBatch(BATCH, 'alice'), ManagerSettingsChangedError);
+    assert.equal(api.asked.length, 3);
+    assert.equal(api.store.rows.length, 1);
+    assert.equal(api.changes(), 0);
   });
 });
 
