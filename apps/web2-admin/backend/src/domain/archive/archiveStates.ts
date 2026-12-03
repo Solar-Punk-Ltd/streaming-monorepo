@@ -262,8 +262,16 @@ export function toArchiveStamp(
     chunksStamped,
     roomChunks: chunksStamped === null ? null : Math.max(0, effectiveChunks - chunksStamped),
     qualitiesArchived,
-    expiresSoon: ttlSeconds !== null && ttlSeconds < ttlWarningDays * 86_400,
+    expiresSoon: !ranOut(batch, ttlSeconds) && ttlSeconds !== null && ttlSeconds < ttlWarningDays * 86_400,
   };
+}
+
+/**
+ * Whether a stamp has run out already: read expired or gone, or its time left gone by since the reading. Its row says
+ * so, and it is no stamp that runs out soon.
+ */
+function ranOut(batch: Pick<CatalogueArchiveBatch, 'state'>, ttlSeconds: number | null): boolean {
+  return batch.state === 'expired' || batch.state === 'gone' || ttlSeconds === 0;
 }
 
 /**

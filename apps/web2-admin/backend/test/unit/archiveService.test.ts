@@ -1012,6 +1012,34 @@ describe('ArchiveService', () => {
     assert.deepEqual([two.nodeId, two.nodeLabel], [null, null], 'one the inventory does not list names none');
   });
 
+  it('warns that time runs low on a stamp with time left, never on one that has run out', async () => {
+    recorded();
+    catalogue.batches = [
+      archiveBatch(BATCH, { state: 'expired', ttlSeconds: 0, writable: false }),
+      archiveBatch(OTHER_BATCH, { label: 'archive two', ttlSeconds: 10 * 86_400 }),
+      archiveBatch(NEW_BATCH, { label: 'archive three', state: 'gone', ttlSeconds: null, writable: false }),
+    ];
+    let { stamps } = await service.stamps();
+    assert.deepEqual(
+      stamps.map((stamp) => [stamp.batchId, stamp.ttlSeconds, stamp.expiresSoon]),
+      [
+        [BATCH, 0, false],
+        [OTHER_BATCH, 10 * 86_400, true],
+        [NEW_BATCH, null, false],
+      ],
+      'an expired stamp is not one that runs out soon: its row says it expired',
+    );
+
+    catalogue.observedAt = new Date(Date.now() - 3_600_000).toISOString();
+    catalogue.batches = [archiveBatch(BATCH, { ttlSeconds: 60 })];
+    ({ stamps } = await service.stamps());
+    assert.deepEqual(
+      stamps.map((stamp) => [stamp.state, stamp.ttlSeconds, stamp.expiresSoon]),
+      [['active', 0, false]],
+      'a stamp read active whose time left has gone by since is not warned about either',
+    );
+  });
+
   it('estimates each quality before any copy: chunks, a cost range, and the time from the last rate', async () => {
     recorded();
     store.rate = 100;

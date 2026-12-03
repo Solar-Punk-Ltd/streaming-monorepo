@@ -287,7 +287,10 @@ export interface ArchiveStamp {
   roomChunks: number | null;
   /** How many complete copies are on it: one for each quality of each stream archived onto it. */
   qualitiesArchived: number;
-  /** Whether its time left is under the warning threshold. */
+  /**
+   * Whether its time left is under the warning threshold. False for a stamp that has run out already, read expired or
+   * gone or with its time left gone by since the reading: it is no stamp that runs out soon.
+   */
   expiresSoon: boolean;
 }
 
