@@ -19,6 +19,7 @@ import {
 } from '@streaming-monorepo/contracts';
 import {
   ARCHIVE_PURCHASES_NOT_OFFERED,
+  ARCHIVE_STAMP_REMOVAL_NOT_OFFERED,
   archivedOnStampAlready,
   type ArchiveJobSummary,
 } from '@streaming-monorepo/web2-admin-common';
@@ -120,6 +121,7 @@ class FakeManager {
   }
 
   async inventory(): Promise<FundingInventory> {
+    this.inventoryReads += 1;
     return this.inventoryValue;
   }
 
@@ -172,6 +174,19 @@ class FakeManager {
 
   setChequebook(plur: string): void {
     this.inventoryValue.catalogue!.chequebook!.availablePlur = plur;
+  }
+
+  /** How often the inventory was read. */
+  inventoryReads = 0;
+
+  /** The removals of archive batches asked for, as [batchId, requestedBy], and a refusal to answer one with. */
+  readonly removals: Array<[string, string]> = [];
+  removalRefusal: ManagerFundingError | null = null;
+
+  async removeArchiveBatch(batchId: string, requestedBy: string): Promise<{ batchId: string }> {
+    this.removals.push([batchId, requestedBy]);
+    if (this.removalRefusal) throw this.removalRefusal;
+    return { batchId };
   }
 }
 
@@ -1440,6 +1455,85 @@ describe('ArchiveService', () => {
     assert.equal(await cancelling, null);
     assert.equal(await service.current(TEST_OPERATOR.userId), null);
     assert.equal(store.archives.get(`stream-1:720p:${BATCH}`)!.state, 'partial', 'what was copied stays, as partial');
+  });
+});
+
+describe('ArchiveService, removing an archive stamp', () => {
+  it('asks the manager to remove the stamp for the user who asked, records it, and reads the inventory afresh', async () => {
+    await service.stamps();
+    const reads = manager.inventoryReads;
+    await service.removeStamp(TEST_OPERATOR, `0x${BATCH.toUpperCase()}`);
+
+    assert.deepEqual(manager.removals, [[`0x${BATCH}`, TEST_OPERATOR.username]]);
+    assert.deepEqual(
+      audit.withAction('archive.stamp.remove').map((entry) => entry.details),
+      [{ batchId: BATCH }],
+    );
+    await service.stamps();
+    assert.ok(manager.inventoryReads > reads, 'the next look reads the inventory afresh');
+  });
+
+  it('refuses with the manager’s sentence when the manager does not remove the stamp, recording nothing', async () => {
+    const sentence = 'This archive batch has life left, so it stays on the list.';
+    manager.removalRefusal = new ManagerFundingError('stamp_refused', 422, sentence);
+    await assert.rejects(
+      service.removeStamp(TEST_OPERATOR, BATCH),
+      (error: unknown) =>
+        error instanceof ArchiveRefusedError && error.problem === 'remove_refused' && error.message === sentence,
+    );
+    assert.equal(audit.withAction('archive.stamp.remove').length, 0);
+  });
+
+  it('says so in a sentence when the manager does not offer removals, could not be reached or did not answer', async () => {
+    const cases: Array<[ManagerFundingError, RegExp]> = [
+      [
+        new ManagerFundingError('bad_answer', 404, 'The manager answered with status 404.'),
+        /^The manager does not offer/,
+      ],
+      [
+        new ManagerFundingError('unreachable', null, 'The manager could not be reached for DELETE.'),
+        /stays on the list/,
+      ],
+      [new ManagerFundingError('timeout', null, 'The manager did not answer DELETE within 45000 ms.'), /in time/],
+      [new ManagerFundingError('funding_off', 404, 'The funding API is off.'), /^The funding API is off\.$/],
+    ];
+    for (const [refusal, sentence] of cases) {
+      manager.removalRefusal = refusal;
+      await assert.rejects(
+        service.removeStamp(TEST_OPERATOR, BATCH),
+        (error: unknown) =>
+          error instanceof ArchiveRefusedError && error.problem === 'remove_refused' && sentence.test(error.message),
+        refusal.code,
+      );
+    }
+    manager.removalRefusal = new ManagerFundingError('bad_answer', 404, 'The manager answered with status 404.');
+    await assert.rejects(service.removeStamp(TEST_OPERATOR, BATCH), { message: ARCHIVE_STAMP_REMOVAL_NOT_OFFERED });
+    assert.equal(audit.withAction('archive.stamp.remove').length, 0);
+  });
+
+  it('refuses when funding is not set up, with no manager to ask', async () => {
+    const without = new ArchiveService(
+      store,
+      streams,
+      renditions,
+      catalogue,
+      node,
+      new ChunkCopier(node, { retryDelaysMs: [1] }),
+      new FakeArchiveThumbnails(),
+      null,
+      { republishWithState: async () => undefined },
+      { exportHoldingPlace: async () => null },
+      audit,
+      { settings: SETTINGS },
+    );
+    try {
+      await assert.rejects(
+        without.removeStamp(TEST_OPERATOR, BATCH),
+        (error: unknown) => error instanceof ArchiveRefusedError && error.problem === 'remove_refused',
+      );
+    } finally {
+      await without.shutdown();
+    }
   });
 });
 

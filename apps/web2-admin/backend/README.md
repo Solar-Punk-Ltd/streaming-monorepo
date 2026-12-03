@@ -2206,6 +2206,22 @@ has it pending, and then the job keeps waiting. After thirty minutes without,
 it pauses as `batch`, saying why when the manager's record has a reason, such
 as a stamp not usable yet.
 
+### Removing a stamp
+
+An archive stamp that has run out is removed from the Stamps tab with
+`DELETE /api/archive/stamps/:batchId`. The admin forwards it to the manager's
+funding API (`DELETE /api/admin-funding/archive-batches/:batchId`) with the
+user's name. The list stays the manager's: the admin stores nothing about the
+removal beyond its audit entry. The manager reads the stamp from its node now
+and takes off its list only one the node reports expired or gone, or whose
+deployment is gone, by the rules of the Remove on its own settings page. A stamp with time left, one whose node did not answer, a manager
+older than the route and one that could not be asked are refused as
+`remove_refused`, in the manager's sentence when it gives one. The manager
+pushes its catalogue stamp record at once, and the stamp leaves the tab once
+that record arrives. The copies on it then read as expired, as for any stamp
+the record lists no more whose end has passed. Nothing changes on Swarm or on
+the chain, and adopting the batch again in the manager brings it back.
+
 ### List only archived qualities
 
 `streams.archived_only` (migration 026). On, the stream's catalogue entry lists
@@ -2233,6 +2249,7 @@ reads no copy as expired or unlisted.
 | POST   | `/api/archive/:id/actions`          | `ArchiveActionRequest` in (`pause`, `resume`, `wait`, `use_stamp`, `buy_new`, `cancel`, `dismiss`), `ArchiveCurrentResponse` out; `409 archive_refused` (`not_now`, `busy`, `stamp_unusable`) when it does not apply now, 404 when gone                                                                                                                                |
 | POST   | `/api/archive/:id/confirm-purchase` | `ArchiveBuyChoice` in, `ArchiveCurrentResponse` out; `409 archive_refused` (`not_now`, also when `:id` is not the current archive, `busy`, `price_moved`, `purchase_refused`, `purchases_not_offered`)                                                                                                                                                                 |
 | GET    | `/api/archive/stamps`               | `ArchiveStampsResponse`: the archive stamps with their room, the purchases, and what a buy needs                                                                                                                                                                                                                                                                       |
+| DELETE | `/api/archive/stamps/:batchId`      | 204 once the manager removed the archive stamp, one that has run out, from its list ([Removing a stamp](#removing-a-stamp)); `409 archive_refused` (`remove_refused`) with the sentence why, 400 for a path that is no batch id                                                                                                                                        |
 | POST   | `/api/archive/stamp-purchases`      | `ArchiveBuyChoice` in, 202 `ArchiveStampPurchase` out; `409 archive_refused` (`not_now`, `price_moved`, `purchase_refused`, `purchases_not_offered`) when it cannot start                                                                                                                                                                                              |
 | GET    | `/api/archive/stamp-purchases/:id`  | `ArchiveStampPurchase`                                                                                                                                                                                                                                                                                                                                                 |
 | GET    | `/api/archive/streams`              | `ArchiveStreamsResponse`: the streams with an archive, for the Archive page                                                                                                                                                                                                                                                                                            |
@@ -2251,15 +2268,16 @@ The stream list and a stream's own answer carry `archive`, a
 
 The audit log records `archive.start`, `archive.pause`, `archive.resume`,
 `archive.wait`, `archive.use_stamp`, `archive.buy_new`, `archive.cancel`,
-`archive.purchase.request` and `archive.listing` by the user, and
+`archive.purchase.request`, `archive.listing` and `archive.stamp.remove` by the user, and
 `archive.paused`, `archive.quality.done`, `archive.done`,
 `archive.purchase.usable` and `archive.purchase.failed` by the system.
 `archive.start`, `archive.pause`, `archive.resume`, `archive.wait` and
 `archive.cancel` name the job's stamp as `batchId`, null for a new one;
 `archive.use_stamp` and `archive.buy_new` name the stamp chosen and the one
 before as `previousBatchId`. `archive.start` lists in `furtherCopies` the
-qualities it copies that are archived on another stamp already. The log names
-the stamp the same way.
+qualities it copies that are archived on another stamp already.
+`archive.stamp.remove` names the stamp removed as `batchId`. The log names the
+stamp the same way.
 
 ## Lost recordings
 

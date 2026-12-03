@@ -11,6 +11,7 @@ import {
 import {
   ARCHIVE_BUY_MIN_DAYS,
   ARCHIVE_PURCHASES_NOT_OFFERED,
+  ARCHIVE_STAMP_REMOVAL_NOT_OFFERED,
   archiveBuyAmountPerChunkPlur,
   archiveBuyProblem,
   archiveHoldsPlace,
@@ -123,10 +124,13 @@ export interface ArchiveCatalogue {
 }
 
 /**
- * The slice of the manager's funding API the archive uses: the inventory, and the purchases, each a batch purchase of
- * purpose `archive`.
+ * The slice of the manager's funding API the archive uses: the inventory, the purchases, each a batch purchase of
+ * purpose `archive`, and the removal of an archive stamp that has run out.
  */
-export type ArchiveManager = Pick<ManagerFundingClient, 'inventory' | 'batchPurchase' | 'batchPurchaseStatus'>;
+export type ArchiveManager = Pick<
+  ManagerFundingClient,
+  'inventory' | 'batchPurchase' | 'batchPurchaseStatus' | 'removeArchiveBatch'
+>;
 
 /** Rewrites a stream's catalogue entry, for the "List only archived qualities" switch. */
 export interface ArchivePublisher {
@@ -377,6 +381,26 @@ function plurMinus(before: string | null, after: string | null): string | null {
 
 function normalBatch(batchId: string): string {
   return batchId.replace(/^0x/i, '').toLowerCase();
+}
+
+/** Why no stamp can be removed while the admin has no manager to ask. */
+const STAMP_REMOVAL_UNAVAILABLE = 'Funding is not set up, so the manager cannot be asked to remove the stamp.';
+
+/**
+ * The sentence a removal the manager did not make is refused with: the manager's own for a refusal of its checks, and
+ * the admin's for a manager that does not offer removals, could not be reached, or did not answer in time.
+ */
+function removalRefusal(error: ManagerFundingError): string {
+  if (error.code === 'stamp_refused') return error.message;
+  // A manager older than the route answers its own 404, which carries none of the funding API's codes.
+  if (error.code === 'bad_answer' && error.status === 404) return ARCHIVE_STAMP_REMOVAL_NOT_OFFERED;
+  if (error.code === 'unreachable') {
+    return 'The manager could not be reached, so the stamp stays on the list. Try again.';
+  }
+  if (error.code === 'timeout') {
+    return 'The manager did not answer in time. If the stamp is still listed once the tab refreshes, try again.';
+  }
+  return error.message;
 }
 
 export class ArchiveService {
@@ -827,6 +851,31 @@ export class ArchiveService {
   ): Promise<ArchiveStampPurchase> {
     const row = await this.newPurchase(actor, choice, null, purchaseId);
     return toPurchase(await this.relayAnswered(row.id));
+  }
+
+  /**
+   * Removes an archive stamp that has run out, from the Stamps tab: the manager takes it off its list by the rules of
+   * the Remove on its own settings page, and the catalogue stamp record it pushes next lists it no more, so the stamp
+   * leaves the tab and the copies only on it show as expired. Nothing changes on Swarm or on the chain, and adopting
+   * the batch again in the manager brings it back. The manager reads the stamp from its node now, and refuses one with
+   * time left or whose node did not answer. Every refusal, and a manager that could not be asked, is thrown with its
+   * sentence (`remove_refused`).
+   */
+  async removeStamp(actor: OperatorActor, batchIdInput: string): Promise<void> {
+    if (!this.manager) throw new ArchiveRefusedError('remove_refused', STAMP_REMOVAL_UNAVAILABLE);
+    const batchId = normalBatch(batchIdInput);
+    try {
+      await this.manager.removeArchiveBatch(`0x${batchId}`, actor.username);
+    } catch (error) {
+      if (error instanceof ManagerFundingError) throw new ArchiveRefusedError('remove_refused', removalRefusal(error));
+      throw error;
+    }
+    // The inventory names each archive stamp's holder: the next look reads it afresh.
+    this.inventoryRead = null;
+    await recordAudit(this.audit, { actor, action: 'archive.stamp.remove', details: { batchId } });
+    logger.info(
+      `[Archive] ${describeActor(actor)} removed the archive stamp ${shortBatch(batchId)} from the manager's list`,
+    );
   }
 
   /**
