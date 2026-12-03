@@ -153,6 +153,7 @@ export type MockArchiveSeed = (typeof MOCK_ARCHIVE_SEEDS)[number];
  * - `buying`: `some`, and a purchase under way that turns usable.
  * - `left`: `some`, and a stamp left on a node that is the catalogue node no longer, which is topped up alone.
  * - `unoffered`: the purchase route answers as a manager that offers no purchases does.
+ * - `expired`: `some`, and a stamp that has run out, which the Stamps tab offers to remove from the manager's list.
  */
-export const MOCK_ARCHIVE_STAMPS_SEEDS = ['some', 'none', 'buying', 'left', 'unoffered'] as const;
+export const MOCK_ARCHIVE_STAMPS_SEEDS = ['some', 'none', 'buying', 'left', 'unoffered', 'expired'] as const;
 export type MockArchiveStampsSeed = (typeof MOCK_ARCHIVE_STAMPS_SEEDS)[number];

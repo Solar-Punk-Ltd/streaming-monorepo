@@ -45,7 +45,7 @@ From this package, `pnpm mock-api` does the same. Sign in as `admin` with the pa
 | `MOCK_FUNDING`         | unset                    | `off` shows the Funding page's "not set up" state. `refuse` and `lost` play the two failures, as [below](#the-mock-funding)                          |
 | `MOCK_ARCHIVE`         | `off`                    | the archive seeded at start, as [below](#the-mock-archive): `off`, or a job state such as `copying` or `paused_batch`                                |
 | `MOCK_EXPORT`          | `running`                | the export seeded at start, as [below](#the-mock-export): `running`, `paused`, `done`, `outdated` or `off`                                           |
-| `MOCK_ARCHIVE_STAMPS`  | `some`                   | the archive stamps, as [below](#the-mock-funding): `some`, `none`, `buying`, `left` or `unoffered`                                                   |
+| `MOCK_ARCHIVE_STAMPS`  | `some`                   | the archive stamps, as [below](#the-mock-funding): `some`, `none`, `buying`, `left`, `unoffered` or `expired`                                        |
 | `MOCK_BATCH_PURCHASES` | `fresh`                  | Buy new on the Stamps tab, as [below](#the-mock-funding): `fresh`, `stages`, `failed`, `failed_ran_out`, `catalogue`, `catalogue_off` or `unoffered` |
 | `MOCK_RECORDING_CHECK` | `none`                   | the latest check of the recordings, as [below](#the-mock-recording-check): `none`, `running`, `done` or `stopped`                                    |
 | `MOCK_FUNDING_RUNS`    | `none`                   | the funding runs seeded at start, as [below](#the-mock-funding-runs): `none`, a step such as `needs` or `slow`, `done`, `failed`, `ended` or `full`  |
@@ -105,8 +105,10 @@ as the API works them out, names an open one in `openBulkId`, `openStampBulkId` 
   19 purchase, "Summer", waiting to be usable, which turns into a stamp 10 seconds after the mock
   starts. `left` adds "Old node", left on the mock stage's uploader, a node that is the catalogue
   node no longer, topped up only. `unoffered` answers every purchase as a manager that offers no
-  purchases does. A purchase from the funding wizard is checked as the API checks it, the cost it
-  names priced again, so a cost that differs is refused as a moved price. It is being bought for 5
+  purchases does. `expired` adds "Winter", depth 20, which ran out 3 days ago: its row has the
+  trash button. The mock removes a stamp that has run out, as the manager does, and refuses one
+  with time left in the manager's sentence. A purchase from the funding wizard is checked as the
+  API checks it, the cost it names priced again, so a cost that differs is refused as a moved price. It is being bought for 5
   seconds, waits to be usable for 10 more, then is a stamp, its cost taken from the catalogue
   node's wallet. `MOCK_FUNDING=refuse` fails every purchase.
 - **Buy new.** Every node but a gateway carries the manager's recommendation, the depth and kind of
@@ -544,6 +546,15 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   admin does not top it up or dilute it. One whose node the manager did not name says its node's
   wallet could not be read. With no stamp, the group says "No archive stamps yet." With no
   catalogue node designated, the group comes first.
+- **The trash button** stands at the end of the row of a stamp that has run out: read expired or
+  gone, or with its time left gone by since the reading. It opens a confirm, "Remove the archive
+  stamp?", which says the stamp leaves the manager's list and the tab, the recordings archived only
+  on it show as expired, and nothing changes on Swarm or on the chain, so adopting the batch again
+  in the manager brings it back. Remove sends `DELETE /api/archive/stamps/:batchId`. Once it is
+  done the confirm closes, a notice says so, and the tab reads the stamps again. Until a read lists
+  the stamp no more, as the manager's record takes a moment to arrive, the tab leaves it out all
+  the same. A refusal keeps the confirm open and says why in the manager's sentence
+  (`components/funding/ArchiveStamps.tsx`, `useArchiveStampRemoval`).
 - **Buy archive stamp**, under the group, opens the buy dialog
   (`components/archive/BuyStampDialog.tsx`, which the archive panel shares): the days on the tab's
   own picker, a slider, presets and a field, 30 by default and 2 at least, a row per depth from 17

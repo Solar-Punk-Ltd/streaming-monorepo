@@ -53,6 +53,7 @@ import {
   ARCHIVE_STAMP_PURCHASES_PATH,
   ARCHIVE_STAMPS_PATH,
   ARCHIVE_STREAMS_PATH,
+  archiveStampPath,
   type ArchivedStream,
   type ArchiveStampPurchase,
   type ArchiveStampsResponse,
@@ -929,6 +930,14 @@ export function fetchArchiveStamps(options: { background?: boolean } = {}): Prom
 /** Starts buying an archive stamp on the catalogue node, from the Stamps tab; the answer is the purchase as it starts. */
 export function buyArchiveStamp(choice: ArchiveBuyChoice): Promise<ArchiveStampPurchase> {
   return sendJson<ArchiveStampPurchase>('POST', ARCHIVE_STAMP_PURCHASES_PATH, choice);
+}
+
+/**
+ * Removes an archive stamp that has run out from the manager's list, from the Stamps tab. Rejects with the sentence
+ * why when the manager does not remove it: one with time left, or one its node did not answer for.
+ */
+export async function removeArchiveStamp(batchId: string): Promise<void> {
+  await sendDelete(archiveStampPath(batchId));
 }
 
 /** The streams that have an archive, newest copy first: the Archive page. */

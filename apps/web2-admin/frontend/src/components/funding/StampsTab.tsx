@@ -11,7 +11,12 @@ import {
 
 import * as api from '../../api';
 import { formatShort, formatUnits } from './amounts';
-import { ArchiveStampsFooter, useArchiveStamps } from './ArchiveStamps';
+import {
+  ArchiveStampsFooter,
+  RemoveArchiveStampDialog,
+  useArchiveStampRemoval,
+  useArchiveStamps,
+} from './ArchiveStamps';
 import { autoTopUpUnread, AutoTopUpBar, useAutoTopUpMarks } from './AutoTopUpMarks';
 import { fundingOnly } from './balance';
 import { BatchBuyDialog } from './BatchBuyDialog';
@@ -363,11 +368,9 @@ export function StampsTab({
 
   // Read with the view, so a purchase that has turned into a batch is listed with what the admin knows of it.
   const archive = useArchiveStamps(view, load);
+  const removal = useArchiveStampRemoval(archive);
   // The view's batches and the archive stamps, each stamp with the node that holds it, which pays for it.
-  const inventory = useMemo(
-    () => (view ? { ...view, archiveStamps: archive.stamps?.stamps ?? [] } : null),
-    [view, archive.stamps],
-  );
+  const inventory = useMemo(() => (view ? { ...view, archiveStamps: removal.listed } : null), [view, removal.listed]);
   const groups = useMemo(() => (inventory ? batchGroups(inventory) : []), [inventory]);
   const buyNew = useBuyNew(view, load);
   const tickable = useMemo(
@@ -493,6 +496,7 @@ export function StampsTab({
                 ? {
                     warningDays: archive.stamps?.ttlWarningDays ?? null,
                     footer: <ArchiveStampsFooter read={archive} payerNodeId={view.catalogue?.nodeId ?? null} />,
+                    onRemove: removal.ask,
                   }
                 : { buy: buyNew.controls })}
               auto={marks.controls}
@@ -519,6 +523,7 @@ export function StampsTab({
       {buyNew.offer ? (
         <BatchBuyDialog open offer={buyNew.offer} postage={view?.postage ?? null} onClose={buyNew.close} />
       ) : null}
+      <RemoveArchiveStampDialog removal={removal} />
     </Stack>
   );
 }

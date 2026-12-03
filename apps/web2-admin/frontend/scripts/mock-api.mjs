@@ -358,6 +358,11 @@ const fundingNodes = new Map(
  * - `left`: `some`, and "Old node", depth 21 with 50 days, left on the mock stage's uploader, a node that is the
  *   catalogue node no longer: topped up only.
  * - `unoffered`: `some`, and the purchase route answers as a manager that offers no purchases does.
+ * - `expired`: `some`, and "Winter", depth 20, which ran out 3 days ago on the catalogue node: its row offers the trash
+ *   button, and `DELETE /api/archive/stamps/:batchId` takes it off the list.
+ *
+ * The removal takes off the list a stamp that has run out, as the manager does, and refuses one with time left in the
+ * manager's sentence.
  *
  * A purchase made here is checked as the API checks it, the cost it names priced again; it is being bought for 5
  * seconds, waits to be usable for 10 more, then is a stamp on the catalogue node, its cost taken from that node's
@@ -373,6 +378,10 @@ const ARCHIVE_CATALOGUE_NODE_ID = 'catalogue:bee-uploader';
 /** `ARCHIVE_PURCHASES_NOT_OFFERED` of the admin's common package, as the API answers it. */
 const ARCHIVE_PURCHASES_NOT_OFFERED =
   'The manager does not offer stamp purchases. A manager older than this page does not buy archive stamps.';
+/** The manager's sentences for a removal it refuses (`apps/infra-manager/common/src/archiveBatches.ts`). */
+const ARCHIVE_REMOVE_LIVE_REFUSAL =
+  'This batch has not expired. Its recordings are paid for and on Swarm, and the web2 admin would show them as expired once the batch is off the list. A batch is removed once it has expired.';
+const ARCHIVE_UNKNOWN_REFUSAL = 'There is no archive batch with this id.';
 
 /** What an immutable batch of each depth holds, in bytes: the table of `packages/contracts/src/archiveCapacity.ts`. */
 const ARCHIVE_EFFECTIVE_BYTES = {
@@ -445,6 +454,9 @@ const archiveStamps =
                 0.35,
               ),
             ]
+          : []),
+        ...(ARCHIVE_STAMPS_SEED === 'expired'
+          ? [archiveStamp(ARCHIVE_CATALOGUE_NODE_ID, `0x${'a6'.repeat(32)}`, 20, -3, 0.5, 'Winter', true, 1, 0.45)]
           : []),
       ];
 
@@ -554,7 +566,8 @@ function archiveStampsAnswer() {
         chunksStamped: stamp.chunksStamped,
         roomChunks: Math.max(0, effectiveChunks - stamp.chunksStamped),
         qualitiesArchived: stamp.qualitiesArchived,
-        expiresSoon: ttlSeconds < ARCHIVE_TTL_WARNING_DAYS * 86_400,
+        // A stamp that has run out is no stamp that runs out soon.
+        expiresSoon: ttlSeconds > 0 && ttlSeconds < ARCHIVE_TTL_WARNING_DAYS * 86_400,
       };
     }),
     purchases,
@@ -4695,6 +4708,22 @@ async function handle(req, res) {
   }
 
   if (path === '/api/archive/stamps' && method === 'GET') return send(res, 200, archiveStampsAnswer());
+
+  // A stamp that has run out comes off the list, as the manager removes one; any other is refused in its sentence.
+  const stampMatch = /^\/api\/archive\/stamps\/([^/]+)$/.exec(path);
+  if (stampMatch && method === 'DELETE') {
+    const bare = decodeURIComponent(stampMatch[1]).replace(/^0x/i, '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(bare)) {
+      return send(res, 400, { error: 'validation_error', errors: ['batchId must be 64 hex digits'] });
+    }
+    const at = archiveStamps.findIndex((stamp) => stamp.batchId === `0x${bare}`);
+    const refusal =
+      at === -1 ? ARCHIVE_UNKNOWN_REFUSAL : ttlOf(archiveStamps[at]) > 0 ? ARCHIVE_REMOVE_LIVE_REFUSAL : null;
+    if (refusal) return send(res, 409, { error: 'archive_refused', problem: 'remove_refused', message: refusal });
+    archiveStamps.splice(at, 1);
+    res.writeHead(204);
+    return res.end();
+  }
 
   // No password: the catalogue node pays from its own wallet, as for a top-up.
   if (path === '/api/archive/stamp-purchases' && method === 'POST') {
