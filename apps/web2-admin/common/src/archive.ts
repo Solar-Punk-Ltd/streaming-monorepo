@@ -43,6 +43,10 @@ import { SECONDS_PER_DAY } from './stampQuote.js';
  *   and answers 202 {@link ArchiveStampPurchase}, or 409 {@link ArchiveRefusedAnswer}. The API forwards it to the
  *   manager's funding API.
  * - `GET archiveStampPurchasePath(id)` answers {@link ArchiveStampPurchase}.
+ * - `DELETE archiveStampPath(batchId)` removes an archive stamp that has run out from the manager's list, and answers
+ *   204, or 409 {@link ArchiveRefusedAnswer} with `remove_refused` and the sentence why. The API forwards it to the
+ *   manager's funding API, which reads the stamp from its node now and removes only one that has run out. The stamp
+ *   leaves the list once the manager's next catalogue stamp record arrives.
  * - `POST archiveConfirmPurchasePath(id)` takes {@link ArchiveBuyChoice}, the confirm of the stamp the archive `id`
  *   waits to buy, and answers {@link ArchiveCurrentResponse}, or 409 {@link ArchiveRefusedAnswer}: `not_now` when `id`
  *   is not the current archive's. The job owns that purchase: the API asks the manager, and the job goes through
@@ -67,6 +71,11 @@ export const ARCHIVE_STREAMS_PATH = `${ARCHIVE_PATH}/streams`;
 /** One purchase, by its id. */
 export function archiveStampPurchasePath(purchaseId: string): string {
   return `${ARCHIVE_STAMP_PURCHASES_PATH}/${encodeURIComponent(purchaseId)}`;
+}
+
+/** One archive stamp, by its batch id: where one that has run out is removed from the manager's list. */
+export function archiveStampPath(batchId: string): string {
+  return `${ARCHIVE_STAMPS_PATH}/${encodeURIComponent(batchId)}`;
 }
 
 /** The options for one stream, and where an archive of it is started: GET answers the options, POST starts. */
@@ -461,6 +470,10 @@ export function archiveWalletShortfallPlur(costPlur: string, walletXbzzPlur: str
 export const ARCHIVE_PURCHASES_NOT_OFFERED =
   'The manager does not offer stamp purchases. A manager older than this page does not buy archive stamps.';
 
+/** Why an archive stamp cannot be removed from the Stamps tab: the manager is older than the route that removes one. */
+export const ARCHIVE_STAMP_REMOVAL_NOT_OFFERED =
+  'The manager does not offer removing archive stamps here. A manager older than this page removes them on its Manager settings page.';
+
 /**
  * Where a purchase stands:
  * - `buying`: the manager was asked, and the node's transaction is not mined yet.
@@ -683,7 +696,10 @@ export type ArchiveRefusalProblem =
   | 'purchase_refused'
   | 'purchases_not_offered'
   | 'price_moved'
-  | 'not_now';
+  | 'not_now'
+  // The manager did not remove an archive stamp: one with time left, one its node did not answer for, a manager that
+  // does not offer removals, or one that could not be asked. The sentence says which.
+  | 'remove_refused';
 
 export interface ArchiveRefusal {
   problem: ArchiveRefusalProblem;

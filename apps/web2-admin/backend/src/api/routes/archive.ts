@@ -6,7 +6,12 @@ import type {
 import { Request, RequestHandler, Response, Router } from 'express';
 
 import type { ArchiveService } from '../../domain/archive/ArchiveService.js';
-import { archiveActionSchema, archiveBuySchema, archiveIdParamSchema } from '../../schemas/archive.js';
+import {
+  archiveActionSchema,
+  archiveBatchParamSchema,
+  archiveBuySchema,
+  archiveIdParamSchema,
+} from '../../schemas/archive.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { actorOf } from '../middleware/requireAuth.js';
 import { validateBody, validateParams } from '../middleware/validate.js';
@@ -25,6 +30,8 @@ export interface ArchiveRoutesDeps {
  *   the widget for the user who asks. 409 with the sentence when the action does not apply now, 404 when the job is
  *   gone.
  * - `GET /api/archive/stamps` answers the archive stamps with their room, the purchases, and what a buy needs.
+ * - `DELETE /api/archive/stamps/:batchId` removes an archive stamp that has run out from the manager's list, through
+ *   the manager's funding API, 204; 409 `remove_refused` with the sentence when the manager does not remove it.
  * - `POST /api/archive/stamp-purchases` starts a purchase from the Stamps tab, 202; 409 with the sentence when it
  *   cannot. `GET /api/archive/stamp-purchases/:id` answers one.
  * - `POST /api/archive/:id/confirm-purchase` confirms the stamp the archive `:id`, waiting in `awaiting_purchase`,
@@ -62,6 +69,15 @@ export function createArchiveRouter(deps: ArchiveRoutesDeps): Router {
     validateBody(archiveBuySchema),
     asyncHandler(async (req: Request, res: Response) => {
       res.status(202).json(await archiveService.buy(actorOf(req), req.body as ArchiveBuyChoice));
+    }),
+  );
+
+  router.delete(
+    '/stamps/:batchId',
+    validateParams(archiveBatchParamSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      await archiveService.removeStamp(actorOf(req), String(req.params.batchId));
+      res.status(204).end();
     }),
   );
 

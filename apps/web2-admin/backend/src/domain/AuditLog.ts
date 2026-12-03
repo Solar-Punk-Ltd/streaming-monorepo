@@ -64,7 +64,8 @@ export type AuditAction =
   | 'export.done'
   | 'export.file'
   // Archiving a recording onto an archive stamp: what a user did to the job, its pauses, each quality completed, the
-  // job done, the stamps bought for it or from the Stamps tab, and the "List only archived qualities" switch.
+  // job done, the stamps bought for it or from the Stamps tab, the "List only archived qualities" switch, and a stamp
+  // that has run out removed from the manager's list on the Stamps tab.
   | 'archive.start'
   | 'archive.pause'
   | 'archive.resume'
@@ -79,6 +80,7 @@ export type AuditAction =
   | 'archive.purchase.usable'
   | 'archive.purchase.failed'
   | 'archive.listing'
+  | 'archive.stamp.remove'
   // Stamp auto top-up's settings, as people change them: the numbers, a mark put on or taken off stamps, and a job's
   // pause; and Run jobs now, with how the run went.
   | 'funding.auto_topup.settings'

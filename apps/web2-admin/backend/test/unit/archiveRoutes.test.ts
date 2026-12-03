@@ -24,6 +24,7 @@ import {
   REQUESTED_WITH_VALUE,
   archiveConfirmPurchasePath,
   type ArchiveCurrentResponse,
+  archiveStampPath,
 } from '@streaming-monorepo/web2-admin-common';
 import express, { type RequestHandler } from 'express';
 
@@ -102,6 +103,16 @@ class FakeManager {
 
   setPrice(price: string): void {
     this.inventoryValue.chain.postage!.pricePerChunkPerBlockPlur = price;
+  }
+
+  /** The removals of archive batches asked for, as [batchId, requestedBy], and a refusal to answer one with. */
+  readonly removals: Array<[string, string]> = [];
+  removalRefusal: ManagerFundingError | null = null;
+
+  async removeArchiveBatch(batchId: string, requestedBy: string): Promise<{ batchId: string }> {
+    this.removals.push([batchId, requestedBy]);
+    if (this.removalRefusal) throw this.removalRefusal;
+    return { batchId };
   }
 }
 
@@ -286,5 +297,42 @@ describe('POST /api/archive/:id/confirm-purchase', () => {
       replacesBatchId: null,
     });
     assert.notEqual(await service.archiveHoldingPlace(), null, 'an export cannot start meanwhile');
+  });
+});
+
+describe('DELETE /api/archive/stamps/:batchId', () => {
+  const STAMP = 'ab'.repeat(32);
+
+  function remove(batchId: string): Promise<Response> {
+    return fetch(`${url}${archiveStampPath(batchId)}`, {
+      method: 'DELETE',
+      headers: { [REQUESTED_WITH_HEADER]: REQUESTED_WITH_VALUE },
+    });
+  }
+
+  it('removes the stamp through the manager for the signed-in user, and answers 204', async () => {
+    manager.removals.length = 0;
+    const res = await remove(STAMP);
+
+    assert.equal(res.status, 204);
+    assert.deepEqual(manager.removals, [[`0x${STAMP}`, TEST_OPERATOR.username]]);
+  });
+
+  it('answers a removal the manager refused as 409 remove_refused, with its sentence', async () => {
+    const sentence = 'The node did not say whether this batch has expired, so it stays on the list.';
+    manager.removalRefusal = new ManagerFundingError('stamp_refused', 422, sentence);
+    const res = await remove(`0x${STAMP}`);
+    manager.removalRefusal = null;
+
+    assert.equal(res.status, 409);
+    assert.deepEqual(await res.json(), { error: 'archive_refused', problem: 'remove_refused', message: sentence });
+  });
+
+  it('refuses a path that is no batch id, asking nothing of the manager', async () => {
+    manager.removals.length = 0;
+    const res = await remove('not-a-batch');
+
+    assert.equal(res.status, 400);
+    assert.deepEqual(manager.removals, []);
   });
 });
