@@ -1,4 +1,14 @@
+import type { ArchiveStamp } from '@streaming-monorepo/web2-admin-common';
+
 import { errorMessage } from '../../errors';
+
+/**
+ * Whether a stamp has run out: read expired or gone, or its time left gone by since the reading. Such a stamp is no
+ * stamp that runs out soon, and the Stamps tab offers to remove it from the manager's list.
+ */
+export function archiveStampRanOut(stamp: Pick<ArchiveStamp, 'state' | 'ttlSeconds'>): boolean {
+  return stamp.state === 'expired' || stamp.state === 'gone' || stamp.ttlSeconds === 0;
+}
 
 /**
  * The sentence the buy dialog shows for a purchase that was refused or failed: the API's own sentence, which is

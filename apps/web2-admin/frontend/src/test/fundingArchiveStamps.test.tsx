@@ -1,15 +1,25 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ArchiveStampsResponse, FundingView } from '@streaming-monorepo/web2-admin-common';
+import type { ArchiveStamp, ArchiveStampsResponse, FundingView } from '@streaming-monorepo/web2-admin-common';
 
-import { archiveReadFailed, PURCHASE_POLL_MS } from '../components/funding/ArchiveStamps';
+import {
+  archiveReadFailed,
+  PURCHASE_POLL_MS,
+  REMOVE_STAMP_TITLE,
+  removeStampMessage,
+  stampRemovedNotice,
+  useArchiveStampRemoval,
+  type ArchiveStampsRead,
+} from '../components/funding/ArchiveStamps';
 import { NO_ARCHIVE_STAMPS } from '../components/funding/BatchTable';
 import {
   ARCHIVE_STAMP_UNREAD_TEXT,
+  EXPIRED_TEXT,
   FORMER_CATALOGUE_NODE_TEXT,
   TOP_UP_ONLY_TEXT,
   WALLET_UNREAD_TEXT,
 } from '../components/funding/stamps';
+import { SnackbarProvider } from '../components/Snackbar';
 import { FundingPage } from '../pages/FundingPage';
 import {
   ARCHIVE,
@@ -20,7 +30,15 @@ import {
   makeStampView,
 } from './fundingFixtures';
 import { fakeFundingRuns, renderWithRuns, startedWith, type FakeFundingRuns } from './fundingRunsFake';
-import { jsonError, jsonOk, mockFetch, renderWithProviders, type Route } from './helpers';
+import {
+  jsonError,
+  jsonOk,
+  mockFetch,
+  noContent,
+  renderWithProviders,
+  waitForPageHandedBack,
+  type Route,
+} from './helpers';
 
 const FUNDING = '/api/funding';
 const ARCHIVE_STAMPS = '/api/archive/stamps';
@@ -322,5 +340,142 @@ describe('buying an archive stamp from the Stamps tab', () => {
     });
     await waitFor(() => expect(callsTo(fetchMock, FUNDING).length).toBeGreaterThan(views));
     expect(screen.queryByText(/waiting to be usable/)).not.toBeInTheDocument();
+  });
+});
+
+describe('removing an archive stamp that has run out', () => {
+  const WINTER = `0x${'9c'.repeat(32)}`;
+  const STAMP_PATH = `${ARCHIVE_STAMPS}/${WINTER.slice(2)}`;
+
+  /** "Winter", which the node read expired: no time left, written no more. */
+  const winter = (over: Partial<ArchiveStamp> = {}) =>
+    makeArchiveStamp({
+      batchId: WINTER.slice(2),
+      label: 'Winter',
+      depth: 20,
+      state: 'expired',
+      ttlSeconds: 0,
+      writable: false,
+      qualitiesArchived: 1,
+      ...over,
+    });
+
+  const trashOf = (label: string) => rowOf(label).queryByRole('button', { name: `Remove the archive stamp ${label}` });
+
+  it('offers the trash button on a stamp read expired or gone, or whose time ran out since, and on no other', async () => {
+    serve(archiveView, () =>
+      archiveStamps({
+        stamps: [
+          ...archiveStamps().stamps,
+          winter(),
+          winter({ batchId: '9d'.repeat(32), label: 'Vanished', state: 'gone', ttlSeconds: null, fillRatio: null }),
+          winter({ batchId: '9e'.repeat(32), label: 'Lapsed', state: 'active' }),
+          makeArchiveStamp({
+            batchId: '9f'.repeat(32),
+            label: 'Unread',
+            state: 'unknown',
+            ttlSeconds: null,
+            fillRatio: null,
+            writable: false,
+          }),
+        ],
+      }),
+    );
+    await openStamps();
+
+    expect(rowOf('Winter').getByText(EXPIRED_TEXT)).toBeInTheDocument();
+    for (const label of ['Winter', 'Vanished', 'Lapsed']) expect(trashOf(label)).toBeInTheDocument();
+    // Time left, a stamp topped up only, and one the manager could not read: none is removed here.
+    expect(trashOf('Talks')).not.toBeInTheDocument();
+    expect(rowOf('No label').queryByRole('button', { name: /^Remove the archive stamp/ })).not.toBeInTheDocument();
+    expect(trashOf('Unread')).not.toBeInTheDocument();
+  });
+
+  it('asks first, then removes it, and leaves it off the tab while the list the admin answers still has it', async () => {
+    const fetchMock = serve(archiveView, () => archiveStamps({ stamps: [makeArchiveStamp(), winter()] }), [
+      { path: STAMP_PATH, method: 'DELETE', respond: () => noContent() },
+    ]);
+    await openStamps();
+
+    fireEvent.click(rowOf('Winter').getByRole('button', { name: 'Remove the archive stamp Winter' }));
+    const dialog = within(await screen.findByRole('dialog', { name: REMOVE_STAMP_TITLE }));
+    expect(dialog.getByText(removeStampMessage(winter()))).toBeInTheDocument();
+    expect(removeStampMessage(winter())).toMatch(/Recordings archived only on it then show as expired/);
+    expect(removeStampMessage(winter())).toMatch(/Nothing changes on Swarm or on the chain/);
+    expect(callsTo(fetchMock, STAMP_PATH, 'DELETE')).toHaveLength(0);
+    const reads = callsTo(fetchMock, ARCHIVE_STAMPS).length;
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText(stampRemovedNotice(winter()))).toBeInTheDocument();
+    expect(callsTo(fetchMock, STAMP_PATH, 'DELETE')).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // Read again at once. The manager's record has not arrived: the answer still lists the stamp, and the tab does not.
+    await waitFor(() => expect(callsTo(fetchMock, ARCHIVE_STAMPS).length).toBeGreaterThan(reads));
+    await waitForPageHandedBack();
+    expect(archiveTable().queryByText('Winter')).not.toBeInTheDocument();
+    expect(archiveTable().getByText('Talks')).toBeInTheDocument();
+  });
+
+  it('keeps the confirm open and says why when the manager does not remove it', async () => {
+    const why =
+      'The node did not say whether this batch has expired, so it stays on the list. Try again once the node answers.';
+    serve(archiveView, () => archiveStamps({ stamps: [makeArchiveStamp(), winter()] }), [
+      {
+        path: STAMP_PATH,
+        method: 'DELETE',
+        respond: () => jsonError(409, { error: 'archive_refused', problem: 'remove_refused', message: why }),
+      },
+    ]);
+    await openStamps();
+
+    fireEvent.click(rowOf('Winter').getByRole('button', { name: 'Remove the archive stamp Winter' }));
+    const dialog = within(await screen.findByRole('dialog', { name: REMOVE_STAMP_TITLE }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Remove' }));
+
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: REMOVE_STAMP_TITLE })).toBeInTheDocument();
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Remove' })).toBeEnabled());
+    expect(screen.getByText('Winter')).toBeInTheDocument();
+  });
+});
+
+describe('useArchiveStampRemoval', () => {
+  const WINTER = '9c'.repeat(32);
+  const talks = makeArchiveStamp();
+  const lapsed = makeArchiveStamp({ batchId: WINTER, label: 'Winter', state: 'expired', ttlSeconds: 0 });
+  const readOf = (stamps: ArchiveStamp[], reload = vi.fn()): ArchiveStampsRead => ({
+    stamps: makeArchiveStamps({ stamps }),
+    error: null,
+    reload,
+  });
+  const labels = (stamps: readonly ArchiveStamp[]) => stamps.map((stamp) => stamp.label);
+
+  it('leaves a removed stamp out while reads list it, and lists it again once one did not and a later one does', async () => {
+    mockFetch([{ path: `/api/archive/stamps/${WINTER}`, method: 'DELETE', respond: () => noContent() }]);
+    const reload = vi.fn();
+    const { result, rerender } = renderHook(({ read }) => useArchiveStampRemoval(read), {
+      initialProps: { read: readOf([talks, lapsed], reload) },
+      wrapper: SnackbarProvider,
+    });
+
+    act(() => result.current.ask(lapsed));
+    expect(result.current.open).toBe(true);
+    expect(result.current.asking).toBe(lapsed);
+    await act(() => result.current.confirm());
+    // Closed, with its stamp kept, so the confirm keeps its words while it fades.
+    expect(result.current.open).toBe(false);
+    expect(result.current.asking).toBe(lapsed);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(labels(result.current.listed)).toEqual(['Talks']);
+
+    // The manager's record has not arrived yet: a read still lists the stamp.
+    rerender({ read: readOf([talks, lapsed]) });
+    expect(labels(result.current.listed)).toEqual(['Talks']);
+    // It has arrived: a read lists it no more.
+    rerender({ read: readOf([talks]) });
+    expect(labels(result.current.listed)).toEqual(['Talks']);
+    // Adopted again in the manager, it is listed again.
+    rerender({ read: readOf([talks, lapsed]) });
+    expect(labels(result.current.listed)).toEqual(['Talks', 'Winter']);
   });
 });

@@ -269,6 +269,13 @@ The dialog works like this:
 | Another operation is under way on the node        | refused in the manager's own sentence when it sends one, to try again once it has ended                          |
 | The manager offers no purchases                   | the wizard says so, as a manager older than archive stamps answers                                               |
 
+A stamp that has run out is removed on the Stamps tab, with the trash button on its row. The admin
+asks the manager's funding API, which reads the batch from its node then and takes it off its list
+only when the node reports it expired or gone. The manager pushes its record at once, and the
+stamp leaves the record's `archiveBatches`. The copies on it read as expired, as for any stamp the
+record lists no more whose end has passed. Nothing changes on Swarm or on the chain, and adopting
+the batch again in the manager brings it back.
+
 ### The job
 
 One job exists at a time for the whole admin, an export or an archive. An archive is started from

@@ -75,6 +75,11 @@ password, because each node pays from its own wallet and nothing more leaves the
   says so. A stamp left on a node that is the catalogue node no
   longer is not topped up or diluted here unless that node is a stage's node, since its wallet is
   funded outside the admin.
+  A stamp that has run out has a trash button at the end of its row. It asks first, then the admin
+  asks the manager's funding API to take the stamp off its list. The manager reads the stamp from
+  its node then, and refuses one with time left or one its node did not answer for. A stamp
+  removed leaves the tab, and recordings archived only on it show as expired. Nothing changes on
+  Swarm or on the chain, and adopting the batch again in the manager brings it back.
 
 ### Chequebooks tab
 
@@ -491,7 +496,8 @@ host.
 - A dilution takes at most two steps, leaves at least 7 days, and is refused if the batch's depth
   moved since it was read.
 - An archive stamp is named with the node that holds it, which pays for it. One not written any
-  more is topped up only.
+  more is topped up only. One comes off the manager's list only once the manager, reading it from
+  its node then, finds it expired or gone.
 - A purchase names a node of the manager's own inventory: a rung's node or a single-node stage's
   for a rung's batch, of depth 17 to 40, and the catalogue node for a catalogue batch, immutable and
   of depth 18 to 40, and for an archive stamp, immutable and of depth 17 to 41. It buys the postage
