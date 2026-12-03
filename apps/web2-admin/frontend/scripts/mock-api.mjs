@@ -1475,9 +1475,10 @@ function applyInput(row, input) {
   row.title = String(input.title ?? '');
   row.description = String(input.description ?? '');
   row.tags = Array.isArray(input.tags) ? input.tags.map(String) : [];
-  row.links = Array.isArray(input.links)
-    ? input.links.map((link) => ({ label: String(link?.label ?? ''), href: String(link?.href ?? '') }))
-    : [];
+  // Absent leaves the links as they are, as the API does.
+  if (Array.isArray(input.links)) {
+    row.links = input.links.map((link) => ({ label: String(link?.label ?? ''), href: String(link?.href ?? '') }));
+  }
   row.mediaType = input.mediaType === 'audio' ? 'audio' : 'video';
   row.scheduledStartTime = input.scheduledStartTime ?? null;
   if (input.stageId !== undefined) row.stageId = input.stageId;
