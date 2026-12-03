@@ -1055,6 +1055,32 @@ describe('ArchiveService', () => {
     );
   });
 
+  it('lists only the purchases still under way: one that became usable or failed is left out', async () => {
+    const start = (id: string) =>
+      store.createPurchase({
+        id,
+        depth: 21,
+        days: 10,
+        amountPerChunkPlur: '1000',
+        costPlur: String(1000 * 2 ** 21),
+        label: null,
+        startedByUserId: null,
+        startedBy: 'test-operator',
+      });
+    await start('usable-one');
+    await store.updatePurchase('usable-one', { state: 'usable', batchId: NEW_BATCH });
+    await start('failed-one');
+    await store.updatePurchase('failed-one', { state: 'failed', error: 'the node did not buy it' });
+    await start('running-one');
+    const listed = async () => (await service.stamps()).purchases.map((purchase) => [purchase.id, purchase.state]);
+
+    assert.deepEqual(await listed(), [['running-one', 'buying']]);
+    await store.updatePurchase('running-one', { state: 'waiting_usable', batchId: OTHER_BATCH });
+    assert.deepEqual(await listed(), [['running-one', 'waiting_usable']]);
+    await store.updatePurchase('running-one', { state: 'usable' });
+    assert.deepEqual(await listed(), [], 'once its stamp is usable, the stamp is listed and its purchase is not');
+  });
+
   it('estimates each quality before any copy: chunks, a cost range, and the time from the last rate', async () => {
     recorded();
     store.rate = 100;

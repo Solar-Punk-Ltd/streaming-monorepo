@@ -198,7 +198,7 @@ const INVENTORY_REUSE_MS = 15_000;
 /** Why the manager refused a purchase because another operation was under way on the catalogue node. */
 const NODE_BUSY =
   'Another operation is under way on the catalogue node, so nothing was bought. Try again once it is done.';
-/** The purchases the Stamps tab lists. */
+/** How many purchases are read at a time, those under way first. The Stamps tab lists the ones still under way. */
 const PURCHASES_LISTED = 10;
 /** Parity a segment of erasure level 1 adds, which step 0 measured at 9 to 12.1%: for the estimate before measuring. */
 const PARITY_ESTIMATE = 1.125;
@@ -336,6 +336,11 @@ function actionWords(action: ArchiveAction): string {
 /** Whether Bee reports every post under the tag pushed: `split` is the posts made, and `synced` plus `seen` is `split`. */
 export function tagComplete(tag: TagReading, posts: number): boolean {
   return tag.split === posts && tag.synced + tag.seen === tag.split;
+}
+
+/** Whether a purchase is still under way: the node has not bought the batch yet, or it is not usable yet. */
+function purchaseUnderWay(row: ArchivePurchaseRow): boolean {
+  return row.state === 'buying' || row.state === 'waiting_usable';
 }
 
 function toPurchase(row: ArchivePurchaseRow): ArchiveStampPurchase {
@@ -571,7 +576,7 @@ export class ArchiveService {
     return {
       nodeName: isDesignated(catalogueRow) ? catalogueRow.record.nodeName : null,
       stamps,
-      purchases: purchases.map(toPurchase),
+      purchases: purchases.filter(purchaseUnderWay).map(toPurchase),
       buy: buy.terms,
       buyUnavailable: buy.problem,
       ttlWarningDays: this.settings.ttlWarningDays,
