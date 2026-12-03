@@ -489,6 +489,21 @@ describe('streamInputSchema links', () => {
     }
   });
 
+  it('refuses an https address without both slashes, which a browser opens on the page’s own site', async () => {
+    for (const href of ['https:youtube.com/live/abc', 'https:/youtube.com/live/abc']) {
+      assert.deepEqual(
+        await errorsFor(streamInputSchema, withLinks([{ label: 'YouTube', href }])),
+        ['each link address must start with https://'],
+        href,
+      );
+    }
+    const value = await validate(
+      streamInputSchema,
+      withLinks([{ label: 'YouTube', href: 'HTTPS://youtube.com/live/abc' }]),
+    );
+    assert.deepEqual(value.links, [{ label: 'YouTube', href: 'HTTPS://youtube.com/live/abc' }], 'a scheme is any case');
+  });
+
   it('refuses more links than a stream may carry, and a label or an address over its length', async () => {
     const link = { label: 'Watch', href: 'https://example.com' };
     assert.deepEqual(await errorsFor(streamInputSchema, withLinks([link, link, link, link, link])), [

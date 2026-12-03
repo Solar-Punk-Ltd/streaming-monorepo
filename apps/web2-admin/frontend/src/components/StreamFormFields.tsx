@@ -143,11 +143,17 @@ export function isBlankLink(link: StreamLink): boolean {
   return !link.label.trim() && !link.href.trim();
 }
 
-/** Whether a row can be saved as it stands: a label, and an address the API takes. */
+/**
+ * Whether a row can be saved as it stands: a label, and an address the API takes, one that names https and spells
+ * out both slashes. `new URL()` alone takes `https:host/path`, which a browser on an https page opens on that page's
+ * own site.
+ */
 export function isCompleteLink(link: StreamLink): boolean {
   if (!link.label.trim()) return false;
+  const href = link.href.trim();
+  if (!/^https:\/\//i.test(href)) return false;
   try {
-    return new URL(link.href.trim()).protocol === 'https:';
+    return new URL(href).protocol === 'https:';
   } catch {
     return false;
   }

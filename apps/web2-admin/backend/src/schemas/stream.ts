@@ -24,7 +24,13 @@ const tagsField = () =>
     .max(STREAM_LIMITS.TAGS_MAX, `at most ${STREAM_LIMITS.TAGS_MAX} tags`)
     .default([]);
 
+/**
+ * An address that names https and spells out both slashes. `new URL()` alone
+ * takes `https:host/path`, which a browser on an https page resolves against
+ * that page's own site, and the address is stored as it was typed.
+ */
 const isHttpsAddress = (value: string): boolean => {
+  if (!/^https:\/\//i.test(value)) return false;
   try {
     return new URL(value).protocol === 'https:';
   } catch {

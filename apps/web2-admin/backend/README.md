@@ -264,7 +264,8 @@ checked against `STREAM_LIMITS` of web2-admin-common: a title of 1 to 100
 characters, a description of up to 500, at most 10 tags of up to 20
 characters each, trimmed and deduplicated, at most 4 links, and a scheduled
 start that is an ISO date or null. A link is `{ label, href }`: a label of 1
-to 40 characters and an https address of up to 500, both trimmed. Links are
+to 40 characters and an address of up to 500 that starts with `https://`,
+both trimmed. Links are
 the other places a stream can be watched, such as its X and YouTube pages.
 A body without `links` leaves a stream's links as they are, and an empty
 list clears them. The catalogue entry carries `links` only for a stream that has some, so an

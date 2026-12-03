@@ -954,6 +954,21 @@ describe('StreamFormPage links', () => {
     expect(screen.getByLabelText('Link 1 address')).toHaveAttribute('aria-invalid', 'true');
   });
 
+  it('refuses an https address without both slashes, which a browser opens on the page’s own site', () => {
+    mockFetch([]);
+    renderCreateForm();
+
+    typeIn('Stream Name *', 'Community call');
+    typeIn('Description *', 'The monthly call');
+    fireEvent.click(screen.getByRole('button', { name: '+ X' }));
+    typeIn('Link 1 address', 'https:x.com/example');
+
+    submit();
+
+    expect(screen.getByText(ERROR_MESSAGES.LINK_INCOMPLETE)).toBeInTheDocument();
+    expect(screen.getByLabelText('Link 1 address')).toHaveAttribute('aria-invalid', 'true');
+  });
+
   it('offers no more rows once a stream has as many links as it may carry', () => {
     mockFetch([]);
     renderCreateForm();
