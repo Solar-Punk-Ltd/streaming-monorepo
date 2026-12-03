@@ -588,6 +588,9 @@ adopt brings a removed batch back. The manager reads the batch from its node
 before it takes it off, and a batch whose node did not answer stays on the list
 too. A batch whose deployment is gone has no node left to say, and is taken off:
 its recordings stay on Swarm until the batch expires, and the confirm says so.
+The web2 admin removes one from its Stamps tab by the same rules, through the
+funding API ([the API reference](../../manager/README.md#archive-batch-removals)),
+and the manager's log names the admin user who asked.
 
 `writable` is true only for a usable, unexpired batch on the designated
 catalogue node, and the admin copies onto no other. A full batch stays

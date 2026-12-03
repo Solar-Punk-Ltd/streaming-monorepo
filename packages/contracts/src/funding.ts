@@ -132,6 +132,22 @@ export function fundingChequebookOperationPath(requestId: string): string {
   return `${FUNDING_CHEQUEBOOK_OPERATIONS_PATH}/${requestId.toLowerCase()}`;
 }
 
+/** A postage batch id as the funding API spells one: `0x` and 64 hex digits, in either case. */
+export const FUNDING_BATCH_ID_PATTERN = /^0x[0-9a-fA-F]{64}$/;
+
+/** The archive batches the manager keeps, each under its batch id: {@link fundingArchiveBatchPath}. */
+export const FUNDING_ARCHIVE_BATCHES_PATH = `${ADMIN_FUNDING_PATH}/archive-batches`;
+
+/**
+ * `DELETE`: take one archive batch off the manager's list, as the Manager settings page's Remove does, with
+ * {@link fundingArchiveBatchRemovalSchema} as its body. The manager reads the batch from its node now and removes only
+ * one that has run out.
+ */
+export function fundingArchiveBatchPath(batchId: string): string {
+  if (!FUNDING_BATCH_ID_PATTERN.test(batchId)) throw new Error('An archive batch is a batch id, 0x and 64 hex digits.');
+  return `${FUNDING_ARCHIVE_BATCHES_PATH}/${batchId.toLowerCase()}`;
+}
+
 /** What a funded node does for its stage. The catalogue node is answered on its own, as a node of role `uploader`. */
 export const FUNDING_NODE_ROLES = ['uploader', 'gateway', 'rung'] as const;
 export type FundingNodeRole = (typeof FUNDING_NODE_ROLES)[number];
@@ -281,7 +297,9 @@ export const FUNDING_ERROR_CODES = [
   'unknown_request',
   /**
    * A check of a stamp operation, of a batch purchase or of one of a purchase's follow-up calls failed, and the
-   * sentence says which. Nothing was asked of the node.
+   * sentence says which. Nothing was asked of the node. A removal of an archive batch the manager refused is answered
+   * with it too: one with time left, one whose node did not answer, one that is no archive batch, or one the list
+   * kept changing under, with the sentence why.
    */
   'stamp_refused',
   /** The node's Bee API did not answer the manager. */
@@ -337,7 +355,7 @@ const txHash = z
 /** A postage batch id, `0x` and 64 hex digits, kept in lower case. */
 const batchId = z
   .string()
-  .regex(/^0x[0-9a-fA-F]{64}$/, 'must be 0x and 64 hex digits')
+  .regex(FUNDING_BATCH_ID_PATTERN, 'must be 0x and 64 hex digits')
   .transform((text) => text.toLowerCase());
 
 /** A batch's depth, a whole number up to 255, a byte in the postage contract: the batch holds `2^depth` chunks. */
@@ -421,6 +439,24 @@ export const fundingArchiveBatchSchema = fundingBatchSchema.extend({
   writable: z.boolean(),
 });
 export type FundingArchiveBatch = z.infer<typeof fundingArchiveBatchSchema>;
+
+/**
+ * `DELETE` {@link fundingArchiveBatchPath}: take an archive batch off the manager's list. `requestedBy` is the admin
+ * user who asked, which the manager logs: 1 to 64 letters, digits or `._-`, which every admin username fits.
+ *
+ * The manager reads the batch from its node now and removes it only when the node reports it expired or gone, or when
+ * the deployment that held it is gone. It refuses, with `stamp_refused` and the sentence why, a batch with time left,
+ * one whose node did not answer, one that is no archive batch, and one the list kept changing under. The batch stays
+ * on Swarm and on the chain: only the manager's list, and the catalogue stamp record it pushes, drop it.
+ */
+export const fundingArchiveBatchRemovalSchema = z.object({
+  requestedBy: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, 'must be 1 to 64 letters, digits or ._-'),
+});
+export type FundingArchiveBatchRemoval = z.infer<typeof fundingArchiveBatchRemovalSchema>;
+
+/** What the manager answers a removal it made with, 200: the batch, which is on its list no more. */
+export const fundingArchiveBatchRemovalAnswerSchema = z.object({ batchId });
+export type FundingArchiveBatchRemovalAnswer = z.infer<typeof fundingArchiveBatchRemovalAnswerSchema>;
 
 /**
  * What the manager recommends for a batch bought in place of a node's own, which the buy dialog opens with: the depth

@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   ADMIN_FUNDING_PATH,
+  FUNDING_ARCHIVE_BATCHES_PATH,
   FUNDING_BATCH_PURCHASE_PURPOSES,
   FUNDING_BATCH_PURCHASES_PATH,
   FUNDING_CHAIN_CURRENT_MAX_LAG_BLOCKS,
@@ -25,6 +26,9 @@ import {
   MANAGER_API_TOKEN_KEY,
   fundingAccountAnswerSchema,
   fundingAccountPath,
+  fundingArchiveBatchPath,
+  fundingArchiveBatchRemovalAnswerSchema,
+  fundingArchiveBatchRemovalSchema,
   fundingArchiveBatchSchema,
   fundingBatchPurchaseAnswerSchema,
   fundingBatchPurchaseCheckPath,
@@ -206,6 +210,17 @@ describe('the paths under /api/admin-funding', () => {
     );
     for (const bad of ['', 'self', '../stamp-operations', `${REQUEST_ID}/x`]) {
       assert.throws(() => fundingChequebookOperationPath(bad), /UUID/);
+    }
+  });
+
+  it('builds an archive batch path from a batch id in lower case, and refuses anything else', () => {
+    assert.equal(FUNDING_ARCHIVE_BATCHES_PATH, '/api/admin-funding/archive-batches');
+    assert.equal(
+      fundingArchiveBatchPath(BATCH_ID.toUpperCase().replace('0X', '0x')),
+      `/api/admin-funding/archive-batches/${BATCH_ID}`,
+    );
+    for (const bad of ['', 'c3'.repeat(32), `0x${'c3'.repeat(31)}`, '../inventory', `${BATCH_ID}/x`]) {
+      assert.throws(() => fundingArchiveBatchPath(bad), /batch id/);
     }
   });
 });
@@ -934,6 +949,40 @@ describe('GET /api/admin-funding/stamp-purchases/:requestId', () => {
     const { error: _error, ...withoutError } = status();
     assert.equal(fundingStampPurchaseStatusSchema.safeParse(withoutError).success, false);
     assert.deepEqual(fundingStampPurchaseStatusSchema.parse({ ...status(), beeApiUrl: 'http://bee:1633' }), status());
+  });
+});
+
+describe('DELETE /api/admin-funding/archive-batches/:batchId', () => {
+  it('names the admin user who asked, as the manager logs it', () => {
+    for (const requestedBy of ['ab', 'operator', 'a.b_c-d', 'Admin', 'x'.repeat(64)]) {
+      assert.deepEqual(fundingArchiveBatchRemovalSchema.parse({ requestedBy }), { requestedBy });
+    }
+    assert.deepEqual(fundingArchiveBatchRemovalSchema.parse({ requestedBy: 'operator', extra: 1 }), {
+      requestedBy: 'operator',
+    });
+  });
+
+  it('refuses a body with no one named, or a name a log line could be broken by', () => {
+    for (const body of [
+      {},
+      { requestedBy: '' },
+      { requestedBy: 'x'.repeat(65) },
+      { requestedBy: 'two words' },
+      { requestedBy: 'line\nbreak' },
+      { requestedBy: 7 },
+    ]) {
+      assert.equal(fundingArchiveBatchRemovalSchema.safeParse(body).success, false, JSON.stringify(body));
+    }
+  });
+
+  it('answers with the batch it removed, in lower case', () => {
+    assert.deepEqual(
+      fundingArchiveBatchRemovalAnswerSchema.parse({ batchId: BATCH_ID.toUpperCase().replace('0X', '0x') }),
+      {
+        batchId: BATCH_ID,
+      },
+    );
+    assert.equal(fundingArchiveBatchRemovalAnswerSchema.safeParse({ batchId: 'c3'.repeat(32) }).success, false);
   });
 });
 
