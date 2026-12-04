@@ -36,7 +36,12 @@ import {
 } from '../errors/index.js';
 import { Logger } from '../Logger.js';
 
-import type { ArchiveBatchDesignator, ArchiveBatchReader, ArchiveBatchToDesignate } from './archiveBatchPorts.js';
+import type {
+  ArchiveBatchDesignator,
+  ArchiveBatchReader,
+  ArchiveBatchRemover,
+  ArchiveBatchToDesignate,
+} from './archiveBatchPorts.js';
 import type { ArchiveBatchStore, ArchiveBatchWrite } from './ArchiveBatchRepository.js';
 import { type CatalogueDesignationRow, isDesignated } from './CatalogueDesignationRepository.js';
 
@@ -47,6 +52,9 @@ const BATCH_ID_RE = /^(0x)?[0-9a-fA-F]{64}$/;
 
 /** The states in which the node takes a chunk stamped with the batch: usable, and with life left. */
 const WRITABLE_STATES: ReadonlySet<StampState> = new Set(['active', 'full']);
+
+/** How many times a removal for the web2 admin is tried while other changes move the list under it. */
+const REMOVE_ATTEMPTS = 3;
 
 /**
  * Whether the web2 admin may copy recordings onto an archive batch: its deployment is the designated catalogue node,
@@ -99,8 +107,9 @@ export interface ArchiveBatchServiceDeps {
 /**
  * The brand's archive batches: immutable batches on the catalogue node that the web2 admin copies finished recordings
  * onto. A purchase through the funding API, and an adopt on the Manager settings page of a batch bought another way,
- * both make one through {@link ArchiveBatchDesignator}. The settings page removes one that expired, and the funding
- * API lists them ({@link ArchiveBatchReader}). Every change pushes the catalogue stamp record, which carries them.
+ * both make one through {@link ArchiveBatchDesignator}. The settings page removes one that expired, and so does the
+ * web2 admin through the funding API ({@link ArchiveBatchRemover}), which lists them too ({@link ArchiveBatchReader}).
+ * Every change pushes the catalogue stamp record, which carries them.
  *
  * A batch stays with the deployment whose node holds it. Once the catalogue node is designated anew on another
  * deployment, the batches of the old one stay listed and are pushed as not writable. Removing that deployment leaves
@@ -109,7 +118,7 @@ export interface ArchiveBatchServiceDeps {
  * The manager keeps no audit table: each change is logged with the user who made it, and the row records who and
  * when.
  */
-export class ArchiveBatchService implements ArchiveBatchReader, ArchiveBatchDesignator {
+export class ArchiveBatchService implements ArchiveBatchReader, ArchiveBatchDesignator, ArchiveBatchRemover {
   private readonly now: () => number;
   private readonly lock: AsyncLock;
 
@@ -197,8 +206,31 @@ export class ArchiveBatchService implements ArchiveBatchReader, ArchiveBatchDesi
    * did not answer. A batch whose deployment is gone has no node to ask and is taken off.
    */
   async remove(batchIdInput: string, remove: ArchiveBatchRemove, username: string): Promise<ArchiveBatchesAnswer> {
+    await this.removeAt(normalBatchId(batchIdInput), remove.expectedRevision, username);
+    return this.read();
+  }
+
+  /**
+   * Takes an expired batch off the list for the web2 admin, through the funding API, by the rules of {@link remove}.
+   * The admin names no revision, so the one the list is at is taken, and when another change moves the list while the
+   * node is asked, the list and the node are read again, {@link REMOVE_ATTEMPTS} times in all. The log names
+   * `requestedBy` as an admin user.
+   */
+  async removeArchiveBatch(batchIdInput: string, requestedBy: string): Promise<void> {
     const batchId = normalBatchId(batchIdInput);
-    if ((await this.deps.store.revision()) !== remove.expectedRevision) throw new ManagerSettingsChangedError();
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await this.removeAt(batchId, await this.deps.store.revision(), `${requestedBy} (web2 admin)`);
+        return;
+      } catch (err) {
+        if (!(err instanceof ManagerSettingsChangedError) || attempt >= REMOVE_ATTEMPTS) throw err;
+      }
+    }
+  }
+
+  /** {@link remove} of a batch id in the table's form, at `expectedRevision`, logged as made by `who`. */
+  private async removeAt(batchId: string, expectedRevision: number, who: string): Promise<void> {
+    if ((await this.deps.store.revision()) !== expectedRevision) throw new ManagerSettingsChangedError();
     const batch = (await this.deps.store.list()).find((candidate) => candidate.batchId === batchId);
     if (!batch) throw new ArchiveBatchNotFoundError(batchId);
 
@@ -207,15 +239,14 @@ export class ArchiveBatchService implements ArchiveBatchReader, ArchiveBatchDesi
     const problem = archiveRemoveProblem(state, { deploymentGone: state === null });
     if (problem) throw new ArchiveBatchRefusedError(problem);
 
-    const written = await this.deps.store.remove(batchId, remove.expectedRevision);
+    const written = await this.deps.store.remove(batchId, expectedRevision);
     if (written.outcome === 'changed') throw new ManagerSettingsChangedError();
     if (written.outcome === 'conflict') throw new ArchiveBatchNotFoundError(batchId);
     const why = state === null ? 'its deployment is gone' : `the batch is ${state}`;
     logger.info(
-      `[Archive] ${username} removed archive batch ${shortHex(batchId)} on ${batch.profileName}, as ${why}, now at revision ${written.revision}`,
+      `[Archive] ${who} removed archive batch ${shortHex(batchId)} on ${batch.profileName}, as ${why}, now at revision ${written.revision}`,
     );
     this.deps.changed();
-    return this.read();
   }
 
   /**

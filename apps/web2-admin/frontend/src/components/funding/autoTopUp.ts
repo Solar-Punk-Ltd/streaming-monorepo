@@ -8,6 +8,7 @@ import {
   operableBatch,
   XBZZ_DECIMALS,
   XDAI_DECIMALS,
+  type AutoTopUpJob,
   type AutoTopUpSettings,
   type AutoTopUpStampState,
   type AutoTopUpView,
@@ -261,3 +262,10 @@ export interface AutoTopUpDraft {
 
 /** What the tab starts with: the saved numbers. */
 export const FIRST_AUTO_TOPUP_DRAFT: AutoTopUpDraft = { numbers: null };
+
+/** What the console calls each of the three jobs: the Auto top-up tab's titles, and the History tab's job names. */
+export const JOB_TITLES: Readonly<Record<AutoTopUpJob, string>> = {
+  alert: 'Alert job',
+  wallet: 'Wallet job',
+  stamp: 'Stamp job',
+};

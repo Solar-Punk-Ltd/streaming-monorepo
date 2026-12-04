@@ -38,6 +38,7 @@ import {
   qualityStateText,
 } from './archiveJobText';
 import { useArchive } from './ArchiveProvider';
+import { archiveStampRanOut } from './archiveText';
 
 /** Said under the "List only archived qualities" switch. */
 export const LISTING_HELP =
@@ -99,17 +100,12 @@ export function copyOnStampLine(copy: ArchiveCopy): string {
   return `${qualityStateText(copy.state)}: ${copyFacts(copy)}${left}`;
 }
 
-/** Whether a stamp has run out: read expired or gone, or its time left gone by since the reading. */
-function ranOut(stamp: ArchiveStamp): boolean {
-  return stamp.state === 'expired' || stamp.state === 'gone' || stamp.ttlSeconds === 0;
-}
-
 /**
  * The stamps holding a copy of this stream that run out soon, each once, whatever else their state: full, or left on
  * a node that is the catalogue node no longer. One that has run out already is not among them: its copies say so.
  */
 function stampsRunningOut(options: ArchiveOptionsResponse): ArchiveStamp[] {
-  return options.holdingStamps.filter((stamp) => stamp.expiresSoon && !ranOut(stamp));
+  return options.holdingStamps.filter((stamp) => stamp.expiresSoon && !archiveStampRanOut(stamp));
 }
 
 /**

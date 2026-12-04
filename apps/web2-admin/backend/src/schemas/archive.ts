@@ -12,6 +12,11 @@ export const archiveIdParamSchema = object({
   id: string().required().matches(UUID_RE, 'id must be a UUID'),
 }).strict();
 
+/** `DELETE /api/archive/stamps/:batchId`: an archive stamp's batch id, 64 hex digits with or without `0x`. */
+export const archiveBatchParamSchema = object({
+  batchId: string().required().matches(BATCH_ID_RE, 'batchId must be 64 hex digits'),
+}).strict();
+
 /**
  * `POST /api/archive/stamp-purchases` and `POST /api/archive/:id/confirm-purchase`: an `ArchiveBuyChoice`, the
  * depth, the days, a label and the cost the dialog showed.

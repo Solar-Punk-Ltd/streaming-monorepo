@@ -41,6 +41,7 @@ async function stream(title: string): Promise<string> {
     title,
     description: 'An itest stream for the export repository.',
     tags: [],
+    links: [],
     media_type: 'video',
     scheduled_start_time: null,
     publish_key: newPublishKey(),

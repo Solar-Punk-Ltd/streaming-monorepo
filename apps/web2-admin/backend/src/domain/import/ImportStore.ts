@@ -1,5 +1,5 @@
 /**
- * What an import keeps in Postgres (migration 038): the one row of `stream_imports`, its qualities, the ledger of
+ * What an import keeps in Postgres (migration 040): the one row of `stream_imports`, its qualities, the ledger of
  * segments posted, and the step that gives the stream its recording. `docs/architecture/vod-upload.md` is the design.
  */
 

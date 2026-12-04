@@ -16,7 +16,6 @@ import {
   Button,
   Checkbox,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -41,6 +40,7 @@ import { useArchive } from '../archive/ArchiveProvider';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { formatBytes, formatUtc, isPlainClick, STREAM_PAGE_LINK_LABEL } from '../export/exportText';
 import { useExport } from '../export/ExportProvider';
+import { ModalDialog } from '../ModalDialog';
 import { useSnackbar } from '../Snackbar';
 import { useImport } from './ImportProvider';
 import {
@@ -209,7 +209,7 @@ function StampField({
  * The start view: a title for a new upload stream, or the stream's own, the stamp, the qualities and the file. It is
  * disabled, saying which job holds the place, while an export or an archive does.
  */
-function StartView({ streamId, onClose }: { streamId: string | null; onClose: () => void }) {
+function StartView({ streamId }: { streamId: string | null }) {
   const { startNew, startInto } = useImport();
   const { current: exported } = useExport();
   const { current: archive } = useArchive();
@@ -400,7 +400,6 @@ function StartView({ streamId, onClose }: { streamId: string | null; onClose: ()
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Close</Button>
         <Button
           variant="contained"
           disabled={!ready}
@@ -414,7 +413,6 @@ function StartView({ streamId, onClose }: { streamId: string | null; onClose: ()
         title="Delete the exported file?"
         message={REPLACES_EXPORT_PROMPT}
         confirmText="Start upload"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() => void start()}
         onCancel={() => setConfirmReplace(false)}
@@ -508,9 +506,6 @@ function FollowView({ openedForStart, onClose }: { openedForStart: boolean; onCl
         <DialogContent>
           <Typography>No upload is on the server.</Typography>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={onClose}>Close</Button>
-        </DialogActions>
       </>
     );
   }
@@ -678,14 +673,12 @@ function FollowView({ openedForStart, onClose }: { openedForStart: boolean; onCl
             Clear from the header
           </Button>
         ) : null}
-        <Button onClick={onClose}>Close</Button>
       </DialogActions>
       <ConfirmDialog
         open={confirmCancel}
         title="Cancel the upload?"
         message={cancelUploadPrompt(current)}
         confirmText="Cancel upload"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() =>
           void run(async () => {
@@ -707,12 +700,12 @@ export function UploadPanel() {
   const { current, panel, closePanel } = useImport();
   const starting = panel.view === 'start' && !(current !== null && importHoldsPlace(current.state));
   return (
-    <Dialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="upload-panel-title">
+    <ModalDialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="upload-panel-title">
       {starting ? (
-        <StartView key={panel.streamId ?? 'new'} streamId={panel.streamId} onClose={closePanel} />
+        <StartView key={panel.streamId ?? 'new'} streamId={panel.streamId} />
       ) : (
         <FollowView openedForStart={panel.view === 'start'} onClose={closePanel} />
       )}
-    </Dialog>
+    </ModalDialog>
   );
 }

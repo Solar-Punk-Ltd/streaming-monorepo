@@ -52,7 +52,8 @@ export function TransferProgress({
   labels: ReadonlyMap<string, string>;
   /** Said when the transfers no longer hold Send back, and again each time one more comes to its end after that. */
   onSettled: () => void;
-  onDismiss: () => void;
+  /** Its Dismiss once settled, or none. */
+  onDismiss?: () => void;
 }) {
   return (
     <BulkProgress

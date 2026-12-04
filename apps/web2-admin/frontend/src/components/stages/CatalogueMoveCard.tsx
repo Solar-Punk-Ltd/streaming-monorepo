@@ -2,7 +2,6 @@ import { useState } from 'react';
 import {
   Alert,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogContentText,
@@ -20,6 +19,7 @@ import {
 
 import { errorMessage } from '../../errors';
 import { shortHex } from '../../format';
+import { ModalDialog } from '../ModalDialog';
 import { ClearedThumbnails } from './ClearedThumbnails';
 
 /** Said on a move the admin started by itself for a catalogue batch bought on the Stamps tab. */
@@ -148,7 +148,13 @@ export function CatalogueMoveCard({
               </Stack>
             )}
             {error ? <Alert severity="error">{error}</Alert> : null}
-            <Dialog open={confirming} onClose={() => setConfirming(false)} maxWidth="xs" fullWidth>
+            <ModalDialog
+              open={confirming}
+              onClose={() => setConfirming(false)}
+              closeDisabled={busy}
+              maxWidth="xs"
+              fullWidth
+            >
               <DialogTitle>Move the catalogue to batch {shortHex(waiting.targetBatchId)}?</DialogTitle>
               <DialogContent>
                 <DialogContentText component="div">
@@ -160,14 +166,11 @@ export function CatalogueMoveCard({
                 </DialogContentText>
               </DialogContent>
               <DialogActions>
-                <Button onClick={() => setConfirming(false)} disabled={busy}>
-                  Cancel
-                </Button>
                 <Button onClick={() => void start(waiting.targetBatchId)} disabled={busy} variant="contained">
                   {failed ? 'Retry the move' : 'Move the catalogue'}
                 </Button>
               </DialogActions>
-            </Dialog>
+            </ModalDialog>
           </>
         ) : null}
 

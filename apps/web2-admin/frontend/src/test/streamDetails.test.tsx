@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes, useNavigate } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { IngestDetails, Stream } from '@streaming-monorepo/web2-admin-common';
 
 import { NO_STAGE_NOTE } from '../components/IngestPanel';
@@ -96,6 +96,18 @@ describe('StreamDetailsPage', () => {
 
     const field = (await screen.findByText('Stage')).parentElement as HTMLElement;
     await waitFor(() => expect(within(field).getByText('Main stage')).toBeInTheDocument());
+  });
+
+  it('lists two links that are the same as two, without React taking one for the other', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const link = { label: 'X', href: 'https://x.com/example' };
+    mockFetch(routesFor(makeStream({ id: ID, links: [link, link] })));
+
+    renderDetails();
+
+    const field = (await screen.findByText('Links')).parentElement as HTMLElement;
+    expect(within(field).getAllByRole('link', { name: link.href })).toHaveLength(2);
+    expect(errors.mock.calls.flat().join('\n')).not.toMatch(/same key/);
   });
 
   it('says a stream has no stage, and the OBS panel says to pick one', async () => {
@@ -475,7 +487,7 @@ describe('StreamDetailsPage', () => {
     expect(dialog).toHaveTextContent('Publish it again to list it as this recording');
     expect(unpublishCalls(fetchMock)).toBe(0);
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'close the dialog' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -651,7 +663,7 @@ describe('StreamDetailsPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Finalize this stream?')).toBeInTheDocument();
     expect(dialog).toHaveTextContent(FINALIZE_TEXT);
-    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    expect(within(dialog).getByRole('button', { name: 'close the dialog' })).toBeEnabled();
     expect(calls(fetchMock, 'POST', `/api/streams/${ID}/finish`)).toBe(0);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Finalize' }));
 

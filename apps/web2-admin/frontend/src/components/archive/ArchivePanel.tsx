@@ -3,7 +3,6 @@ import {
   archivedOnStampAlready,
   archiveStampFits,
   isArchived,
-  type ArchiveBuyChoice,
   type ArchiveCopy,
   type ArchiveJobItem,
   type ArchiveJobSummary,
@@ -18,7 +17,6 @@ import {
   Checkbox,
   Chip,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -40,6 +38,7 @@ import { fetchArchiveOptions } from '../../api';
 import { errorMessage } from '../../errors';
 import { formatTimeLeft, shortHex } from '../../format';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { ModalDialog } from '../ModalDialog';
 import { useSnackbar } from '../Snackbar';
 import { formatBytes, formatUtc, isPlainClick, STREAM_PAGE_LINK_LABEL } from '../export/exportText';
 import { dayCount } from '../funding/stamps';
@@ -63,9 +62,9 @@ import {
   QUALITY_STATE_COLOR,
   qualityStateText,
 } from './archiveJobText';
+import { ArchiveJobBuyDialog } from './ArchiveJobBuyRun';
 import { useArchive } from './ArchiveProvider';
 import type { ArchivePanelMode } from './archiveSeams';
-import { BuyStampDialog } from './BuyStampDialog';
 
 export const CANCEL_ARCHIVE_PROMPT =
   'Chunks already copied stay on Swarm under the archive stamp, and their qualities show as "Archive incomplete". ' +
@@ -373,7 +372,14 @@ function UseStampDialog({
   }, [open, job.streamId, inUse, need, renditions]);
 
   return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth aria-labelledby="use-stamp-title">
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      closeDisabled={busy}
+      maxWidth="sm"
+      fullWidth
+      aria-labelledby="use-stamp-title"
+    >
       <DialogTitle id="use-stamp-title">Use another archive stamp</DialogTitle>
       <DialogContent>
         {error ? <Alert severity="error">{error}</Alert> : null}
@@ -412,14 +418,11 @@ function UseStampDialog({
         ) : null}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose} disabled={busy}>
-          Cancel
-        </Button>
         <Button variant="contained" disabled={busy || choice === ''} onClick={() => onUse(choice)}>
           Use this stamp
         </Button>
       </DialogActions>
-    </Dialog>
+    </ModalDialog>
   );
 }
 
@@ -485,7 +488,7 @@ function CostLine({ job }: { job: ArchiveJobSummary }) {
  * their choices, and the confirm of the new stamp it waits to buy.
  */
 export function ArchivePanel() {
-  const { current, panel, closePanel, start, act, confirmPurchase } = useArchive();
+  const { current, panel, closePanel, start, act } = useArchive();
   const mode = panel.mode;
   const snackbar = useSnackbar();
   const [view, setView] = useState<'choose' | 'follow'>('follow');
@@ -496,12 +499,10 @@ export function ArchivePanel() {
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [pickStamp, setPickStamp] = useState(false);
-  // The archive the buy dialog was opened for, null while it is closed. Its confirm names that archive, never the one
-  // current at the click: another user may have cancelled it and started a new one meanwhile.
+  // The archive the buy dialog was opened for, null while it is closed. The funding run it starts confirms that
+  // archive's stamp, never the one current at the click: another user may have cancelled it and started a new one
+  // meanwhile.
   const [buyFor, setBuyFor] = useState<string | null>(null);
-  const buyOpen = buyFor !== null;
-  const [buying, setBuying] = useState(false);
-  const [buyRefusal, setBuyRefusal] = useState<string | null>(null);
   const unfinished = current !== null && current.state !== 'done';
   // Read when the panel opens: only an opening decides the view, and an archive that starts meanwhile is followed.
   const unfinishedNow = useRef(unfinished);
@@ -546,7 +547,6 @@ export function ArchivePanel() {
     if (awaitingId === null) {
       buyOffered.current = null;
       setBuyFor(null);
-      setBuyRefusal(null);
       return;
     }
     if (panel.open && awaitingMine && buyOffered.current !== awaitingId) {
@@ -593,20 +593,6 @@ export function ArchivePanel() {
       setView('follow');
     }, 'The archive could not start.');
 
-  const confirm = async (choice: ArchiveBuyChoice) => {
-    if (buyFor === null) return;
-    setBuying(true);
-    setBuyRefusal(null);
-    try {
-      await confirmPurchase(buyFor, choice);
-      setBuyFor(null);
-    } catch (error) {
-      setBuyRefusal(errorMessage(error, 'The stamp could not be bought.'));
-    } finally {
-      setBuying(false);
-    }
-  };
-
   const buyNew = () =>
     run(async () => {
       const jobId = current?.id ?? null;
@@ -629,7 +615,7 @@ export function ArchivePanel() {
 
   return (
     <>
-      <Dialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="archive-panel-title">
+      <ModalDialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="archive-panel-title">
         {view === 'choose' ? (
           <>
             <DialogTitle id="archive-panel-title">
@@ -763,7 +749,6 @@ export function ArchivePanel() {
               ) : null}
             </DialogContent>
             <DialogActions>
-              <Button onClick={closePanel}>Close</Button>
               <Button
                 variant="contained"
                 disabled={busy || !options || options.refusal !== null || selected.length === 0 || target === ''}
@@ -843,7 +828,6 @@ export function ArchivePanel() {
                           xBZZ on the Funding page's Balance tab.
                         </Alert>
                       ) : null}
-                      {buyRefusal && !buyOpen ? <Alert severity="error">{buyRefusal}</Alert> : null}
                       <Box>
                         <Button variant="contained" onClick={() => setBuyFor(awaitingId)}>
                           Choose the stamp
@@ -889,11 +873,10 @@ export function ArchivePanel() {
                   {archiveActionLabel('cancel', current)}
                 </Button>
               ) : null}
-              <Button onClick={closePanel}>Close</Button>
             </DialogActions>
           </>
         )}
-      </Dialog>
+      </ModalDialog>
       {current ? (
         <UseStampDialog
           job={current}
@@ -903,23 +886,14 @@ export function ArchivePanel() {
           onClose={() => setPickStamp(false)}
         />
       ) : null}
-      {proposal ? (
-        <BuyStampDialog
-          open={buyOpen}
-          terms={proposal.terms}
-          chunkCount={proposal.chunkCount}
-          busy={buying}
-          refusal={buyRefusal}
-          onConfirm={(choice) => void confirm(choice)}
-          onClose={() => setBuyFor(null)}
-        />
+      {proposal && buyFor !== null ? (
+        <ArchiveJobBuyDialog jobId={buyFor} proposal={proposal} onClose={() => setBuyFor(null)} />
       ) : null}
       <ConfirmDialog
         open={confirmCancel}
         title="Cancel the archive?"
         message={CANCEL_ARCHIVE_PROMPT}
         confirmText="Cancel archive"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() =>
           void run(async () => {

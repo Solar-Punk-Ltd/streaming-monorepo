@@ -1,5 +1,9 @@
 import { ADMIN_ERROR_STREAM_NOT_FOUND, ADMIN_ERROR_UNAUTHENTICATED } from '@streaming-monorepo/contracts';
-import { AUTO_TOPUP_JOBS_RUNNING_ERROR, AUTO_TOPUP_NOT_MARKABLE_ERROR } from '@streaming-monorepo/web2-admin-common';
+import {
+  AUTO_TOPUP_JOBS_RUNNING_ERROR,
+  AUTO_TOPUP_NOT_MARKABLE_ERROR,
+  type FundingRunRefusedAnswer,
+} from '@streaming-monorepo/web2-admin-common';
 import {
   NOT_TEST_STREAM_ERROR,
   NOTIFICATION_CHANNEL_NOT_SAVED_ERROR,
@@ -30,6 +34,8 @@ import {
   FundingBusyError,
   FundingManagerUnavailableError,
   FundingRefusedError,
+  FundingRunNotFoundError,
+  FundingRunRefusedError,
   ImportNotFoundError,
   ImportRefusedError,
   InvalidCredentialsError,
@@ -315,6 +321,21 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
   }
   if (err instanceof FundingRefusedError) {
     res.status(409).json({ error: 'funding_refused', problem: err.problem, message: err.message });
+    return;
+  }
+  // A funding run's refusal (FundingRunRefusedAnswer in web2-admin-common): `runId` names the run to open for `in_run`.
+  if (err instanceof FundingRunRefusedError) {
+    const answer: FundingRunRefusedAnswer = {
+      error: 'funding_run_refused',
+      problem: err.problem,
+      message: err.message,
+      ...(err.runId === null ? {} : { runId: err.runId }),
+    };
+    res.status(409).json(answer);
+    return;
+  }
+  if (err instanceof FundingRunNotFoundError) {
+    res.status(404).json({ error: 'funding_run_not_found', id: err.runId });
     return;
   }
   if (err instanceof FundingManagerUnavailableError) {

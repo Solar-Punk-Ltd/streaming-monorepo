@@ -12,7 +12,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -32,6 +31,7 @@ import { fetchExportOptions } from '../../api';
 import { errorMessage } from '../../errors';
 import { useArchive } from '../archive/ArchiveProvider';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { ModalDialog } from '../ModalDialog';
 import { useSnackbar } from '../Snackbar';
 import {
   actionLabel,
@@ -105,7 +105,6 @@ export function ClearFileButton() {
         title="Clear the kept file?"
         message={CLEAR_EXPORT_PROMPT}
         confirmText="Clear"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() => void clear()}
         onCancel={() => setConfirm(false)}
@@ -213,7 +212,7 @@ export function ExportPanel() {
 
   return (
     <>
-      <Dialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="export-panel-title">
+      <ModalDialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="export-panel-title">
         {view === 'choose' ? (
           <>
             <DialogTitle id="export-panel-title">
@@ -274,7 +273,6 @@ export function ExportPanel() {
               ) : null}
             </DialogContent>
             <DialogActions>
-              <Button onClick={closePanel}>Close</Button>
               {keptHere?.actions.includes('clear') ? (
                 <Button color="error" disabled={busy} onClick={() => setConfirmClear(true)}>
                   Clear
@@ -378,17 +376,15 @@ export function ExportPanel() {
                 <ArchiveThisQualityButton exported={current} onOpen={openArchivePanel} />
               ) : null}
               {current?.state === 'done' ? <SaveFileButton current={current} /> : null}
-              <Button onClick={closePanel}>Close</Button>
             </DialogActions>
           </>
         )}
-      </Dialog>
+      </ModalDialog>
       <ConfirmDialog
         open={confirmCancel}
         title="Cancel the export?"
         message={CANCEL_EXPORT_PROMPT}
         confirmText="Cancel export"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() =>
           void run(async () => {
@@ -403,7 +399,6 @@ export function ExportPanel() {
         title="Clear the kept file?"
         message={CLEAR_EXPORT_PROMPT}
         confirmText="Clear"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() =>
           void run(async () => {

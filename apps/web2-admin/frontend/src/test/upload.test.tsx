@@ -643,7 +643,7 @@ describe('the upload panel', () => {
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Start upload' }));
     const confirm = await screen.findByRole('dialog', { name: 'Delete the exported file?' });
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Keep it' }));
+    fireEvent.click(within(confirm).getByRole('button', { name: 'close the dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete the exported file?' })).toBeNull());
     await waitForPageHandedBack();
     expect(api.started).toEqual([]);

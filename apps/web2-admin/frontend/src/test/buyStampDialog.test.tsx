@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ARCHIVE_BUY_MIN_DAYS,
@@ -10,10 +10,22 @@ import {
 
 import type { BuyStampDialogProps } from '../components/archive/archiveSeams';
 import { chunkCount, formatCapacity, purchaseRefusal } from '../components/archive/archiveText';
-import { BuyStampDialog, daysProblem, NO_PRICE_TEXT, PAYS_NOTE } from '../components/archive/BuyStampDialog';
+import {
+  ArchiveBuyConfirmContent,
+  BUY_ARCHIVE_STAMP,
+  BuyStampDialog,
+  daysProblem,
+  NO_PRICE_TEXT,
+  PAYS_NOTE,
+} from '../components/archive/BuyStampDialog';
 import { formatUnits } from '../components/funding/amounts';
+import { START_WIZARD } from '../components/funding/StampBuyForm';
 import { ApiError } from '../http';
 import { POSTAGE } from './fundingFixtures';
+import { fakeFundingRuns, makeRun, OPEN_RUN_ID, startedWith, WithRuns, type FakeFundingRuns } from './fundingRunsFake';
+
+/** The archive the archive panel opens the dialog for. */
+const JOB_ID = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 
 /** A catalogue node's wallet with 50 xBZZ and 0.2 xDAI, at the fixtures' price, 30 days by default and 2 the least. */
 function makeTerms(over: Partial<ArchiveBuyTerms> = {}): ArchiveBuyTerms {
@@ -27,20 +39,39 @@ function makeTerms(over: Partial<ArchiveBuyTerms> = {}): ArchiveBuyTerms {
   };
 }
 
-function renderDialog(over: Partial<BuyStampDialogProps> = {}) {
-  const onConfirm = vi.fn();
+/** The dialog under the funding runs `runs`, with its close spied on. */
+function renderDialog(over: Partial<BuyStampDialogProps> = {}, runs: FakeFundingRuns = fakeFundingRuns()) {
   const onClose = vi.fn();
   const props: BuyStampDialogProps = {
     open: true,
     terms: makeTerms(),
-    busy: false,
-    refusal: null,
-    onConfirm,
     onClose,
+    payerNodeId: null,
     ...over,
   };
-  const view = render(<BuyStampDialog {...props} />);
-  return { ...view, onConfirm, onClose, props };
+  const view = render(
+    <WithRuns runs={runs}>
+      <BuyStampDialog {...props} />
+    </WithRuns>,
+  );
+  const rerender = (next: BuyStampDialogProps) =>
+    view.rerender(
+      <WithRuns runs={runs}>
+        <BuyStampDialog {...next} />
+      </WithRuns>,
+    );
+  return { ...view, rerender, onClose, runs, props };
+}
+
+/** Presses Start Wizard, and answers what the funding run was started with. */
+async function startRun(runs: FakeFundingRuns) {
+  fireEvent.click(startWizard());
+  await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+  return startedWith(runs);
+}
+
+function startWizard(): HTMLButtonElement {
+  return screen.getByRole('button', { name: START_WIZARD }) as HTMLButtonElement;
 }
 
 function depthRows(): HTMLElement[] {
@@ -93,52 +124,78 @@ describe('the archive buy dialog', () => {
     expect(depthRows()).toHaveLength(21);
   });
 
-  it('confirms the days typed with the cost shown for them', () => {
-    const { onConfirm } = renderDialog();
+  it('starts a run with the days typed and nothing to fund, and closes itself once its wizard is open', async () => {
+    const { runs, onClose } = renderDialog();
     fireEvent.change(screen.getByRole('textbox', { name: 'Days' }), { target: { value: '45' } });
-    const row = archiveBuyQuote({ days: 45, postage: POSTAGE }).rows[0]!;
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-    expect(onConfirm).toHaveBeenCalledWith({ depth: 17, days: 45, label: null, costPlur: row.costPlur });
+    expect(screen.queryByRole('button', { name: /^Next/ })).toBeNull();
+
+    expect(await startRun(runs)).toEqual({
+      choice: { kind: 'archive_stamp', depth: 17, days: 45, label: null },
+      title: BUY_ARCHIVE_STAMP,
+      needs: [],
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
-  it('shows the new cost the API answers when the price moved', () => {
-    const moved =
-      'The price of postage moved, and this stamp now costs 1700000000000000 PLUR. Confirm it again at that cost.';
-    const { rerender, props } = renderDialog();
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    rerender(<BuyStampDialog {...props} refusal={moved} />);
-    expect(screen.getByText(moved)).toBeTruthy();
-    expect((screen.getByRole('button', { name: /^Buy for/ }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it('lets the user pick a deeper stamp, and confirms it with its exact cost', () => {
-    const { onConfirm } = renderDialog({ chunkCount: 200_000 });
+  it('starts a run with a deeper stamp picked, its label trimmed', async () => {
+    const { runs } = renderDialog({ chunkCount: 200_000 });
     fireEvent.click(radio(23));
     fireEvent.change(screen.getByRole('textbox', { name: 'Label (optional)' }), {
       target: { value: '  Talks 2026  ' },
     });
+    expect((await startRun(runs))?.choice).toEqual({ kind: 'archive_stamp', depth: 23, days: 30, label: 'Talks 2026' });
+  });
+
+  it('starts the run of the archive it was opened for, which holds that archive', async () => {
+    const { runs, onClose } = renderDialog({ chunkCount: 200_000, jobId: JOB_ID });
+
+    expect(await startRun(runs)).toEqual({
+      choice: { kind: 'archive_job', jobId: JOB_ID, depth: 21, days: 30, label: null },
+      title: BUY_ARCHIVE_STAMP,
+      needs: [],
+    });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('opens the open run that buys the stamp of the same archive in place of a new one, and closes', async () => {
+    const holder = makeRun({
+      title: BUY_ARCHIVE_STAMP,
+      choice: { kind: 'archive_job', jobId: JOB_ID, depth: 22, days: 30, label: null },
+    });
+    const { runs, onClose } = renderDialog({ chunkCount: 200_000, jobId: JOB_ID }, fakeFundingRuns({ runs: [holder] }));
+    fireEvent.click(startWizard());
+
+    await waitFor(() => expect(runs.openRun).toHaveBeenCalledWith(OPEN_RUN_ID));
+    expect(runs.start).not.toHaveBeenCalled();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("says the API's refusal of the start, and stays open", async () => {
+    const runs = fakeFundingRuns();
+    runs.start.mockRejectedValueOnce(new Error('The manager does not list the catalogue node.'));
+    const { onClose } = renderDialog({}, runs);
+    fireEvent.click(startWizard());
+
+    expect(await screen.findByText('The manager does not list the catalogue node.')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: BUY_ARCHIVE_STAMP })).toBeTruthy();
+  });
+
+  it("draws the wizard's confirm step: the stamp, its exact cost, who pays, and the API's refusal", () => {
     const quote = archiveBuyQuote({ chunks: 200_000, days: 30, postage: POSTAGE });
     const row = quote.rows.find((r) => r.depth === 23)!;
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-
-    expect(screen.getByRole('heading', { name: 'Buy this archive stamp?' })).toBeTruthy();
+    render(
+      <ArchiveBuyConfirmContent
+        choice={{ depth: 23, days: 30, label: 'Talks 2026', costPlur: row.costPlur }}
+        row={row}
+        refusal={ARCHIVE_PURCHASES_NOT_OFFERED}
+      />,
+    );
     expect(screen.getByText(/A stamp of depth 23, holding 19.9 GB/)).toBeTruthy();
     expect(screen.getByText(/labelled “Talks 2026”/)).toBeTruthy();
     expect(screen.getByText(exact(row.costPlur))).toBeTruthy();
     expect(screen.getByText(PAYS_NOTE)).toBeTruthy();
-    expect(onConfirm).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-    expect(onConfirm).toHaveBeenCalledWith({ depth: 23, days: 30, label: 'Talks 2026', costPlur: row.costPlur });
-  });
-
-  it('goes back from the confirm step to the choice as it was', () => {
-    renderDialog();
-    fireEvent.click(radio(22));
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(radio(22).checked).toBe(true);
+    expect(screen.getByText(ARCHIVE_PURCHASES_NOT_OFFERED)).toBeTruthy();
   });
 
   it('starts on the default days, prices the rows for the days typed, and refuses fewer than the least', () => {
@@ -151,11 +208,11 @@ describe('the archive buy dialog', () => {
 
     fireEvent.change(days, { target: { value: '1' } });
     expect(screen.getByText(daysProblem(2))).toBeTruthy();
-    expect((screen.getByRole('button', { name: /^Next/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(startWizard().disabled).toBe(true);
 
     fireEvent.change(days, { target: { value: '2' } });
     expect(screen.queryByText(daysProblem(2))).toBeNull();
-    expect((screen.getByRole('button', { name: /^Next/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(startWizard().disabled).toBe(false);
   });
 
   it('takes digits only in the days', () => {
@@ -165,12 +222,28 @@ describe('the archive buy dialog', () => {
     expect(days.value).toBe('30');
   });
 
-  it("names what the catalogue node's wallet holds, and refuses a stamp it cannot pay for", () => {
+  it("names what the catalogue node's wallet holds, and refuses a stamp it cannot pay for", async () => {
     renderDialog({ terms: makeTerms({ walletXbzzPlur: '1000000000000000' }) });
     expect(screen.getByText("The catalogue node's wallet holds 0.100 xBZZ and 0.200 xDAI.")).toBeTruthy();
-    // Depth 17 for 30 days costs 1630745395200000 PLUR, 630745395200000 more than the wallet holds.
-    expect(screen.getByText(/630745395200000 PLUR short of the stamp's cost/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: /^Next/ }) as HTMLButtonElement).disabled).toBe(true);
+    // Depth 17 for 30 days costs 1630745395200000 PLUR, 630745395200000 more than the wallet holds: 0.064 xBZZ up.
+    expect(
+      screen.getByText(
+        "The catalogue node's wallet is 0.064 xBZZ short of the stamp's cost. Send it xBZZ on the Balance tab.",
+      ),
+    ).toBeTruthy();
+    // Without the catalogue node's id, the run cannot fund it.
+    expect(startWizard().disabled).toBe(true);
+    cleanup();
+
+    // With it, the run funds the cost with the price margin, less what the wallet holds.
+    const { runs } = renderDialog({
+      terms: makeTerms({ walletXbzzPlur: '1000000000000000' }),
+      payerNodeId: 'catalogue:bee',
+    });
+    // 1630745395200000 × 1.1 − 1000000000000000 = 793819934720000, rounded up to 0.08 xBZZ.
+    expect((await startRun(runs))?.needs).toEqual([
+      { nodeId: 'catalogue:bee', fundPlur: '800000000000000', noGas: false },
+    ]);
   });
 
   it('refuses when the wallet holds no xDAI for the gas', () => {
@@ -181,39 +254,28 @@ describe('the archive buy dialog', () => {
   it('says so when the wallet was not read, and leaves the check to the manager', () => {
     renderDialog({ terms: makeTerms({ walletXbzzPlur: null, walletXdaiWei: null }) });
     expect(screen.getByText(/wallet could not be read/)).toBeTruthy();
-    expect((screen.getByRole('button', { name: /^Next/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(startWizard().disabled).toBe(false);
   });
 
   it('prices nothing without the price of postage', () => {
     renderDialog({ terms: makeTerms({ postage: null }) });
     expect(screen.getByText(NO_PRICE_TEXT)).toBeTruthy();
     expect(screen.queryByRole('table', { name: 'Depths' })).toBeNull();
-    expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it("shows the caller's refusal, and takes no second confirm while busy", () => {
-    const { rerender, props, onConfirm } = renderDialog();
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    rerender(<BuyStampDialog {...props} busy />);
-    const buy = screen.getByRole('button', { name: /^Buy for/ }) as HTMLButtonElement;
-    expect(buy.disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Back' }) as HTMLButtonElement).disabled).toBe(true);
-    rerender(<BuyStampDialog {...props} refusal={ARCHIVE_PURCHASES_NOT_OFFERED} />);
-    expect(screen.getByText(ARCHIVE_PURCHASES_NOT_OFFERED)).toBeTruthy();
-    expect(onConfirm).not.toHaveBeenCalled();
+    expect(startWizard().disabled).toBe(true);
   });
 
   it('starts afresh each time it opens', () => {
     const { rerender, props } = renderDialog();
     fireEvent.click(radio(25));
-    rerender(<BuyStampDialog {...props} open={false} />);
-    rerender(<BuyStampDialog {...props} open />);
+    rerender({ ...props, open: false });
+    rerender({ ...props, open: true });
     expect(radio(17).checked).toBe(true);
   });
 
-  it('closes on Cancel', () => {
+  it('closes on the X at its top right, and has no Cancel', () => {
     const { onClose } = renderDialog();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'close the dialog' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -218,6 +218,21 @@ describe('a request, answered at once', () => {
     );
   });
 
+  it('journals a request under the bulk id it is given, as a funding run names it first', async () => {
+    const answer = await chequebooks.request(
+      TEST_OPERATOR,
+      toTarget(STAGE_NODE, RUNG_NODE),
+      '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f',
+    );
+    await chequebooks.idle();
+
+    assert.equal(answer.bulkId, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    assert.deepEqual(
+      answer.items.map((item) => journal.get(item.requestId)?.bulkId),
+      ['0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f', '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f'],
+    );
+  });
+
   it('journals every item before relaying any, then relays them in turn', async () => {
     const seen: string[] = [];
     manager.onChequebookOperation = (operation) => {

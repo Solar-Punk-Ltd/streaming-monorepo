@@ -1,23 +1,19 @@
+import { useState } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BATCH_PURCHASE_APPLY_TEXT,
   BATCH_PURCHASE_MOVE_OFF,
   BATCH_PURCHASE_RESTART_CONFIRM,
+  FUNDING_RUNS_FULL,
   XBZZ_DECIMALS,
   type BatchPurchase,
-  type FundingBatch,
+  type FundingRunChoice,
   type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { formatShort, formatUnits } from '../components/funding/amounts';
-import {
-  BUY_DAYS_PROBLEM,
-  CATALOGUE_KIND_CAPTION,
-  FOLLOW_UP_TEXT,
-  paysNote,
-  recommendationLine,
-} from '../components/funding/BatchBuyDialog';
+import { formatShort } from '../components/funding/amounts';
+import { BUY_DAYS_PROBLEM, CATALOGUE_KIND_CAPTION, recommendationLine } from '../components/funding/BatchBuyDialog';
 import {
   BATCH_PURCHASE_POLL_MS,
   BOUGHT_BATCH_RAN_OUT,
@@ -27,16 +23,26 @@ import {
   purchasesReadFailed,
 } from '../components/funding/batchPurchases';
 import { moveText } from '../components/funding/BatchPurchaseLines';
+import { FIRST_STAMP_SELECTION, type StampSelection } from '../components/funding/stamps';
+import { StampsTab } from '../components/funding/StampsTab';
 import { FundingPage } from '../pages/FundingPage';
 import {
   BATCH,
-  DAY,
   makeArchiveStamps,
   makeBatch,
   makeNode,
   makeStampView,
   THIRTY_DAYS_DEPTH_20,
+  xbzz as xbzzPlur,
 } from './fundingFixtures';
+import {
+  fakeFundingRuns,
+  makeRun,
+  OPEN_RUN_ID,
+  renderWithRuns,
+  startedWith,
+  type FakeFundingRuns,
+} from './fundingRunsFake';
 import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
 
 const FUNDING = '/api/funding';
@@ -84,18 +90,6 @@ function buyView(): FundingView {
         ],
       },
     ],
-  };
-}
-
-/** {@link buyView} with the 720p rung's batch replaced by `batch`, as another reading of the page finds it. */
-function withRung720(batch: FundingBatch): FundingView {
-  const view = buyView();
-  return {
-    ...view,
-    stages: view.stages.map((stage) => ({
-      ...stage,
-      nodes: stage.nodes.map((node) => (node.nodeId === 'stage-1:720p' ? { ...node, batch } : node)),
-    })),
   };
 }
 
@@ -182,11 +176,28 @@ const callsTo = (fetchMock: ReturnType<typeof mockFetch>, path: string, method =
 const bodyOf = (fetchMock: ReturnType<typeof mockFetch>, path: string) =>
   JSON.parse(String(callsTo(fetchMock, path, 'POST')[0]?.[1]?.body)) as unknown;
 
-async function openStamps() {
-  renderWithProviders(<FundingPage />);
+/** The Funding page on its Stamps tab, under the funding runs `runs`, once its batches are drawn. Answers the runs. */
+async function openStamps(runs: FakeFundingRuns = fakeFundingRuns()) {
+  renderWithRuns(<FundingPage />, runs);
   fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
   await screen.findByRole('heading', { name: 'Catalogue batch' });
+  return runs;
 }
+
+/** Buy new's choice for a node, as a run takes it: the cost is read again at the run's Run step. */
+const buyNew = (
+  purpose: 'rung' | 'catalogue',
+  nodeId: string,
+  depth: number,
+  immutable: boolean,
+): FundingRunChoice => ({
+  kind: 'batch_purchase',
+  purpose,
+  nodeId,
+  depth,
+  immutable,
+  days: 30,
+});
 
 const xbzz = (plur: string) => `${formatShort(plur, XBZZ_DECIMALS)} xBZZ`;
 /** The row of a batch, by its short id as the row shows it. */
@@ -212,9 +223,9 @@ describe('Buy new on the Stamps tab', () => {
     expect(screen.getAllByRole('button', { name: /^Buy a new/ })).toHaveLength(2);
   });
 
-  it('opens on the recommendation, prices it, and buys it after a confirm that names the cost', async () => {
+  it('opens on the recommendation, prices it, and starts a run that buys it, with nothing to fund', async () => {
     const fetchMock = serve();
-    await openStamps();
+    const runs = await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
 
     const dialog = within(screen.getByRole('dialog', { name: 'Buy a new batch for rung-720p' }));
@@ -226,26 +237,19 @@ describe('Buy new on the Stamps tab', () => {
     expect(dialog.getByText(/^Lasts 30 days at today's price, holds 688 MB \(167,875 chunks\)/)).toBeInTheDocument();
     expect(dialog.getByText('The wallet of rung-720p holds 5.000 xBZZ and 0.200 xDAI.')).toBeInTheDocument();
 
-    fireEvent.click(dialog.getByRole('button', { name: `Next: ${xbzz(THIRTY_DAYS_DEPTH_20)}` }));
-    const confirm = within(screen.getByRole('dialog', { name: 'Buy this batch?' }));
-    expect(confirm.getByText(/^A mutable batch of depth 20, holding 688 MB, for 30 days/)).toBeInTheDocument();
-    expect(confirm.getByText(`${formatUnits(THIRTY_DAYS_DEPTH_20, XBZZ_DECIMALS)} xBZZ`)).toBeInTheDocument();
-    expect(confirm.getByText(FOLLOW_UP_TEXT.rung)).toBeInTheDocument();
-    expect(confirm.getByText(paysNote('rung-720p'))).toBeInTheDocument();
-    const reads = callsTo(fetchMock, PURCHASES).length;
-    fireEvent.click(confirm.getByRole('button', { name: `Buy for ${xbzz(THIRTY_DAYS_DEPTH_20)}` }));
+    expect(dialog.queryByRole('button', { name: /^Next/ })).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(bodyOf(fetchMock, PURCHASES)).toEqual({
-      purpose: 'rung',
-      nodeId: 'stage-1:720p',
-      replacesBatchId: BATCH.expired,
-      depth: 20,
-      immutable: false,
-      days: 30,
-      costPlur: THIRTY_DAYS_DEPTH_20,
+    // The node holds the cost: the run, titled as the dialog, has nothing to fund. Its wizard buys the batch, so the
+    // dialog closes, and nothing is bought from it.
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)).toEqual({
+      choice: buyNew('rung', 'stage-1:720p', 20, false),
+      title: 'Buy a new batch for rung-720p',
+      needs: [],
     });
-    await waitFor(() => expect(callsTo(fetchMock, PURCHASES).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(0);
   });
 
   /**
@@ -269,28 +273,23 @@ describe('Buy new on the Stamps tab', () => {
     expect(holds(22)).toHaveTextContent('7.73 GB');
   });
 
-  it('buys the first batch of a node with none, with no batch to replace', async () => {
-    const fetchMock = serve();
-    await openStamps();
+  it('starts a run for the first batch of a node with none', async () => {
+    serve();
+    const runs = await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for pool-480p' }));
     const dialog = within(screen.getByRole('dialog'));
     expect(dialog.getByText('pool-480p has no batch set. This is its first.')).toBeInTheDocument();
     expect(dialog.getByText('Recommended: depth 21, immutable, 30 days.')).toBeInTheDocument();
     expect(dialog.getByRole('radio', { name: 'Depth 21' })).toBeChecked();
     expect(dialog.getByRole('button', { name: 'Immutable' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(dialog.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-    await waitFor(() => expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(1));
-    expect(bodyOf(fetchMock, PURCHASES)).toMatchObject({
-      purpose: 'rung',
-      nodeId: 'stage-2:480p',
-      replacesBatchId: null,
-      depth: 21,
-      immutable: true,
-    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)?.choice).toEqual(buyNew('rung', 'stage-2:480p', 21, true));
+    expect(startedWith(runs)?.title).toBe('Buy a new batch for pool-480p');
   });
 
-  it('refuses days under two, and a batch the wallet cannot pay for, with Fund it opening the Balance tab', async () => {
+  it('refuses days under two, and offers a run for a batch the wallet cannot pay for', async () => {
     serve();
     await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
@@ -298,82 +297,24 @@ describe('Buy new on the Stamps tab', () => {
 
     fireEvent.change(dialog.getByRole('textbox', { name: 'Days' }), { target: { value: '1' } });
     expect(dialog.getByText(BUY_DAYS_PROBLEM)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: 'Next' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeDisabled();
     fireEvent.click(dialog.getByRole('button', { name: 'Use it' }));
     expect(dialog.getByRole('textbox', { name: 'Days' })).toHaveValue('30');
 
     // Depth 22 for 30 days is 5.218 xBZZ, more than the 5 the wallet holds.
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
     expect(dialog.getByText('Short 0.219 xBZZ for this batch.')).toBeInTheDocument();
-    expect(dialog.getByText(/The node's wallet is \d+ PLUR short of the batch's cost\./)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: /^Next/ })).toBeDisabled();
-
-    fireEvent.click(dialog.getByRole('button', { name: 'Fund it' }));
-    expect(await screen.findByRole('tab', { name: 'Balance', selected: true })).toBeInTheDocument();
+    expect(
+      dialog.getByText("The node's wallet is 0.219 xBZZ short of the batch's cost. Send it xBZZ on the Balance tab."),
+    ).toBeInTheDocument();
+    // The wallet is all that keeps it from being bought: the button stays on, and starts a funding run.
+    expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeEnabled();
+    expect(dialog.queryByRole('button', { name: /^Next/ })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Fund it' })).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
   });
 
-  it('shows the refusal in the dialog and reads the view again, so it prices at the new price', async () => {
-    const message = 'The price of postage moved, and this batch now costs 1 PLUR. Confirm it again at that cost.';
-    const fetchMock = serve({ buy: () => jsonError(409, { error: 'funding_refused', problem: 'price', message }) });
-    await openStamps();
-    fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    const views = callsTo(fetchMock, FUNDING).length;
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-
-    expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Buy this batch?' })).toBeInTheDocument();
-    await waitFor(() => expect(callsTo(fetchMock, FUNDING).length).toBeGreaterThan(views));
-  });
-
-  it('builds the offer again from the page read after a refusal, so the next confirm names the batch shown now', async () => {
-    const message = 'The batch of rung-720p changed since the page showed it. Read the page again. Nothing was bought.';
-    const another = `0x${'ef'.repeat(32)}`;
-    let changed = false;
-    const fetchMock = serve({
-      view: () => (changed ? withRung720(makeBatch({ batchId: another, usable: false, ttlSeconds: 0 })) : buyView()),
-      buy: () => {
-        if (changed) return jsonOk(makePurchase(), 202);
-        changed = true;
-        return jsonError(409, { error: 'funding_refused', problem: 'batch', message });
-      },
-    });
-    await openStamps();
-    fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-    expect(await screen.findByText(message)).toBeInTheDocument();
-    await screen.findByText(new RegExp(`in place of batch ${another.slice(0, 8)}`));
-
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-    await waitFor(() => expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(2));
-    const second = JSON.parse(String(callsTo(fetchMock, PURCHASES, 'POST')[1][1]?.body)) as { replacesBatchId: string };
-    expect(second.replacesBatchId).toBe(another);
-  });
-
-  it('closes the dialog and says why once the row it was opened on offers Buy new no more', async () => {
-    const message =
-      'The batch of rung-720p still pays, so it is topped up or diluted rather than replaced. Nothing was bought.';
-    let changed = false;
-    serve({
-      view: () =>
-        changed ? withRung720(makeBatch({ batchId: `0x${'ef'.repeat(32)}`, ttlSeconds: 30 * DAY })) : buyView(),
-      buy: () => {
-        changed = true;
-        return jsonError(409, { error: 'funding_refused', problem: 'batch', message });
-      },
-    });
-    await openStamps();
-    fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByText(message)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Buy a new batch for rung-720p' })).not.toBeInTheDocument();
-  });
-
-  it('says the catalogue cannot be replaced while the move is off, and buys an immutable one while it is on', async () => {
+  it('says the catalogue cannot be replaced while the move is off, and starts a run for an immutable one while it is on', async () => {
     serve({ view: expiredCatalogueView, moveEnabled: false });
     const { unmount } = renderWithProviders(<FundingPage />);
     fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
@@ -381,25 +322,22 @@ describe('Buy new on the Stamps tab', () => {
     expect(screen.queryByRole('button', { name: 'Buy a new catalogue batch' })).not.toBeInTheDocument();
     unmount();
 
-    const fetchMock = serve({ view: expiredCatalogueView, moveEnabled: true });
-    await openStamps();
+    serve({ view: expiredCatalogueView, moveEnabled: true });
+    const runs = await openStamps();
     fireEvent.click(await screen.findByRole('button', { name: 'Buy a new catalogue batch' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Buy a new catalogue batch' }));
     expect(dialog.getByText(CATALOGUE_KIND_CAPTION)).toBeInTheDocument();
     expect(dialog.queryByRole('button', { name: 'Mutable' })).not.toBeInTheDocument();
     expect(dialog.queryByRole('radio', { name: 'Depth 17' })).not.toBeInTheDocument();
     expect(dialog.getByRole('radio', { name: 'Depth 18' })).toBeChecked();
-    fireEvent.click(dialog.getByRole('button', { name: `Next: ${xbzz(THIRTY_DAYS_DEPTH_18)}` }));
-    expect(screen.getByText(FOLLOW_UP_TEXT.catalogue)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-    await waitFor(() => expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(1));
-    expect(bodyOf(fetchMock, PURCHASES)).toMatchObject({
-      purpose: 'catalogue',
-      nodeId: buyView().catalogue?.nodeId,
-      replacesBatchId: BATCH.catalogue,
-      depth: 18,
-      immutable: true,
-      costPlur: THIRTY_DAYS_DEPTH_18,
+    expect(dialog.getByText(new RegExp(`costs ${xbzz(THIRTY_DAYS_DEPTH_18)} plus the gas`))).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)).toEqual({
+      choice: buyNew('catalogue', 'catalogue:bee', 18, true),
+      title: 'Buy a new catalogue batch',
+      needs: [],
     });
   });
 
@@ -567,5 +505,77 @@ describe('Buy new on the Stamps tab', () => {
     });
     await waitFor(() => expect(callsTo(fetchMock, FUNDING).length).toBeGreaterThan(views));
     expect(await screen.findByText('The new batch pays for uploads on every stage that takes it.')).toBeInTheDocument();
+  });
+});
+
+/** The Stamps tab alone, its selection kept as the Funding page keeps it. */
+function StampsAlone() {
+  const [selection, setSelection] = useState<StampSelection>(FIRST_STAMP_SELECTION);
+  return <StampsTab selection={selection} onSelection={setSelection} />;
+}
+
+describe('Start Wizard, in Buy new', () => {
+  /** Buy new's dialog for rung-720p, on the Stamps tab alone, under the funding runs `runs`. */
+  async function openBuyNew(runs: FakeFundingRuns = fakeFundingRuns()) {
+    renderWithRuns(<StampsAlone />, runs);
+    fireEvent.click(await screen.findByRole('button', { name: 'Buy a new batch for rung-720p' }));
+    return { runs, dialog: within(screen.getByRole('dialog')) };
+  }
+
+  it('starts a run with what the node needs while the wallet is all that keeps the batch from being bought', async () => {
+    serve();
+    const { runs, dialog } = await openBuyNew();
+    // Depth 22 for 30 days is 5.218 xBZZ, more than the 5 the wallet holds.
+    fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)).toEqual({
+      choice: buyNew('rung', 'stage-1:720p', 22, false),
+      title: 'Buy a new batch for rung-720p',
+      // The batch's cost plus 10% of it, less the 5 xBZZ the wallet holds, rounded up.
+      needs: [{ nodeId: 'stage-1:720p', fundPlur: xbzzPlur('0.741'), noGas: false }],
+    });
+    // The run's wizard buys it, so Buy new's own dialog closes.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('keeps Start Wizard off for any other problem, the wallet short as well', async () => {
+    serve();
+    const { runs, dialog } = await openBuyNew();
+    fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Days' }), { target: { value: '1' } });
+
+    expect(dialog.getByText(BUY_DAYS_PROBLEM)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeDisabled();
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+    expect(runs.start).not.toHaveBeenCalled();
+  });
+
+  it('opens the open run that buys for the row in place of a new one, and closes the dialog', async () => {
+    serve();
+    const holder = makeRun({
+      title: 'Buy a new batch for rung-720p',
+      choice: buyNew('rung', 'stage-1:720p', 20, false),
+    });
+    const { runs, dialog } = await openBuyNew(fakeFundingRuns({ runs: [holder] }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+
+    await waitFor(() => expect(runs.openRun).toHaveBeenCalledWith(OPEN_RUN_ID));
+    expect(runs.start).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it("says the API's sentence in the dialog when all five runs are in use, and stays open on the choice", async () => {
+    serve();
+    const { runs, dialog } = await openBuyNew();
+    runs.start.mockRejectedValueOnce(new Error(FUNDING_RUNS_FULL));
+    fireEvent.click(dialog.getByRole('radio', { name: 'Depth 22' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
+
+    expect(await dialog.findByText(FUNDING_RUNS_FULL)).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Buy a new batch for rung-720p' })).toBeInTheDocument();
+    expect(dialog.getByRole('radio', { name: 'Depth 22' })).toBeChecked();
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Start Wizard' })).toBeEnabled());
   });
 });

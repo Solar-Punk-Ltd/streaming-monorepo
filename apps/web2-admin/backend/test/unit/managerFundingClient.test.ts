@@ -744,6 +744,43 @@ describe('ManagerFundingClient: chequebook operations', () => {
   });
 });
 
+describe('ManagerFundingClient: archive batch removals', () => {
+  const ARCHIVE_BATCH = `0x${'ab'.repeat(32)}`;
+
+  it('asks for a removal as the contract names the route, with the admin user who asked and the token', async () => {
+    const { client, seen } = clientOn(() => Response.json({ batchId: ARCHIVE_BATCH }));
+
+    const answer = await client.removeArchiveBatch(ARCHIVE_BATCH.toUpperCase().replace('0X', '0x'), 'alice');
+
+    assert.deepEqual(answer, { batchId: ARCHIVE_BATCH });
+    assert.deepEqual(
+      seen.map(({ method, url }) => `${method} ${url}`),
+      [`DELETE ${BASE}/api/admin-funding/archive-batches/${ARCHIVE_BATCH}`],
+    );
+    assert.equal(seen[0]?.headers.get('authorization'), `Bearer ${TOKEN}`);
+    assert.equal(seen[0]?.headers.get('content-type'), 'application/json');
+    assert.deepEqual(JSON.parse(seen[0]?.body ?? 'null'), { requestedBy: 'alice' });
+  });
+
+  it("answers the manager's refusal with its code and sentence", async () => {
+    const sentence = 'This archive batch has life left, so it stays on the list.';
+    const { client } = clientOn(() => Response.json({ error: 'stamp_refused', message: sentence }, { status: 422 }));
+
+    const error = await failure(() => client.removeArchiveBatch(ARCHIVE_BATCH, 'alice'));
+
+    assert.equal(error.code, 'stamp_refused');
+    assert.equal(error.status, 422);
+    assert.equal(error.message, sentence);
+  });
+
+  it('asks nothing for what is not a batch id with 0x', async () => {
+    const { client, seen } = clientOn(() => Response.json({ batchId: ARCHIVE_BATCH }));
+
+    await assert.rejects(client.removeArchiveBatch('ab'.repeat(32), 'alice'), /batch id/);
+    assert.equal(seen.length, 0);
+  });
+});
+
 describe('ManagerFundingClient: the failures', () => {
   it("carries each of the manager's refusals as its code, its status and its sentence", async () => {
     for (const code of FUNDING_ERROR_CODES) {

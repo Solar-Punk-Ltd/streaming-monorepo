@@ -44,6 +44,7 @@ const UNCHANGED: StreamInputValues = {
   title: 'Opening keynote',
   description: 'The opening talk.',
   tags: ['swarm'],
+  links: [],
   mediaType: 'video',
   scheduledStartTime: '2026-10-01T09:00:00.000Z',
 };
@@ -279,6 +280,16 @@ describe('changedFields', () => {
     ]);
   });
 
+  it('names the links when one is added, removed, renamed or pointed elsewhere, and not when they are the same', () => {
+    const link = { label: 'Watch on X', href: 'https://x.com/i/broadcasts/abc' };
+    const linked = { ...base, links: [link] };
+    assert.deepEqual(changedFields(base, linked), ['links']);
+    assert.deepEqual(changedFields(linked, base), ['links']);
+    assert.deepEqual(changedFields(linked, { ...base, links: [{ ...link }] }), []);
+    assert.deepEqual(changedFields(linked, { ...base, links: [{ ...link, label: 'X' }] }), ['links']);
+    assert.deepEqual(changedFields(linked, { ...base, links: [{ ...link, href: 'https://x.com/other' }] }), ['links']);
+  });
+
   it('compares scheduled starts by instant, and sees null to a date and back', () => {
     const noStart = { ...base, scheduled_start_time: null };
 
@@ -296,6 +307,36 @@ describe('changedFields', () => {
     const tagged = { ...base, tags: ['swarm', 'keynote'] };
     assert.deepEqual(changedFields(tagged, { ...tagged, tags: ['keynote', 'swarm'] }), ['tags']);
     assert.deepEqual(changedFields(tagged, { ...tagged, tags: ['swarm'] }), ['tags']);
+  });
+});
+
+describe('StreamService.update links', () => {
+  it('leaves the links out of a save that has none, so it cannot undo links saved in between', async () => {
+    const { store, service } = setup();
+    const row = store.add(streamRow({ links: [{ label: 'X', href: 'https://x.com/i/broadcasts/abc' }] }));
+    const savedInBetween = [{ label: 'YouTube', href: 'https://youtube.com/live/abc' }];
+    // Another operator's save lands after this save has read the row and before it writes.
+    const read = store.findById.bind(store);
+    store.findById = async (id: string) => {
+      const found = await read(id);
+      store.rows.set(id, { ...store.rows.get(id)!, links: savedInBetween });
+      return found;
+    };
+    const { links: _none, ...withoutLinks } = UNCHANGED;
+
+    const updated = await service.update(TEST_OPERATOR, row.id, { ...withoutLinks, title: 'Renamed' });
+
+    assert.equal(updated.title, 'Renamed');
+    assert.deepEqual(updated.links, savedInBetween);
+  });
+
+  it('writes the links a save has, an empty list among them', async () => {
+    const { store, service } = setup();
+    const row = store.add(streamRow({ links: [{ label: 'X', href: 'https://x.com/i/broadcasts/abc' }] }));
+
+    const cleared = await service.update(TEST_OPERATOR, row.id, { ...UNCHANGED, links: [] });
+
+    assert.deepEqual(cleared.links, []);
   });
 });
 

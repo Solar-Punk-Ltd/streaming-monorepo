@@ -457,10 +457,14 @@ export class FundingChequebookService {
    * journals every item under the chequebook lock, each with the move worked out again from that reading, and answers
    * at once with the bulk id and every item `queued`, as journalled. The items are relayed in turn behind the answer,
    * in this process; a read of the bulk follows them. The refusals, nothing journalled, are the module's.
+   *
+   * `bulkId` is the id the bulk is journalled under, named first by the caller that keeps it, a funding run; a new one
+   * by default. A request refused before it is journalled leaves nothing under it.
    */
   async request(
     actor: OperatorActor,
     request: FundingChequebookOperationsRequest,
+    bulkId: string = this.newId(),
   ): Promise<FundingChequebookOperationsAnswer> {
     checkChequebookShape(request);
     const manager = this.requireManager();
@@ -483,7 +487,6 @@ export class FundingChequebookService {
       ]);
       await this.within(Promise.all([...earlier].map((bulkId) => this.refreshBulk(manager, bulkId))));
       if (await this.journal.hasUnsettled(new Date(this.now()))) throw new FundingBusyError('chequebook bulk');
-      const bulkId = this.newId();
       const journal: NewFundingChequebookOperation[] = targets.map((target, position) => ({
         requestId: this.newId(),
         bulkId,
@@ -501,9 +504,8 @@ export class FundingChequebookService {
       return bulkId;
     });
     if (!locked.locked) throw new FundingBusyError('chequebook bulk');
-    const bulkId = locked.result;
 
-    const journalled = await this.journal.listBulk(bulkId);
+    const journalled = await this.journal.listBulk(locked.result);
     logger.info(
       `[Funding] ${describeActor(actor)} asked to bring ${plural(journalled.length, 'chequebook')} to ${xbzz(
         request.targetPlur,

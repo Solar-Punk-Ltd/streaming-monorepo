@@ -493,7 +493,7 @@ describe('exporting a recording', () => {
     expect(within(without).queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
   });
 
-  it('asks before clearing the kept file from the card, and Keep it sends nothing', async () => {
+  it('asks before clearing the kept file from the card, and its X sends nothing', async () => {
     const done = makeExport({
       state: 'done',
       fileName: 'opening-keynote-2026-11-05-1080p.mp4',
@@ -510,7 +510,8 @@ describe('exporting a recording', () => {
     expect(within(dialog).getByText('Clear the kept file?')).toBeInTheDocument();
     expect(within(dialog).getByText(CLEAR_EXPORT_PROMPT)).toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep it' }));
+    expect(within(dialog).queryByRole('button', { name: 'Keep it' })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'close the dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitForPageHandedBack();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
@@ -574,7 +575,7 @@ describe('exporting a recording', () => {
 
     expect(await screen.findByText('The export changed meanwhile.')).toBeInTheDocument();
     // The question stays open, as the panel's does, and the card is still there behind it.
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Keep it' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'close the dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitForPageHandedBack();
     expect(screen.getByRole('region', { name: 'downloaded file' })).toBeInTheDocument();

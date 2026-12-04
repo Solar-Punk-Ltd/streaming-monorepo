@@ -6,8 +6,8 @@ import type { ArchiveBatchDesignation } from '@streaming-infra-manager/common';
  * operations and stamp purchases are another. Each is built against these two ports, and tested with a fake of the
  * other side. `docs/features/stages.md`, "Archive batches", and the API reference, "Stamp purchases", are the pages.
  *
- * The archive batches implement {@link ArchiveBatchReader} and {@link ArchiveBatchDesignator}. The funding API calls
- * them, and implements nothing here.
+ * The archive batches implement {@link ArchiveBatchReader}, {@link ArchiveBatchDesignator} and
+ * {@link ArchiveBatchRemover}. The funding API calls them, and implements nothing here.
  */
 
 /** What the funding API reads of the archive batches. */
@@ -49,4 +49,17 @@ export interface ArchiveBatchDesignator {
    * stays `confirmed` and unrecorded then as well.
    */
   designateArchiveBatch(batch: ArchiveBatchToDesignate): Promise<void>;
+}
+
+/** What the funding API asks of the archive batches when the web2 admin removes one from its Stamps tab. */
+export interface ArchiveBatchRemover {
+  /**
+   * Takes an archive batch off the list by the rules of the Manager settings page's Remove, at whatever revision the
+   * list is at: the batch is read from its node now, and only one the node reports expired or gone, or whose
+   * deployment is gone, is taken off; the catalogue stamp record is pushed then. It rejects with
+   * `ArchiveBatchRefusedError` for a batch with life left or whose node did not answer, `ArchiveBatchNotFoundError`
+   * for one that is no archive batch, and `ManagerSettingsChangedError` when the list kept changing while the node was
+   * asked. `requestedBy` is the admin user who asked, which the log names.
+   */
+  removeArchiveBatch(batchId: string, requestedBy: string): Promise<void>;
 }

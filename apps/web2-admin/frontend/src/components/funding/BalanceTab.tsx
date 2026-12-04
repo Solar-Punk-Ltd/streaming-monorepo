@@ -12,7 +12,6 @@ import {
   TOKENS,
   unconfirmedNodes,
   type Drafts,
-  type NodeFocus,
   type SendCheck,
 } from './balance';
 import { followBulk, type FollowedBulk } from './BulkProgress';
@@ -78,21 +77,12 @@ function SendBar({
  * waits while a send is on its way, the one made here or the one the view says is open, which the page follows after a
  * reload too.
  *
- * What is ticked and typed, `drafts`, is the Funding page's, so it stays while another tab is shown, and Fund all of
- * the Stamps or the Chequebooks tab raises its nodes' fields in it to what they lack. A send clears it, and so does
- * Clear all, above the tables, which unticks every node and empties every amount typed; there is no Select all, since
- * typing an amount ticks its node. `focus` is the first field Fund all entered, which takes the focus as the tab is
- * drawn.
+ * What is ticked and typed, `drafts`, is the Funding page's, so it stays while another tab is shown. A send clears it,
+ * and so does Clear all, above the tables, which unticks every node and empties every amount typed; there is no
+ * Select all, since typing an amount ticks its node. The Stamps and the Chequebooks tabs fund their nodes through the
+ * funding wizard, which sends from the brand wallet itself and leaves these fields as they are.
  */
-export function BalanceTab({
-  drafts,
-  onDrafts,
-  focus,
-}: {
-  drafts: Drafts;
-  onDrafts: Dispatch<SetStateAction<Drafts>>;
-  focus: NodeFocus | null;
-}) {
+export function BalanceTab({ drafts, onDrafts }: { drafts: Drafts; onDrafts: Dispatch<SetStateAction<Drafts>> }) {
   const snackbar = useSnackbar();
   const [pinning, setPinning] = useState(false);
   const [sending, setSending] = useState(false);
@@ -164,7 +154,6 @@ export function BalanceTab({
               key={group.key}
               group={group}
               drafts={drafts}
-              focus={focus}
               onChange={(nodeId, draft) => onDrafts((prev) => ({ ...prev, [nodeId]: draft }))}
             />
           ))}

@@ -1,4 +1,8 @@
-import { NOTIFICATION_CHANNEL_KINDS, type NotificationChannelKind } from '@streaming-monorepo/web2-admin-common';
+import {
+  NOTIFICATION_CHANNEL_KINDS,
+  NOTIFICATION_WAIT_SECONDS,
+  type NotificationChannelKind,
+} from '@streaming-monorepo/web2-admin-common';
 
 import type {
   NewWaitingDelivery,
@@ -8,6 +12,14 @@ import type {
   SealedSecret,
   WaitingDeliveryRow,
 } from '../../../src/domain/notifications/NotificationStore.js';
+import { sameSubjects } from '../../../src/domain/notifications/SentNoticeRepository.js';
+import type {
+  SentNoticeCursor,
+  SentNoticeQuery,
+  SentNoticeRow,
+  SentNoticeStore,
+  SentNoticeTry,
+} from '../../../src/domain/notifications/SentNoticeStore.js';
 
 function copySecret(secret: SealedSecret): SealedSecret {
   return {
@@ -171,5 +183,82 @@ export class InMemoryNotificationStore implements NotificationStore {
 
   async removeWaiting(ids: readonly string[]): Promise<void> {
     this.waitingRows = this.waitingRows.filter((row) => !ids.includes(row.id));
+  }
+}
+
+/** The order of the record: by `at`, then by `id` as a number, the newest first. */
+function newestFirst(a: SentNoticeRow, b: SentNoticeRow): number {
+  return b.at.getTime() - a.at.getTime() || Number(BigInt(b.id) - BigInt(a.id));
+}
+
+/**
+ * The record of sent notices in memory, with the merge rule of `SentNoticeRepository` and the checks of
+ * `notification_sends` (migration 037) that matter to a caller: a channel the table takes, a title and a text, and an
+ * error that is a sentence exactly while the try failed.
+ *
+ * `rows` is open, so a test can read the record back without `page`.
+ */
+export class InMemorySentNoticeStore implements SentNoticeStore {
+  rows: SentNoticeRow[] = [];
+  private nextId = 1;
+
+  async recordTry(tried: SentNoticeTry): Promise<void> {
+    if (!NOTIFICATION_CHANNEL_KINDS.includes(tried.channel)) throw new Error('notification_sends CHECK: channel');
+    if (tried.title === '') throw new Error('notification_sends CHECK: title');
+    if (tried.text === '') throw new Error('notification_sends CHECK: body');
+    if (tried.error === '') throw new Error('notification_sends_error_of_state');
+    const state: SentNoticeRow['state'] = tried.error === null ? 'sent' : 'failed';
+    const since = tried.at.getTime() - NOTIFICATION_WAIT_SECONDS * 1000;
+    const latest = this.rows
+      .filter(
+        (row) =>
+          row.channel === tried.channel && row.at.getTime() > since && sameSubjects(row.subjects, tried.subjects),
+      )
+      .sort(newestFirst)[0];
+    if (latest !== undefined && latest.state === 'failed') {
+      const counted: SentNoticeRow = {
+        ...latest,
+        title: tried.title,
+        text: tried.text,
+        raisedAt: tried.raisedAt,
+        state,
+        error: tried.error,
+        attempts: latest.attempts + 1,
+        at: new Date(Math.max(tried.at.getTime(), latest.firstAt.getTime())),
+      };
+      this.rows = this.rows.map((row) => (row.id === latest.id ? counted : row));
+      return;
+    }
+    this.rows.push({
+      id: String(this.nextId++),
+      channel: tried.channel,
+      title: tried.title,
+      text: tried.text,
+      subjects: [...tried.subjects],
+      raisedAt: tried.raisedAt,
+      state,
+      error: tried.error,
+      attempts: 1,
+      firstAt: tried.at,
+      at: tried.at,
+    });
+  }
+
+  async page(query: SentNoticeQuery): Promise<SentNoticeRow[]> {
+    const ordered = [...this.rows].sort(newestFirst);
+    if (query.order === 'oldest') ordered.reverse();
+    const past = (row: SentNoticeRow, after: SentNoticeCursor): boolean => {
+      const byMoment = row.at.getTime() - after.at.getTime();
+      const byId = BigInt(row.id) - BigInt(after.id);
+      const sign = byMoment !== 0 ? Math.sign(byMoment) : byId === 0n ? 0 : byId > 0n ? 1 : -1;
+      return query.order === 'newest' ? sign < 0 : sign > 0;
+    };
+    return ordered
+      .filter((row) => query.states === null || query.states.includes(row.state))
+      .filter((row) => query.from === null || row.at.getTime() >= query.from.getTime())
+      .filter((row) => query.to === null || row.at.getTime() < query.to.getTime())
+      .filter((row) => query.after === null || past(row, query.after))
+      .slice(0, query.limit)
+      .map((row) => ({ ...row, subjects: [...row.subjects] }));
   }
 }

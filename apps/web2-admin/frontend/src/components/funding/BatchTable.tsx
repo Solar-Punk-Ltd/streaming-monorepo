@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
+import DeleteIcon from '@mui/icons-material/Delete';
 import {
   Button,
   Checkbox,
   Chip,
+  IconButton,
   Paper,
   Stack,
   Table,
@@ -11,6 +13,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import {
@@ -27,7 +30,7 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import { formatPercent, formatTimeLeft, shortHex } from '../../format';
-import { CHUNK_BYTES, formatCapacity } from '../archive/archiveText';
+import { archiveStampRanOut, CHUNK_BYTES, formatCapacity } from '../archive/archiveText';
 import { CopyButton } from '../CopyButton';
 import { formatShort, formatUnits } from './amounts';
 import { AutoTopUpLine, type AutoControls } from './AutoTopUpMarks';
@@ -147,8 +150,8 @@ function BatchLine({ batch }: { batch: FundingBatch }) {
  * What the node's wallet holds after its ticked top-ups, all of them, since one wallet pays for each of its batches;
  * or, when it cannot pay for them, what it lacks in red, rounded up, with the exact amount on hover; and under either,
  * in red, that it holds no xDAI for the gas, as the Chequebooks tab's rows say it. Each is one line, so the cell stays
- * shorter than the batch's beside it and the row keeps its height. Fund all, beside the tab's button, enters what the
- * node lacks on the Balance tab.
+ * shorter than the batch's beside it and the row keeps its height. Start Wizard, under the tables, opens the funding
+ * wizard, which sends the node what it lacks.
  */
 function WalletAfter({ ledger }: { ledger: NodeLedger | undefined }) {
   if (!ledger) return <Dash />;
@@ -342,30 +345,56 @@ function BuyAction({ node, buy }: { node: AdminFundingNode; buy: BuyControls }) 
   );
 }
 
-/** The cell after the readings of a row with no tick box: why, and Buy new or why there is none. */
+/** The trash button of an archive stamp that has run out: it asks before the manager takes the stamp off its list. */
+function RemoveAction({ name, onRemove }: { name: string; onRemove: () => void }) {
+  return (
+    <Tooltip title="Remove from the list">
+      <IconButton size="small" aria-label={`Remove the archive stamp ${name}`} onClick={onRemove}>
+        <DeleteIcon fontSize="small" />
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+/**
+ * The cell after the readings of a row with no tick box: why, and Buy new or why there is none. `remove`, the trash
+ * button of an archive stamp that has run out, stands at the cell's end, in line with why.
+ */
 function WhyCell({
   why,
   error,
   node,
   buy,
+  remove = null,
   columns,
 }: {
   why: string | null;
   error: boolean;
   node: AdminFundingNode;
   buy: BuyControls | null;
+  remove?: ReactNode;
   columns: number;
 }) {
+  const lines = (
+    <Stack spacing={0.75} sx={{ alignItems: 'flex-start' }}>
+      {why ? (
+        <Typography variant="body2" sx={{ color: error ? 'error.main' : 'text.secondary' }}>
+          {why}
+        </Typography>
+      ) : null}
+      {buy ? <BuyAction node={node} buy={buy} /> : null}
+    </Stack>
+  );
   return (
     <TableCell colSpan={columns}>
-      <Stack spacing={0.75} sx={{ alignItems: 'flex-start' }}>
-        {why ? (
-          <Typography variant="body2" sx={{ color: error ? 'error.main' : 'text.secondary' }}>
-            {why}
-          </Typography>
-        ) : null}
-        {buy ? <BuyAction node={node} buy={buy} /> : null}
-      </Stack>
+      {remove ? (
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+          {lines}
+          {remove}
+        </Stack>
+      ) : (
+        lines
+      )}
     </TableCell>
   );
 }
@@ -435,6 +464,7 @@ function BatchRowView({
   warningDays,
   buy,
   auto,
+  onRemove,
 }: {
   row: BatchRow;
   group: BatchGroup;
@@ -447,11 +477,19 @@ function BatchRowView({
   buy: BuyControls | null;
   /** The Auto top-up switch and a marked row's lines, or null while the marks were not read. */
   auto: AutoControls | null;
+  /** Asks for the removal of an archive stamp that has run out; null, no row offers it. */
+  onRemove: ((stamp: ArchiveStamp) => void) | null;
 }) {
   const { node, batch } = row;
   const why = whyNoTickBox(row, operation);
   const verb = operation === 'topup' ? 'Top up' : 'Dilute';
   const line = why === null && ticked ? check?.lineOf.get(batch.batchId) : undefined;
+  const stamp = row.archive;
+  // A stamp that has run out never takes an operation, so its row always has the cell that says why.
+  const remove =
+    stamp && onRemove && archiveStampRanOut(stamp) ? (
+      <RemoveAction name={stamp.label ?? shortHex(batch.batchId)} onRemove={() => onRemove(stamp)} />
+    ) : null;
   return (
     <>
       <TableRow selected={why === null && ticked}>
@@ -515,6 +553,7 @@ function BatchRowView({
             error={batch.readError !== null}
             node={node}
             buy={buy}
+            remove={remove}
             columns={AFTER_COLUMNS[operation].length}
           />
         )}
@@ -560,6 +599,9 @@ function tableLabel(group: BatchGroup): string {
  * With `buy`, a row whose batch no longer pays offers Buy new beside why it has no tick box, as does the row of a node
  * with no batch, which the group lists after the rest; and under a node's row comes its latest purchase, with a line
  * for each stage, Restart now, Check again and the catalogue's move.
+ *
+ * With `onRemove`, the row of an archive stamp that has run out has a trash button at the end of why it has no tick
+ * box, which asks for the stamp's removal from the manager's list.
  */
 export function BatchTable({
   group,
@@ -572,6 +614,7 @@ export function BatchTable({
   footer = null,
   buy = null,
   auto = null,
+  onRemove = null,
 }: {
   group: BatchGroup;
   operation: FundingStampOperationKind;
@@ -587,6 +630,8 @@ export function BatchTable({
   buy?: BuyControls | null;
   /** The Auto top-up switch on each row the tab tops up and each marked row; left out, no row has one. */
   auto?: AutoControls | null;
+  /** Asks for the removal of an archive stamp that has run out; left out, no row offers it. */
+  onRemove?: ((stamp: ArchiveStamp) => void) | null;
 }) {
   const verb = operation === 'topup' ? 'Top up' : 'Dilute';
   return (
@@ -629,6 +674,7 @@ export function BatchTable({
                   warningDays={warningDays}
                   buy={row.archive ? null : buy}
                   auto={auto}
+                  onRemove={onRemove}
                 />
               ))}
               {group.missing.map((node) => (

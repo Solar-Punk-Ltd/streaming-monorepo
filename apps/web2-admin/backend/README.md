@@ -264,8 +264,15 @@ a daily sweep.
 `src/api/routes/streams.ts`. A stream's id and topic are UUIDs. Bodies are
 checked against `STREAM_LIMITS` of web2-admin-common: a title of 1 to 100
 characters, a description of up to 500, at most 10 tags of up to 20
-characters each, trimmed and deduplicated, and a scheduled start that is an
-ISO date or null. A body that fails is `400 validation_error` with the
+characters each, trimmed and deduplicated, at most 4 links, and a scheduled
+start that is an ISO date or null. A link is `{ label, href }`: a label of 1
+to 40 characters and an address of up to 500 that starts with `https://`,
+both trimmed. Links are
+the other places a stream can be watched, such as its X and YouTube pages.
+A body without `links` leaves a stream's links as they are, and an empty
+list clears them. The catalogue entry carries `links` only for a stream that has some, so an
+entry without any is what it was before links existed, and the viewer shows
+them under the stream. A body that fails is `400 validation_error` with the
 reasons in `errors`.
 
 | Method | Path                                 | Answer                                                                                                                                                                                                                                                                                                                                       |
@@ -893,8 +900,8 @@ the stream takes them with it through the foreign key.
 
 ### What that changes for the console
 
-- A stream that is `live` or `vod` is still editable (title, description, tags
-  and thumbnail), and `GET /streams/:id/ingest` still answers, so an encoder
+- A stream that is `live` or `vod` is still editable (title, description, tags,
+  links and thumbnail), and `GET /streams/:id/ingest` still answers, so an encoder
   that dropped can reconnect within the restart window
   ([Finalizing a stream](#finalizing-a-stream)). The media type stays refused with
   `409 media_type_locked`, and the schedule joins it with `409 stream_locked`:
@@ -1489,8 +1496,8 @@ The Stamps tab tops up and dilutes the batches the nodes upload with, and
 the archive stamps, each named with the `nodeId` of the node that holds it as
 the manager's inventory lists it in `archiveBatches`. Each node pays for its own operations from its own wallet: a top-up in xBZZ, and
 the gas of either kind in xDAI. The admin signs nothing for them and nothing
-leaves the brand wallet, so a stamp request takes the page's confirm dialog
-and no password. `src/domain/funding/FundingStampService.ts` is the service,
+leaves the brand wallet, so a stamp request takes the funding wizard's confirm
+step and no password. `src/domain/funding/FundingStampService.ts` is the service,
 which `src/index.ts` builds with the client of the manager's funding API and
 which the funding service answers the two routes and the view's open stamp
 bulk with. The arithmetic is `stampQuote.ts` of `web2-admin-common`, the one
@@ -1549,7 +1556,7 @@ manager read for this request:
 costs that for each of the batch's `2^depth` chunks. That price may be lower
 than the one the page quoted the top-up at, never higher: a top-up whose
 price has risen since the page read it is refused, so it never costs more
-than the confirm dialog showed. A dilution raises the depth by its steps,
+than the confirm step showed. A dilution raises the depth by its steps,
 `expectedDepth + steps`, for the gas alone.
 
 **Journalled, answered, then relayed in turn.** Every item is written to
@@ -1663,8 +1670,8 @@ xBZZ than there is. Then it is refused, in this order, nothing journalled:
    chequebook bulk up, nor a chequebook bulk either of them: each has a lock
    and a check of its own.
 
-**The move, worked out again, never more than the dialog showed.** The
-confirm dialog listed `chequebookMove(target, availablePlur)`, the target less
+**The move, worked out again, never more than the confirm step showed.** The
+confirm step listed `chequebookMove(target, availablePlur)`, the target less
 the available balance the page showed: a deposit of the difference when the
 chequebook is under the target and a withdrawal of it when the chequebook is
 over. Between that reading and the request a busy node pays its peers out of
@@ -1780,7 +1787,7 @@ batch, or a single-node stage's own, or of the catalogue batch, once that one no
 longer pays: it has expired, its node holds it no more, or none is set
 ([docs/architecture/funding.md](../../../docs/architecture/funding.md#buying-a-new-batch)).
 The node pays from its own wallet, through the manager's funding API, so a
-purchase takes the page's confirm dialog and no password.
+purchase takes the funding wizard's confirm step and no password.
 `src/domain/funding/BatchPurchaseService.ts` is the service, which `src/index.ts`
 builds with the client of the manager's funding API and the catalogue move's
 port (`batchPurchasePorts.ts`), and which the funding service answers the routes
@@ -1814,8 +1821,9 @@ in this order, `409 funding_refused` with the sentence and nothing written:
    17 to 40 for a rung and 18 to 40 for the catalogue, a mutable catalogue
    batch, or under 2 days (`problem: "batch"`); no price read, or a cost other
    than the one today's price gives for the depth and the days, with the new
-   cost (`problem: "price"`); a wallet short of the cost, or with no xDAI
-   (`problem: "insufficient_funds"`). A wallet that was not read refuses
+   cost (`problem: "price"`); a wallet short of the cost, said in xBZZ rounded
+   up to three decimals, or with no xDAI (`problem: "insufficient_funds"`,
+   the common `stampWalletProblem`). A wallet that was not read refuses
    nothing here: the manager checks again.
 6. another purchase under way on the node: `problem: "node"`. One runs on a
    node at a time, which migration 030's index holds across processes.
@@ -1904,6 +1912,43 @@ The view's `notifications` are the channels of the Notifications page, in the or
 read from `NotificationRepository` (migration 035): whether each was saved and is on, when it last took a notice, why
 its last notice could not be sent and when, and how many notices wait for it. A channel never saved is off. With none
 on, the alerts and warnings show on the Auto top-up tab alone. `docs/architecture/notifications.md` is the design.
+
+### Funding history
+
+The Funding page's History tab reads one timeline of the funding actions taken through the admin (`fundingHistory.ts`
+in common names the path, the query and the line). `FundingHistoryRepository` reads the send, stamp and chequebook
+journals, `batch_purchases`, `archive_stamp_purchases` and the audit log; the notices come from the record of sent
+notices, migration 037. Nothing is written or audited. `docs/architecture/funding-history.md` is the design.
+
+| Method | Path                   | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/funding/history` | `FundingHistoryView`: one page of lines, the newest first unless `order=oldest`, and `nextCursor` for the page after it, null once a page ends the history. The query takes `group` and `result`, each joined by commas, `from` and `to` in ISO 8601, `target`, `user` and `tx`, texts of up to 100 characters found anywhere in a line's target, executing user and transaction hash in any case, `order`, `limit` (50, at most 200) and `cursor`. A value outside these, or a parameter given twice, is `400 validation_error` with a sentence each |
+
+### Funding runs
+
+A use of the funding wizard is a run, kept on the server and listed in the header of every page for every signed-in
+user (`fundingRun.ts` in common names the paths, the shapes and the rule a run is read by). At most five runs are open
+at once, and an open run holds what its operation acts on: the ticked batches, the ticked chequebooks, Buy new's row or
+the archive whose stamp it buys. `FundingRunRepository` keeps the runs, their holds and what was done to each in
+migration 038's `funding_runs`, `funding_run_holds` and `funding_run_events`; a start counts the open runs and takes a
+free place under one lock. Where a run stands is worked out from live readings each time it is read.
+`docs/architecture/funding-runs.md` is the design.
+
+Every route is a session route, and the writes pass the same-site check. A body or an id of the wrong shape is
+`400 validation_error` with a sentence each. A step that cannot be done now is `409 funding_run_refused` with its
+`problem` and a sentence: `limit`, `in_run` with the `runId` of the run that holds what the start named, `unknown`,
+`not_chosen`, `turn`, `not_now` or `not_set_up`. A refusal of the send's or the operation's own service is answered as
+its own route answers it.
+
+| Method | Path                              | Answer                                                                                                                                                                                                                                 |
+| ------ | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/funding/runs`               | `FundingRunsResponse`: the open runs, oldest first, then the finished ones nobody dismissed, with `Cache-Control: no-store`                                                                                                            |
+| POST   | `/api/funding/runs`               | Takes `FundingRunStartRequest`: the choice, the title and what each node needs. `201` and the `FundingRun`                                                                                                                             |
+| GET    | `/api/funding/runs/:id`           | The `FundingRun`; `404 funding_run_not_found` for a run never started, a cancelled one or a dismissed one                                                                                                                              |
+| POST   | `/api/funding/runs/:id/needs`     | Takes `FundingRunNeedsRequest` and answers the `FundingRun`: the needs and their targets fixed afresh                                                                                                                                  |
+| POST   | `/api/funding/runs/:id/send`      | Takes the acting user's own password, checked as the Balance tab's send checks it: `401 invalid_credentials` when it is wrong, `429 too_many_attempts` once locked out. `202` and the `FundingRun`, its send asked of the brand wallet |
+| POST   | `/api/funding/runs/:id/operation` | Takes `FundingRunOperationRequest`: the kind and the operation's own request, checked as that operation's own route checks it. No password. `202` and the `FundingRun`                                                                 |
+| POST   | `/api/funding/runs/:id/actions`   | Takes `FundingRunActionRequest`: `cancel`, `end` or `dismiss`. Answers `FundingRunsResponse`                                                                                                                                           |
 
 ## Exporting a recording
 
@@ -2130,7 +2175,7 @@ measuring, buying, copying or verifying.
 
 ### Buying a stamp
 
-A buy choice is the depth, the days, a label and the cost the dialog showed.
+A buy choice is the depth, the days, a label and the cost the confirm step showed.
 The admin prices it again at the price the manager's inventory reads now, and a
 cost that differs is refused as `price_moved`, with the new cost, so what is
 spent is what a user confirmed. `archiveBuyProblem` checks the rest, the
@@ -2163,6 +2208,22 @@ has it pending, and then the job keeps waiting. After thirty minutes without,
 it pauses as `batch`, saying why when the manager's record has a reason, such
 as a stamp not usable yet.
 
+### Removing a stamp
+
+An archive stamp that has run out is removed from the Stamps tab with
+`DELETE /api/archive/stamps/:batchId`. The admin forwards it to the manager's
+funding API (`DELETE /api/admin-funding/archive-batches/:batchId`) with the
+user's name. The list stays the manager's: the admin stores nothing about the
+removal beyond its audit entry. The manager reads the stamp from its node now
+and takes off its list only one the node reports expired or gone, or whose
+deployment is gone, by the rules of the Remove on its own settings page. A stamp with time left, one whose node did not answer, a manager
+older than the route and one that could not be asked are refused as
+`remove_refused`, in the manager's sentence when it gives one. The manager
+pushes its catalogue stamp record at once, and the stamp leaves the tab once
+that record arrives. The copies on it then read as expired, as for any stamp
+the record lists no more whose end has passed. Nothing changes on Swarm or on
+the chain, and adopting the batch again in the manager brings it back.
+
 ### List only archived qualities
 
 `streams.archived_only` (migration 026). On, the stream's catalogue entry lists
@@ -2189,7 +2250,8 @@ reads no copy as expired or unlisted.
 | GET    | `/api/archive`                      | `ArchiveCurrentResponse`: the archive on the server, as the user asking sees it, or null                                                                                                                                                                                                                                                                               |
 | POST   | `/api/archive/:id/actions`          | `ArchiveActionRequest` in (`pause`, `resume`, `wait`, `use_stamp`, `buy_new`, `cancel`, `dismiss`), `ArchiveCurrentResponse` out; `409 archive_refused` (`not_now`, `busy`, `stamp_unusable`) when it does not apply now, 404 when gone                                                                                                                                |
 | POST   | `/api/archive/:id/confirm-purchase` | `ArchiveBuyChoice` in, `ArchiveCurrentResponse` out; `409 archive_refused` (`not_now`, also when `:id` is not the current archive, `busy`, `price_moved`, `purchase_refused`, `purchases_not_offered`)                                                                                                                                                                 |
-| GET    | `/api/archive/stamps`               | `ArchiveStampsResponse`: the archive stamps with their room, the purchases, and what a buy needs                                                                                                                                                                                                                                                                       |
+| GET    | `/api/archive/stamps`               | `ArchiveStampsResponse`: the archive stamps with their room, the purchases still under way, and what a buy needs                                                                                                                                                                                                                                                       |
+| DELETE | `/api/archive/stamps/:batchId`      | 204 once the manager removed the archive stamp, one that has run out, from its list ([Removing a stamp](#removing-a-stamp)); `409 archive_refused` (`remove_refused`) with the sentence why, 400 for a path that is no batch id                                                                                                                                        |
 | POST   | `/api/archive/stamp-purchases`      | `ArchiveBuyChoice` in, 202 `ArchiveStampPurchase` out; `409 archive_refused` (`not_now`, `price_moved`, `purchase_refused`, `purchases_not_offered`) when it cannot start                                                                                                                                                                                              |
 | GET    | `/api/archive/stamp-purchases/:id`  | `ArchiveStampPurchase`                                                                                                                                                                                                                                                                                                                                                 |
 | GET    | `/api/archive/streams`              | `ArchiveStreamsResponse`: the streams with an archive, for the Archive page                                                                                                                                                                                                                                                                                            |
@@ -2208,15 +2270,16 @@ The stream list and a stream's own answer carry `archive`, a
 
 The audit log records `archive.start`, `archive.pause`, `archive.resume`,
 `archive.wait`, `archive.use_stamp`, `archive.buy_new`, `archive.cancel`,
-`archive.purchase.request` and `archive.listing` by the user, and
+`archive.purchase.request`, `archive.listing` and `archive.stamp.remove` by the user, and
 `archive.paused`, `archive.quality.done`, `archive.done`,
 `archive.purchase.usable` and `archive.purchase.failed` by the system.
 `archive.start`, `archive.pause`, `archive.resume`, `archive.wait` and
 `archive.cancel` name the job's stamp as `batchId`, null for a new one;
 `archive.use_stamp` and `archive.buy_new` name the stamp chosen and the one
 before as `previousBatchId`. `archive.start` lists in `furtherCopies` the
-qualities it copies that are archived on another stamp already. The log names
-the stamp the same way.
+qualities it copies that are archived on another stamp already.
+`archive.stamp.remove` names the stamp removed as `batchId`. The log names the
+stamp the same way.
 
 ## Uploading a video
 
@@ -2230,7 +2293,7 @@ this way.
 - **One job at a time.** An import takes the place an export and an archive
   take ([The one place](#the-one-place)), from its start until it is done, a
   user's pause included, because its file waits in the buffer.
-  `stream_imports` (migration 038) holds at most one row.
+  `stream_imports` (migration 040) holds at most one row.
 - **The buffer.** The file waits in `EXPORT_DIR/<import id>/upload`, with the
   segments of one quality beside it while that quality is cut and posted. An
   import keeps 10% of the disk free, as an export does. At boot, and with no
@@ -2395,6 +2458,19 @@ line or audit row holds a secret: the view says a channel is saved, and a failur
 `kept`, `notification.channel.enabled` with the switch, `notification.channel.remove`, and `notification.channel.test`
 with whether it went out and why not. A refusal is not audited, and neither is the removal of a channel never saved.
 
+Every notice the admin tries on a channel is recorded in `notification_sends` (migration 037), through
+`SentNoticeRepository`, and the Funding page's History tab reads it
+([docs/architecture/funding-history.md](../../../docs/architecture/funding-history.md), "Notices"). A notice has one row
+on a channel: its title and text as the channel was last handed them, what it tells of, when it was raised, `sent` once
+the channel took it or `failed` with the reason of its last try, how many times the channel was tried, and the first and
+the last try. The notification dispatcher records a try where it tries a channel: in `notify` for each channel that is
+on, and for a waiting notice tried again, whose text starts with the line that says when it was raised. A try is found
+again by what the notice tells of: the channel's latest row of the same subjects, in any order, last tried less than a
+day before it. A failed try counts on that row while it failed, and a taken one turns it `sent`. Any other try makes a
+row, so a notice sent again after its channel took it, as a daily repeat is, makes a new one, and so does a try a day or
+more after its row's last try. A try that cannot be recorded is logged and stops no send. A test notice is in the audit
+log alone.
+
 ## Migrations
 
 The schema is the files in `src/migrations/`, named `NNN_name.sql`. They are
@@ -2437,6 +2513,8 @@ is harmless. `pnpm build` copies the folder into `dist`.
 | `029_stream_archives_stamp_end.sql`     | `stream_archives.stamp_expires_at`, when a copy's stamp runs out as the latest catalogue stamp record that listed it read it ([List only archived qualities](#list-only-archived-qualities))              |
 | `030_batch_purchases.sql`               | `batch_purchases`, each batch bought on the Stamps tab, written before the manager is asked, one under way per node, and `catalogue_moves.cleared_thumbnails` ([Buying a new batch](#buying-a-new-batch)) |
 | `031_recording_checks.sql`              | the checks of the recordings, the streams each listed with their readings and verdicts, and `streams.recording_verdict` and `recording_checked_at` ([Lost recordings](#lost-recordings))                  |
+| `039_stream_links.sql`                  | `streams.links`, the other places a stream can be watched, a JSON array of `{ label, href }` that starts empty on every row                                                                               |
+| `040_stream_imports.sql`                | `streams.upload` and its check `streams_upload_no_stage`, and `stream_imports`, the one upload on the server, with its qualities, segments and dismissals ([Uploading a video](#uploading-a-video))       |
 
 ## Audit log
 

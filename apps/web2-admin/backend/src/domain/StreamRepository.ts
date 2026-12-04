@@ -2,6 +2,7 @@ import type {
   ClearedThumbnail as LostThumbnailStream,
   MediaType,
   Rendition,
+  StreamLink,
   StreamStatus,
 } from '@streaming-monorepo/web2-admin-common';
 import { Pool } from 'pg';
@@ -11,6 +12,14 @@ import type { StreamRow, ThumbnailRow } from '../types/index.js';
 import { SUPPORTED_STAGE_ENGINES } from './StageService.js';
 import type { PublishedStatus } from './streamState.js';
 import { CONTENT_EDITED_NOW, FEED_OWNER_SQL, SAME_OWNER_SQL, STREAM_COLUMNS } from './streamSql.js';
+
+/**
+ * A stream's links as the text of the JSONB parameter. node-postgres writes a
+ * JavaScript array as a Postgres array, which is not what the column holds.
+ */
+function linksJson(links: readonly StreamLink[]): string {
+  return JSON.stringify(links.map(({ label, href }) => ({ label, href })));
+}
 
 export interface StreamInsertData {
   /**
@@ -25,6 +34,7 @@ export interface StreamInsertData {
   title: string;
   description: string;
   tags: string[];
+  links: StreamLink[];
   media_type: MediaType;
   /** ISO 8601, or null. Postgres casts it to TIMESTAMPTZ. */
   scheduled_start_time: string | null;
@@ -33,7 +43,7 @@ export interface StreamInsertData {
   stage_id: string | null;
   /** True for a test stream (migration 032). Written here alone: nothing else sets or clears the mark. */
   test?: boolean;
-  /** True for an upload stream (migration 038). Written here alone: nothing else sets or clears the mark. */
+  /** True for an upload stream (migration 040). Written here alone: nothing else sets or clears the mark. */
   upload?: boolean;
 }
 
@@ -41,6 +51,12 @@ export interface StreamUpdateData {
   title: string;
   description: string;
   tags: string[];
+  /**
+   * The links to set, an empty list to clear them, or absent to leave them
+   * as they are, so a save without them cannot write back links it read
+   * before another save changed them.
+   */
+  links?: StreamLink[];
   media_type: MediaType;
   scheduled_start_time: string | null;
   /**
@@ -123,9 +139,9 @@ export class StreamRepository {
     const result = await this.pool.query<StreamRow>(
       `INSERT INTO streams (
          user_id, topic, owner, title, description, tags, media_type,
-         scheduled_start_time, publish_key, stage_id, test, upload
+         scheduled_start_time, publish_key, stage_id, test, upload, links
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)
        RETURNING ${STREAM_COLUMNS}`,
       [
         data.user_id,
@@ -140,6 +156,7 @@ export class StreamRepository {
         data.stage_id,
         data.test ?? false,
         data.upload ?? false,
+        linksJson(data.links),
       ],
     );
     return result.rows[0]!;
@@ -153,6 +170,7 @@ export class StreamRepository {
    * would otherwise ask the operator to republish an entry that is already
    * right. The comparisons read the row as it was, before this SET. A stage
    * is not on the catalogue entry, so it never moves `content_edited_at`.
+   * Absent links are left as the row holds them, and are no edit.
    *
    * A stage change is refused here as well as in the service, so an edit and
    * a publish racing cannot leave a published stream on another stage: the
@@ -174,12 +192,14 @@ export class StreamRepository {
               tags = $5,
               media_type = $6,
               scheduled_start_time = $7,
+              links = COALESCE($12::jsonb, links),
               content_edited_at = CASE
                 WHEN title IS DISTINCT FROM $3
                   OR description IS DISTINCT FROM $4
                   OR tags IS DISTINCT FROM $5
                   OR media_type IS DISTINCT FROM $6
                   OR scheduled_start_time IS DISTINCT FROM $7
+                  OR links IS DISTINCT FROM COALESCE($12::jsonb, links)
                 THEN ${CONTENT_EDITED_NOW}
                 ELSE content_edited_at
               END,
@@ -224,6 +244,7 @@ export class StreamRepository {
         data.stage_id !== undefined,
         SUPPORTED_STAGE_ENGINES,
         data.owner ?? null,
+        data.links === undefined ? null : linksJson(data.links),
       ],
     );
     return this.one(result.rows, result.rowCount);

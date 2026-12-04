@@ -38,6 +38,7 @@ import { formatTimeLeft, shortHex } from '../../format';
 import { ApiError } from '../../http';
 import { monoFont } from '../../theme/createAdminTheme';
 import {
+  JOB_TITLES,
   markKey,
   numbersDraftOf,
   readNumbersDraft,
@@ -325,12 +326,6 @@ function Standing({
     </Section>
   );
 }
-
-const JOB_TITLES: Readonly<Record<AutoTopUpJob, string>> = {
-  alert: 'Alert job',
-  wallet: 'Wallet job',
-  stamp: 'Stamp job',
-};
 
 const JOB_TEXTS: Readonly<Record<AutoTopUpJob, string>> = {
   alert: 'Announces each top-up before it falls due, and raises the warnings. It moves no money.',

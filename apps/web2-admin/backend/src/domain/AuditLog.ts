@@ -64,7 +64,8 @@ export type AuditAction =
   | 'export.done'
   | 'export.file'
   // Archiving a recording onto an archive stamp: what a user did to the job, its pauses, each quality completed, the
-  // job done, the stamps bought for it or from the Stamps tab, and the "List only archived qualities" switch.
+  // job done, the stamps bought for it or from the Stamps tab, the "List only archived qualities" switch, and a stamp
+  // that has run out removed from the manager's list on the Stamps tab.
   | 'archive.start'
   | 'archive.pause'
   | 'archive.resume'
@@ -79,6 +80,7 @@ export type AuditAction =
   | 'archive.purchase.usable'
   | 'archive.purchase.failed'
   | 'archive.listing'
+  | 'archive.stamp.remove'
   // Uploading a video, which the code calls an import: its start, what a user did to it, its pauses, and the stream
   // given its recording. `docs/architecture/vod-upload.md`, "How it meets the rest".
   | 'import.start'
@@ -113,6 +115,18 @@ export type AuditAction =
   | 'funding.purchase.release'
   | 'funding.purchase.done'
   | 'funding.purchase.failed'
+  // A funding run's steps: started, its needs fixed afresh, a send and its operation asked for under the ids the run
+  // named first, cancelled, ended, dismissed; and the read that found its operation at its end.
+  | 'funding.run.start'
+  | 'funding.run.needs'
+  | 'funding.run.send'
+  | 'funding.run.operation'
+  | 'funding.run.cancel'
+  | 'funding.run.end'
+  | 'funding.run.dismiss'
+  | 'funding.run.finish'
+  // The read that dropped the id of an operation never written, named longer ago than a request takes.
+  | 'funding.run.ask_dropped'
   // The Notifications page: a channel saved, switched on or off, or removed, and a test notice sent on it.
   | 'notification.channel.save'
   | 'notification.channel.enabled'

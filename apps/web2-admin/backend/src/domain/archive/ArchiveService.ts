@@ -11,6 +11,7 @@ import {
 import {
   ARCHIVE_BUY_MIN_DAYS,
   ARCHIVE_PURCHASES_NOT_OFFERED,
+  ARCHIVE_STAMP_REMOVAL_NOT_OFFERED,
   archiveBuyAmountPerChunkPlur,
   archiveBuyProblem,
   archiveHoldsPlace,
@@ -123,10 +124,13 @@ export interface ArchiveCatalogue {
 }
 
 /**
- * The slice of the manager's funding API the archive uses: the inventory, and the purchases, each a batch purchase of
- * purpose `archive`.
+ * The slice of the manager's funding API the archive uses: the inventory, the purchases, each a batch purchase of
+ * purpose `archive`, and the removal of an archive stamp that has run out.
  */
-export type ArchiveManager = Pick<ManagerFundingClient, 'inventory' | 'batchPurchase' | 'batchPurchaseStatus'>;
+export type ArchiveManager = Pick<
+  ManagerFundingClient,
+  'inventory' | 'batchPurchase' | 'batchPurchaseStatus' | 'removeArchiveBatch'
+>;
 
 /** Rewrites a stream's catalogue entry, for the "List only archived qualities" switch. */
 export interface ArchivePublisher {
@@ -198,7 +202,7 @@ const INVENTORY_REUSE_MS = 15_000;
 /** Why the manager refused a purchase because another operation was under way on the catalogue node. */
 const NODE_BUSY =
   'Another operation is under way on the catalogue node, so nothing was bought. Try again once it is done.';
-/** The purchases the Stamps tab lists. */
+/** How many purchases are read at a time, those under way first. The Stamps tab lists the ones still under way. */
 const PURCHASES_LISTED = 10;
 /** Parity a segment of erasure level 1 adds, which step 0 measured at 9 to 12.1%: for the estimate before measuring. */
 const PARITY_ESTIMATE = 1.125;
@@ -338,6 +342,11 @@ export function tagComplete(tag: TagReading, posts: number): boolean {
   return tag.split === posts && tag.synced + tag.seen === tag.split;
 }
 
+/** Whether a purchase is still under way: the node has not bought the batch yet, or it is not usable yet. */
+function purchaseUnderWay(row: ArchivePurchaseRow): boolean {
+  return row.state === 'buying' || row.state === 'waiting_usable';
+}
+
 function toPurchase(row: ArchivePurchaseRow): ArchiveStampPurchase {
   return {
     id: row.id,
@@ -381,6 +390,26 @@ function plurMinus(before: string | null, after: string | null): string | null {
 
 function normalBatch(batchId: string): string {
   return batchId.replace(/^0x/i, '').toLowerCase();
+}
+
+/** Why no stamp can be removed while the admin has no manager to ask. */
+const STAMP_REMOVAL_UNAVAILABLE = 'Funding is not set up, so the manager cannot be asked to remove the stamp.';
+
+/**
+ * The sentence a removal the manager did not make is refused with: the manager's own for a refusal of its checks, and
+ * the admin's for a manager that does not offer removals, could not be reached, or did not answer in time.
+ */
+function removalRefusal(error: ManagerFundingError): string {
+  if (error.code === 'stamp_refused') return error.message;
+  // A manager older than the route answers its own 404, which carries none of the funding API's codes.
+  if (error.code === 'bad_answer' && error.status === 404) return ARCHIVE_STAMP_REMOVAL_NOT_OFFERED;
+  if (error.code === 'unreachable') {
+    return 'The manager could not be reached, so the stamp stays on the list. Try again.';
+  }
+  if (error.code === 'timeout') {
+    return 'The manager did not answer in time. If the stamp is still listed once the tab refreshes, try again.';
+  }
+  return error.message;
 }
 
 export class ArchiveService {
@@ -555,7 +584,7 @@ export class ArchiveService {
     return {
       nodeName: isDesignated(catalogueRow) ? catalogueRow.record.nodeName : null,
       stamps,
-      purchases: purchases.map(toPurchase),
+      purchases: purchases.filter(purchaseUnderWay).map(toPurchase),
       buy: buy.terms,
       buyUnavailable: buy.problem,
       ttlWarningDays: this.settings.ttlWarningDays,
@@ -823,10 +852,43 @@ export class ArchiveService {
     return this.current(actor.userId);
   }
 
-  /** Starts a purchase from the Stamps tab. Answers it as it starts; the manager is asked in the background. */
-  async buy(actor: OperatorActor, choice: ArchiveBuyChoice): Promise<ArchiveStampPurchase> {
-    const row = await this.newPurchase(actor, choice, null);
+  /**
+   * Starts a purchase from the Stamps tab. Answers it as it starts; the manager is asked in the background.
+   * `purchaseId` is the id it is recorded under, named first by the caller that keeps it, a funding run; a new one by
+   * default. A purchase refused before it is recorded leaves nothing under it.
+   */
+  async buy(
+    actor: OperatorActor,
+    choice: ArchiveBuyChoice,
+    purchaseId: string = randomUUID(),
+  ): Promise<ArchiveStampPurchase> {
+    const row = await this.newPurchase(actor, choice, null, purchaseId);
     return toPurchase(await this.relayAnswered(row.id));
+  }
+
+  /**
+   * Removes an archive stamp that has run out, from the Stamps tab: the manager takes it off its list by the rules of
+   * the Remove on its own settings page, and the catalogue stamp record it pushes next lists it no more, so the stamp
+   * leaves the tab and the copies only on it show as expired. Nothing changes on Swarm or on the chain, and adopting
+   * the batch again in the manager brings it back. The manager reads the stamp from its node now, and refuses one with
+   * time left or whose node did not answer. Every refusal, and a manager that could not be asked, is thrown with its
+   * sentence (`remove_refused`).
+   */
+  async removeStamp(actor: OperatorActor, batchIdInput: string): Promise<void> {
+    if (!this.manager) throw new ArchiveRefusedError('remove_refused', STAMP_REMOVAL_UNAVAILABLE);
+    const batchId = normalBatch(batchIdInput);
+    try {
+      await this.manager.removeArchiveBatch(`0x${batchId}`, actor.username);
+    } catch (error) {
+      if (error instanceof ManagerFundingError) throw new ArchiveRefusedError('remove_refused', removalRefusal(error));
+      throw error;
+    }
+    // The inventory names each archive stamp's holder: the next look reads it afresh.
+    this.inventoryRead = null;
+    await recordAudit(this.audit, { actor, action: 'archive.stamp.remove', details: { batchId } });
+    logger.info(
+      `[Archive] ${describeActor(actor)} removed the archive stamp ${shortBatch(batchId)} from the manager's list`,
+    );
   }
 
   /**
@@ -834,12 +896,14 @@ export class ArchiveService {
    * purchase recorded, the place taken and the manager asked. A `jobId` that is not the current archive's is refused
    * before anything is recorded: the archive the buy dialog was opened for is gone. A refusal the manager answers at
    * once puts the archive back to waiting for a confirm, and is answered here. Otherwise the job follows the purchase
-   * through `buying` and `waiting_usable` to `copying`.
+   * through `buying` and `waiting_usable` to `copying`. `purchaseId` is the id the purchase is recorded under, as for
+   * {@link buy}.
    */
   async confirmPurchase(
     actor: OperatorActor,
     jobId: string,
     choice: ArchiveBuyChoice,
+    purchaseId: string = randomUUID(),
   ): Promise<ArchiveJobSummary | null> {
     const view = await this.store.viewJob(actor.userId);
     if (view && view.id !== jobId) {
@@ -853,7 +917,7 @@ export class ArchiveService {
           : 'There is no archive waiting for a stamp to be bought.',
       );
     }
-    const row = await this.newPurchase(actor, choice, archiveChunksWithMargin(view.chunks_total));
+    const row = await this.newPurchase(actor, choice, archiveChunksWithMargin(view.chunks_total), purchaseId);
     const moved = await this.store.transitionTakingPlace(view.id, ['awaiting_purchase'], {
       state: 'buying',
       purchaseId: row.id,
@@ -1985,6 +2049,7 @@ export class ArchiveService {
     actor: OperatorActor,
     choice: ArchiveBuyChoice,
     chunksNeeded: number | null,
+    id: string,
   ): Promise<ArchivePurchaseRow> {
     const buy = await this.buyTerms();
     if (!buy.terms) throw new ArchiveRefusedError('purchase_refused', buy.problem ?? 'No stamp can be bought now.');
@@ -2010,7 +2075,7 @@ export class ArchiveService {
       throw new ArchiveRefusedError('purchase_refused', 'A stamp label is 64 characters at most.');
     }
     const row = await this.store.createPurchase({
-      id: randomUUID(),
+      id,
       depth: choice.depth,
       days: choice.days,
       amountPerChunkPlur: priced!,

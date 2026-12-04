@@ -198,8 +198,8 @@ export interface ChequebookLedger {
   /** What it lacks for its deposit, exactly, in PLUR, or null when it lacks nothing. */
   shortPlur: string | null;
   /**
-   * What it lacks rounded up to three decimals of xBZZ, in PLUR, or null: the amount the row says, and the one Fund
-   * all enters on the Balance tab, so a node funded with it is not short by a rounding.
+   * What it lacks rounded up to three decimals of xBZZ, in PLUR, or null: the amount the row says, and the one the
+   * funding wizard sends, so a node funded with it is not short by a rounding.
    */
   fundPlur: string | null;
   /** Whether it holds no xDAI to pay the gas, which a deposit and a withdrawal both cost. */
@@ -222,7 +222,7 @@ export interface ChequebookCheck {
   lineOf: ReadonlyMap<string, ChequebookLine>;
   /**
    * What each node's wallet holds after its move, by node id, in the order the page lists them: only the nodes whose
-   * chequebook moves, the ones Fund all may fund.
+   * chequebook moves, the ones the funding wizard may fund.
    */
   ledgerOf: ReadonlyMap<string, ChequebookLedger>;
   deposits: ChequebookTotal;
@@ -364,6 +364,11 @@ export function moveText(move: ChequebookMove | null): string {
 /** `1 chequebook`, `3 chequebooks`. */
 export function chequebookCount(count: number): string {
   return `${count} chequebook${count === 1 ? '' : 's'}`;
+}
+
+/** `1 chequebook move`, `3 chequebook moves`. */
+export function chequebookMoveCount(count: number): string {
+  return `${count} chequebook move${count === 1 ? '' : 's'}`;
 }
 
 /** `1 deposit`, `2 deposits`. */

@@ -911,6 +911,29 @@ own wallet.
 - **Timing**: the `POST` holds until the chequebook path is done, at most about 225 seconds: 15 to
   reach the node, 30 for the checks before sending, and 180 for Bee's answer.
 
+### Archive batch removals
+
+The admin takes an archive batch that has run out off the list from its Stamps tab, by the rules
+of the Remove on the Manager settings page
+([Archive batches](../docs/features/stages.md#archive-batches)).
+
+| Method | Path                                          | Answer                                                                                                                                                                                                   |
+| ------ | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DELETE | `/api/admin-funding/archive-batches/:batchId` | `{ batchId }`, `no-store`, once the batch is off the list. Takes `{ requestedBy }`, the admin user who asked: 1 to 64 letters, digits or `._-`. A `:batchId` that is not `0x` and 64 hex digits is a 404 |
+
+- **The batch is read from its node first**, and only one the node reports expired or gone, or
+  whose deployment is gone, is taken off. A batch with life left and one whose node did not answer
+  are 422 `stamp_refused` with the sentence of `archiveRemoveProblem`, and one that is no archive
+  batch is 422 `stamp_refused` with `ARCHIVE_UNKNOWN_REFUSAL`. A body that does not fit the
+  contract is 422 `stamp_refused` naming the field, before anything is read.
+- **No revision** is named: the removal takes the one the list is at. When another change moves
+  the list while the node is asked, the list and the node are read again, three times in all, and
+  then it is 422 `stamp_refused` (`ARCHIVE_REMOVE_BUSY_REFUSAL`).
+- **What changes** is the batch's row and the catalogue stamp record, pushed at once, which lists
+  the batch no more. Nothing is asked of the chain, and the batch stays on Swarm until it expires
+  there. The log names the admin user as `<user> (web2 admin)`. An adopt on the Manager settings
+  page brings the batch back.
+
 ## Engine control
 
 The media server of one deployment: what it is configured with, a restart, its logs, and a config

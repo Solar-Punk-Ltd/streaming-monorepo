@@ -13,9 +13,10 @@ import type {
  * `@streaming-monorepo/web2-admin-common` (`archive.ts`).
  *
  * - The buy dialog, `BuyStampDialog.tsx`, is one component for two places: the Stamps tab's "Buy archive stamp" and
- *   the archive panel's "Buy a new archive stamp". It takes {@link BuyStampDialogProps} and sends nothing itself: the
- *   caller's `onConfirm` does. On the Stamps tab that is a POST to `ARCHIVE_STAMP_PURCHASES_PATH`, in the archive
- *   panel a POST to `archiveConfirmPurchasePath(id)` for the archive it was opened for, each with the choice.
+ *   the archive panel's "Buy a new archive stamp". It takes {@link BuyStampDialogProps} and buys nothing itself: Start
+ *   Wizard starts a funding run with the stamp chosen, `docs/architecture/funding-runs.md`, whose wizard buys it. On
+ *   the Stamps tab the run's operation is the stamp's purchase, and the run holds nothing; in the archive panel it is
+ *   the confirm of the purchase that the archive it was opened for waits for, and the run holds that archive.
  * - The badge, `ArchiveBadge.tsx`, takes {@link ArchiveBadgeProps}. The stream list, the Archive page and the stream
  *   page show it.
  * - The provider, `ArchiveProvider.tsx`, offers {@link ArchiveContextValue} through `useArchive()` to every page, as
@@ -41,16 +42,21 @@ export interface BuyStampDialogProps {
    * Stamps tab, every depth of the capacity table is offered, starting on the shallowest.
    */
   chunkCount?: number;
-  /** True while the choice is being sent, when the dialog takes no second confirm. */
-  busy: boolean;
-  /**
-   * The API's sentence when it refused the choice, shown in the dialog, or null: `ARCHIVE_PURCHASES_NOT_OFFERED` for
-   * a manager that offers no purchases, the new cost when the price moved, what the wallet lacks.
-   */
-  refusal: string | null;
-  /** The user confirmed this choice, after the confirm step that names its cost. The caller sends it. */
-  onConfirm: (choice: ArchiveBuyChoice) => void;
+  /** The X at the top right, and Esc: the dialog has no Cancel of its own. Called too once Start Wizard opened a run. */
   onClose: () => void;
+  /**
+   * The catalogue node's id, which pays: the funding run funds it. Null while it is not known, when a wallet short of
+   * the stamp keeps Start Wizard off and is only said.
+   */
+  payerNodeId: string | null;
+  /**
+   * The archive the stamp is for, as the archive panel opens the dialog for the archive that waits to buy one: Start
+   * Wizard starts that archive's run, `archive_job`, which holds it, so a second Start Wizard for it opens that run.
+   * Left out, as on the Stamps tab, the run buys a stamp of its own, `archive_stamp`, and holds nothing. An API refusal
+   * of the purchase, such as `ARCHIVE_PURCHASES_NOT_OFFERED` or the new cost when the price moved, is said in the run's
+   * wizard.
+   */
+  jobId?: string;
 }
 
 /** The stream list's badge. It shows `ARCHIVE_BADGE_TEXT` for the state, and nothing for a stream with no archive. */
@@ -147,6 +153,7 @@ export type MockArchiveSeed = (typeof MOCK_ARCHIVE_SEEDS)[number];
  * - `buying`: `some`, and a purchase under way that turns usable.
  * - `left`: `some`, and a stamp left on a node that is the catalogue node no longer, which is topped up alone.
  * - `unoffered`: the purchase route answers as a manager that offers no purchases does.
+ * - `expired`: `some`, and a stamp that has run out, which the Stamps tab offers to remove from the manager's list.
  */
-export const MOCK_ARCHIVE_STAMPS_SEEDS = ['some', 'none', 'buying', 'left', 'unoffered'] as const;
+export const MOCK_ARCHIVE_STAMPS_SEEDS = ['some', 'none', 'buying', 'left', 'unoffered', 'expired'] as const;
 export type MockArchiveStampsSeed = (typeof MOCK_ARCHIVE_STAMPS_SEEDS)[number];

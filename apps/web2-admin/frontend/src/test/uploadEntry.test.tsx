@@ -175,7 +175,7 @@ describe('"Upload a video" on the Streams page', () => {
     const panel = await screen.findByRole('dialog', { name: 'Upload into “Workshop clip”' });
     expect(api.writes).toEqual(['POST /api/streams/upload', `POST /api/streams/${NEW_ID}/import`]);
 
-    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'close the dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Workshop clip/ })).toBeNull());
     await waitForPageHandedBack();
 
