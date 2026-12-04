@@ -2301,7 +2301,7 @@ this way.
 - **One job at a time.** An import takes the place an export and an archive
   take ([The one place](#the-one-place)), from its start until it is done, a
   user's pause included, because its file waits in the buffer.
-  `stream_imports` (migration 038) holds at most one row.
+  `stream_imports` (migration 040) holds at most one row.
 - **The buffer.** The file waits in `EXPORT_DIR/<import id>/upload`, with the
   segments of one quality beside it while that quality is cut and posted. An
   import keeps 10% of the disk free, as an export does. At boot, and with no
@@ -2522,6 +2522,7 @@ is harmless. `pnpm build` copies the folder into `dist`.
 | `030_batch_purchases.sql`               | `batch_purchases`, each batch bought on the Stamps tab, written before the manager is asked, one under way per node, and `catalogue_moves.cleared_thumbnails` ([Buying a new batch](#buying-a-new-batch)) |
 | `031_recording_checks.sql`              | the checks of the recordings, the streams each listed with their readings and verdicts, and `streams.recording_verdict` and `recording_checked_at` ([Lost recordings](#lost-recordings))                  |
 | `039_stream_links.sql`                  | `streams.links`, the other places a stream can be watched, a JSON array of `{ label, href }` that starts empty on every row                                                                               |
+| `040_stream_imports.sql`                | `streams.upload` and its check `streams_upload_no_stage`, and `stream_imports`, the one upload on the server, with its qualities, segments and dismissals ([Uploading a video](#uploading-a-video))       |
 | `041_chequebook_low_warning.sql`        | `stamp_auto_topup_settings.chequebook_warning_plur`, 1 xBZZ on a saved row, and the `chequebook_low` warning, which names a node by `node_id`, one per node ([Stamp auto top-up](#stamp-auto-top-up))     |
 
 ## Audit log

@@ -69,7 +69,7 @@ async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promis
 class NotApplied extends Error {}
 
 /**
- * The import's store in Postgres (migration 038): the one row of `stream_imports`, its qualities, its ledger and the
+ * The import's store in Postgres (migration 040): the one row of `stream_imports`, its qualities, its ledger and the
  * dismissals. `docs/architecture/vod-upload.md` is the design and `ImportStore` the port; every state move is one
  * conditional statement, so a user's action and the job's own move never both apply.
  */

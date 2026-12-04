@@ -16,7 +16,7 @@ An uploaded video is a stream of its own, an upload stream.
   from what any stream is created from: a title, a description, tags and a date. Its media type is
   video. The row is marked `upload` when it is inserted, and nothing changes the mark.
 - **No stage.** No stage broadcasts it, so it has no stage, its page shows no encoder details, and
-  it is never live. The check `streams_upload_no_stage` (migration 038) holds such a row to a draft,
+  it is never live. The check `streams_upload_no_stage` (migration 040) holds such a row to a draft,
   a publish under way or a recording, with no stage.
 - **Its life.** It is a draft from its creation. An import gives it its recording, and from then on
   it is published, edited, unpublished and deleted as any recorded stream is: a publish lists it as a
