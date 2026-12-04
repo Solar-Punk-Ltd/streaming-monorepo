@@ -106,7 +106,7 @@ export interface StreamRow {
    */
   test: boolean;
   /**
-   * True on an upload stream (migration 038), one created to hold an uploaded video: the insert sets it and nothing
+   * True on an upload stream (migration 040), one created to hold an uploaded video: the insert sets it and nothing
    * changes it. Such a row has no stage and is never live. Its owner is the brand key's address.
    */
   upload: boolean;

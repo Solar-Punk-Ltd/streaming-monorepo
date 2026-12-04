@@ -43,7 +43,7 @@ export interface StreamInsertData {
   stage_id: string | null;
   /** True for a test stream (migration 032). Written here alone: nothing else sets or clears the mark. */
   test?: boolean;
-  /** True for an upload stream (migration 038). Written here alone: nothing else sets or clears the mark. */
+  /** True for an upload stream (migration 040). Written here alone: nothing else sets or clears the mark. */
   upload?: boolean;
 }
 

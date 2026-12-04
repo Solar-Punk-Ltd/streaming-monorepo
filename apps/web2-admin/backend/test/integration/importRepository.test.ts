@@ -1,5 +1,5 @@
 /**
- * ImportRepository against the real database (migration 038): every method of the import's store, as the in-memory
+ * ImportRepository against the real database (migration 040): every method of the import's store, as the in-memory
  * store of the unit tests holds them. One import at a time, the place it shares with the export and the archive taken
  * under one lock, the stream given the import's owner with the insert, parts counted only at the offset held, moves
  * that apply only from the state they name, a quality's reset and a new stamp clearing what was done and keeping the
