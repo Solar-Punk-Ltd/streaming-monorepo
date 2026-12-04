@@ -122,8 +122,8 @@ function MoveLine({ move }: { move: ChequebookMove | null }) {
 
 /**
  * What the node's wallet holds after its chequebook's move, to three decimals with the exact amount on hover; or, when
- * it cannot pay for its deposit, what it lacks in red, rounded up; and no xDAI for the gas in red. Fund all, beside
- * Apply, enters what the node lacks for it on the Balance tab.
+ * it cannot pay for its deposit, what it lacks in red, rounded up; and no xDAI for the gas in red. Start Wizard, under
+ * the tables, opens the funding wizard, which sends the node what it lacks for it.
  */
 function WalletAfter({ ledger }: { ledger: ChequebookLedger | undefined }) {
   if (!ledger) return <Dash />;

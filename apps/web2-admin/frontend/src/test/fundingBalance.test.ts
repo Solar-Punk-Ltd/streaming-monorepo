@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   checkSend,
   fundAll,
-  fundFocus,
+  FUND_PRICE_MARGIN_PERCENT,
+  fundingOnly,
   fundNeeds,
+  fundWithMargin,
   GAS_XDAI,
   hasDrafts,
   nodeCaption,
@@ -13,8 +15,9 @@ import {
   txUrl,
   unconfirmedNodes,
   EXPLORER_TX_URL,
+  type FundNeed,
 } from '../components/funding/balance';
-import { draft, makeNode, makeView, WALLET } from './fundingFixtures';
+import { draft, makeNode, makeView, WALLET, xbzz } from './fundingFixtures';
 
 describe('the nodes, grouped', () => {
   it('puts the catalogue node in a group of its own on top, then each stage in the order the admin answers', () => {
@@ -187,7 +190,7 @@ describe('what Clear all would clear', () => {
   });
 });
 
-describe('what Fund all of the Stamps or the Chequebooks tab enters', () => {
+describe('what the funding wizard sends for the Stamps or the Chequebooks tab', () => {
   /** A tab's ledgers: one node short of 0.219 xBZZ, one with no xDAI, one lacking both, and one lacking nothing. */
   const ledgers = new Map([
     ['stage-1:bee', { fundPlur: '2190000000000000', noGas: false }],
@@ -250,14 +253,47 @@ describe('what Fund all of the Stamps or the Chequebooks tab enters', () => {
     expect(funded('', '')).toEqual(draft('0.01', '0.219'));
     expect(funded('.', '0.00000000000000001')).toEqual(draft('0.01', '0.219'));
   });
+});
 
-  it("focuses the first node's xBZZ field when it entered xBZZ for it, its xDAI field when the gas is all it lacks", () => {
-    expect(fundFocus(fundNeeds(ledgers))).toEqual({ nodeId: 'stage-1:bee', kind: 'xbzz' });
-    expect(fundFocus(new Map([['stage-2:360p', { fundPlur: null, noGas: true }]]))).toEqual({
-      nodeId: 'stage-2:360p',
-      kind: 'xdai',
-    });
-    expect(fundFocus(new Map())).toBeNull();
+describe('the price margin of a stamp operation', () => {
+  it('is 10% of the cost', () => {
+    expect(FUND_PRICE_MARGIN_PERCENT).toBe(10);
+  });
+
+  it('brings a short node to the cost plus 10% of it, rounded up to three decimals', () => {
+    // A 5.21838526464 xBZZ top-up on a node holding 5: 5.740223791104 less 5, rounded up.
+    expect(fundWithMargin(xbzz('5.21838526464'), xbzz('0.21838526464'))).toBe(xbzz('0.741'));
+    // 10% of the cost, not of the shortfall: a node 0.001 short of a 2 xBZZ cost is funded with 0.201.
+    expect(fundWithMargin(xbzz('2'), xbzz('0.001'))).toBe(xbzz('0.201'));
+    // A margin of a whole PLUR at least, rounded up like the rest.
+    expect(fundWithMargin('1', '1')).toBe(xbzz('0.001'));
+  });
+
+  it('asks for nothing from a node that holds the cost, even under the cost plus the margin', () => {
+    expect(fundWithMargin(xbzz('5'), null)).toBeNull();
+  });
+});
+
+describe('whether only funding keeps an operation from being asked for', () => {
+  const short: FundNeed = { fundPlur: xbzz('0.741'), noGas: false };
+  const noGas: FundNeed = { fundPlur: null, noGas: true };
+  const fine: FundNeed = { fundPlur: null, noGas: false };
+
+  it('is so when each problem is one of the ledgers says a node is short of xBZZ or holds no xDAI', () => {
+    const ledgers = new Map<string, FundNeed>([
+      ['a', short],
+      ['b', { fundPlur: xbzz('1'), noGas: true }],
+      ['c', fine],
+    ]);
+    expect(fundingOnly(['a is short', 'b is short', 'b has no xDAI'], ledgers)).toBe(true);
+    expect(fundingOnly(['b has no xDAI'], new Map([['b', noGas]]))).toBe(true);
+  });
+
+  it('is not so with any other problem, or with none', () => {
+    const ledgers = new Map([['a', short]]);
+    expect(fundingOnly(['The days are not a number.', 'a is short'], ledgers)).toBe(false);
+    expect(fundingOnly([], new Map([['c', fine]]))).toBe(false);
+    expect(fundingOnly(['Tick a batch to top it up.'], new Map())).toBe(false);
   });
 });
 

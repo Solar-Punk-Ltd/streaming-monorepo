@@ -132,6 +132,14 @@ function managerSays(purchase: BatchPurchase, over: Parameters<typeof purchaseSt
 }
 
 describe('BatchPurchaseService: a start', () => {
+  it('writes the purchase under the id it is given, as a funding run names it first', async () => {
+    const started = await service.start(TEST_OPERATOR, rung(), '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+
+    assert.equal(started.id, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    assert.ok(store.rows.get('0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f'), 'written under that id');
+    assert.equal(manager.requests[0]?.requestId, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+  });
+
   it('writes the purchase before it asks the manager, with the fields its row holds, priced at the price read now', async () => {
     const started = await service.start(TEST_OPERATOR, rung());
 
@@ -223,7 +231,7 @@ describe('BatchPurchaseService: a start', () => {
       ['a batch that still pays', rung(), stillPays, 'batch', /still pays/],
       ['a price that moved', rung({ costPlur: '1' }), null, 'price', new RegExp(`now costs ${costOf(22, 10)} PLUR`)],
       ['no price read', rung(), noPrice, 'price', /could not be read/],
-      ['a wallet short of the cost', rung(), shortWallet, 'insufficient_funds', /PLUR short/],
+      ['a wallet short of the cost', rung(), shortWallet, 'insufficient_funds', /xBZZ short of the batch's cost/],
       ['a mutable catalogue batch', catalogue({ immutable: false }), null, 'batch', /immutable/],
       ['a shallow catalogue batch', catalogue({ depth: 17, costPlur: costOf(17, 30) }), null, 'batch', /18 to 40/],
       ['a deep rung batch', rung({ depth: 41 }), null, 'batch', /17 to 40/],

@@ -625,6 +625,21 @@ export function StreamDetailsPage() {
                   </Typography>
                 )}
               </Field>
+              {stream.links.length ? (
+                <Field label="Links">
+                  <Stack spacing={0.25}>
+                    {/* By place: two links can be the same, and the list is only read. */}
+                    {stream.links.map((link, index) => (
+                      <Typography key={index} variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+                        {link.label}:{' '}
+                        <Link href={link.href} target="_blank" rel="noreferrer">
+                          {link.href}
+                        </Link>
+                      </Typography>
+                    ))}
+                  </Stack>
+                </Field>
+              ) : null}
               {/*
                 The Grid before MUI 7 sat here with its item padding, and the
                 Stack's margin reset cancelled the negative margins that

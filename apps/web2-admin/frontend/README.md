@@ -47,9 +47,10 @@ From this package, `pnpm mock-api` does the same. Sign in as `admin` with the pa
 | `MOCK_EXPORT`          | `running`                | the export seeded at start, as [below](#the-mock-export): `running`, `paused`, `done`, `outdated` or `off`                                           |
 | `MOCK_IMPORT`          | `off`                    | the upload seeded at start, as [below](#the-mock-upload): `off`, `receiving`, `stalled`, `processing`, `paused_file`, `paused_batch` or `done`       |
 | `MOCK_IMPORT_PART_MS`  | `300`                    | how long the mock takes over each part of an uploaded file, so its progress can be seen moving                                                       |
-| `MOCK_ARCHIVE_STAMPS`  | `some`                   | the archive stamps, as [below](#the-mock-funding): `some`, `none`, `buying`, `left` or `unoffered`                                                   |
+| `MOCK_ARCHIVE_STAMPS`  | `some`                   | the archive stamps, as [below](#the-mock-funding): `some`, `none`, `buying`, `left`, `unoffered` or `expired`                                        |
 | `MOCK_BATCH_PURCHASES` | `fresh`                  | Buy new on the Stamps tab, as [below](#the-mock-funding): `fresh`, `stages`, `failed`, `failed_ran_out`, `catalogue`, `catalogue_off` or `unoffered` |
 | `MOCK_RECORDING_CHECK` | `none`                   | the latest check of the recordings, as [below](#the-mock-recording-check): `none`, `running`, `done` or `stopped`                                    |
+| `MOCK_FUNDING_RUNS`    | `none`                   | the funding runs seeded at start, as [below](#the-mock-funding-runs): `none`, a step such as `needs` or `slow`, `done`, `failed`, `ended` or `full`  |
 | `MOCK_DEFAULT_THEME`   | `swarm`                  | the host's default look `GET /api/config` answers. The mock checks no name. Set `web3privacy` to see a host's default at work                        |
 | `VIEWER_BASE_URL`      | `http://localhost:10074` | the "open player catalogue" link. It must be a viewer built for this catalogue                                                                       |
 
@@ -106,13 +107,15 @@ as the API works them out, names an open one in `openBulkId`, `openStampBulkId` 
   19 purchase, "Summer", waiting to be usable, which turns into a stamp 10 seconds after the mock
   starts. `left` adds "Old node", left on the mock stage's uploader, a node that is the catalogue
   node no longer, topped up only. `unoffered` answers every purchase as a manager that offers no
-  purchases does. A purchase from the buy dialog is checked as the API checks it, the cost it names
-  priced again, so a cost that differs is refused as a moved price. It is being bought for 5
+  purchases does. `expired` adds "Winter", depth 20, which ran out 3 days ago: its row has the
+  trash button. The mock removes a stamp that has run out, as the manager does, and refuses one
+  with time left in the manager's sentence. A purchase from the funding wizard is checked as the
+  API checks it, the cost it names priced again, so a cost that differs is refused as a moved price. It is being bought for 5
   seconds, waits to be usable for 10 more, then is a stamp, its cost taken from the catalogue
   node's wallet. `MOCK_FUNDING=refuse` fails every purchase.
 - **Buy new.** Every node but a gateway carries the manager's recommendation, the depth and kind of
   its batch. The 720p rung's batch has run out, and its wallet holds no xDAI, so its dialog says so
-  and offers Fund it; a 480p rung has no batch at all. A purchase is checked as the API checks it,
+  and offers Start Wizard; a 480p rung has no batch at all. A purchase is checked as the API checks it,
   its cost priced again, and is being bought for 5 seconds, then waits for the network for 12. A
   rung's batch is then set on its node and the mock stage's uploader restarted in 4 seconds, or,
   while "Live now" is live on the stage, it waits for Restart now. A catalogue purchase moves the
@@ -139,6 +142,37 @@ With `MOCK_FUNDING=refuse`, every transfer fails at the relay with no block and 
 anyway six seconds later, and every stamp and chequebook operation is refused. With
 `MOCK_FUNDING=lost`, every operation is first not known, as when the manager loses the chain's
 answer, then sent three seconds later and confirmed.
+
+#### The mock funding runs
+
+Unless `MOCK_FUNDING` is `off`, the mock keeps the funding runs as the API does
+([funding-runs.md](../../../docs/architecture/funding-runs.md)), under `/api/funding/runs`. At most
+five are open, a sixth start is refused with `limit`, and a start on a batch, a chequebook, a Buy new
+row or an archive that an open run holds answers `in_run` with that run's id. Each read works out
+where each run stands from its send, the nodes' balances against their targets and its operation's
+record. A run's send goes out as the Balance tab's does, behind the user's password, and lands on
+the nodes once confirmed, six seconds later, which takes the run to Run. Its operation is asked as
+its own tab asks it, with that tab's refusals, so a run and the tabs take turns at the brand wallet
+and the manager. Cancel, End run and Dismiss answer the runs as they then stand.
+
+`MOCK_FUNDING_RUNS` decides the runs seeded at start. Each but `full` is a 30-day top-up of one
+batch, which another user started:
+
+- `none`, unset: no run.
+- `needs`: the immutable batch of the stage's own Bee node, whose node lacks xBZZ: at What's needed.
+- `sending`: the same, its send on its way for a minute after the start.
+- `arriving`: the same, its send settled and shown on the node 45 seconds after the start.
+- `slow`: the same, its send settled three minutes before the start and never shown, so Send what is
+  still missing is offered.
+- `confirm`: the catalogue batch, whose node holds what it costs: at its confirm.
+- `running`: the same, its top-up asked for and sent a minute after the start, then confirmed.
+- `waiting`: the run of `needs`, while a send from the Balance tab holds the brand wallet for two
+  minutes after the start.
+- `done`, `failed`: the catalogue batch's run, finished, its top-up confirmed or refused by the node.
+- `ended`: the run of `needs`, ended by that user after its send, which stays on the node.
+- `full`: five open runs, so a start is refused: the run of `needs`; the catalogue batch's, which
+  the seeded user started; chequebook moves of the 360p rung to 2 xBZZ; Buy new on the 480p rung;
+  and an archive stamp.
 
 #### The mock recording check
 
@@ -175,8 +209,8 @@ export: it measures for 6 seconds, copies for 60 and verifies for 8, and a new s
 seconds and is usable 6 seconds later. The archive panel offers the catalogue node's archive stamps:
 "Archive 2026", depth 22, with room; "Short talks", depth 20, nearly full and under the 30-day
 warning; and "Old archive", expired, which is not offered. A new stamp is priced at the funding
-mock's price of postage, from a catalogue node wallet of 10 xBZZ, and a confirm at another cost is
-refused as `price_moved`, with the cost now. The panel reads the catalogue node's chequebook at 2
+mock's price of postage, from a catalogue node wallet of 10 xBZZ, and the funding wizard's confirm at
+another cost is refused as `price_moved`, with the cost now. The panel reads the catalogue node's chequebook at 2
 xBZZ, or at the archive's own reading while one exists (0.4 xBZZ with `MOCK_ARCHIVE=paused_funds`).
 Its answer lists 1080p of "Ended days ago" on "Short talks" as well as on "Archive 2026", the further
 copy the Archive page lists too, so the panel's copy mode shows a stream with copies on two stamps.
@@ -245,8 +279,8 @@ nothing until it is done: set `MOCK_EXPORT=off` to start one at once.
 The router is a `HashRouter`, so every route starts with `#/`.
 
 Every page after sign-in has the same header, and it stays at the top while the page scrolls: the
-console's name, which leads to the streams, the indicators of the export and the archive on the
-server, the build line, and the user menu.
+console's name, which leads to the streams, the indicators of the export, the archive and the
+[funding runs](#funding-runs) on the server, the build line, and the user menu.
 
 ### Sign in, `#/login`
 
@@ -321,6 +355,10 @@ so there is no un-archive.
 
 - Stream Name (up to 100 characters), Description (up to 500), Tags (Enter or Add, at most 10 of up
   to 20 characters), and a thumbnail of up to 5 MB with a preview.
+- Links are the other places the stream can be watched: up to 4 rows of a label and an address that
+  starts with `https://`, with shortcuts that add a row labelled "X", "YouTube" or "Twitch". The viewer sets them side by side in
+  one row, so a label is best kept to the site's name. A row left blank is not
+  saved. The viewer shows them under the stream, and the stream page lists them.
 - Scheduled Start Time takes any day and time, past ones included. It is only shown to viewers and
   starts nothing. It is locked once the stream has gone live.
 - Stage lists the stages that are not retired and are supported, and preselects the only one on a
@@ -468,9 +506,12 @@ once the manager's admin link points at this admin.
 
 ### Funding, `#/funding`
 
-Four tabs. Each keeps what is ticked and typed in it while the page stays open, and reads the
+Five tabs. Each keeps what is ticked and typed in it while the page stays open, and reads the
 view again when it is shown. Without the manager's funding settings, the page says funding is not
 set up. What the API does behind each tab is in the backend's [Funding](../backend/README.md#funding).
+
+Each use of the funding wizard is a funding run on the admin server, which every signed-in user
+sees in the header and can continue: [Funding runs](#funding-runs).
 
 **Balance** sends xDAI and xBZZ from the brand wallet to the nodes' wallets.
 
@@ -490,9 +531,11 @@ set up. What the API does behind each tab is in the backend's [Funding](../backe
   free again once the API says every transfer is `settled`, and the page keeps reading while any
   is `watched`.
 - Amounts are exact both ways, as wei (18 decimals) and PLUR (16).
+- The funding wizard of the Stamps and Chequebooks tabs sends from the brand wallet on its own and
+  leaves these amounts as they are.
 
 **Stamps** tops up or dilutes the batches the nodes upload with. Each node pays from its own
-wallet, so there is no password, only a confirm dialog.
+wallet, so the operation asks no password, only a confirm step in the funding wizard.
 
 - A row per batch, the catalogue's on top, then the archive stamps, then each stage's: a tick box,
   the batch's short id with Copy and an Immutable chip, the node's card, its depth, time left and
@@ -508,12 +551,23 @@ wallet, so there is no password, only a confirm dialog.
   for the catalogue, to 40, each with what it holds before its fullest bucket fills, Swarm's
   effective volume as the archive stamp's dialog shows it, with its chunks as the title, and what it
   costs. Under them the picked depth's life at today's price, the node's wallet, and what it is
-  short of, with Fund it, which opens Balance with that entered. A rung's batch is mutable or immutable; the catalogue's is immutable. A confirm
-  step names the batch, the exact cost and what follows, and there is no password: the node pays. A
-  refusal shows in the dialog, and the view is read again; the dialog's offer is built from that
+  short of in xBZZ, rounded up to three decimals as the funding wizard rounds (the common
+  `stampWalletProblem`).
+  A rung's batch is mutable or immutable; the catalogue's is immutable. The dialog's one button,
+  Start Wizard, is on while every check passes or the wallet is all that keeps the batch from being
+  bought. It starts a funding run named for the dialog, which holds the row
+  (`components/funding/fundingRunStart.ts`), and closes the dialog once the run's wizard is open. On
+  a row an open run buys for, it opens that run's wizard instead, and a refused start, such as all
+  five places being in use, is said in the dialog, which stays open. The run sends the batch's cost
+  plus 10% of it, less what the wallet holds, when the node is short, and otherwise starts at Run.
+  There it buys the batch as chosen (`RunOperation` in
+  `components/funding/RunOperations.tsx`): a confirm step, priced again, that names the batch, the exact
+  cost and what follows, with no password, since the node pays; then the purchase's lines, and Done.
+  A refusal shows in the wizard, and the view is read again; the wizard's offer is built from that
   reading, so a moved price is quoted anew and a batch that changed on the row is named as it is
-  now. Once the row offers no purchase, the dialog closes and the tab says why. The catalogue's row
-  says the move is switched off instead, while it is.
+  now. Once the row offers no purchase, the wizard says so and buys nothing. While the dialog is
+  open, a reading in which its row offers no purchase closes it, and the tab says why. The
+  catalogue's row says the move is switched off instead, while it is.
 - Under a node's row comes its latest purchase: what was bought, where it stands, and for a rung a
   line per stage whose uploader takes the batch, in the common `BATCH_PURCHASE_APPLY_TEXT`. Restart
   now, on a stage that waits for a broadcast, asks first with `BATCH_PURCHASE_RESTART_CONFIRM`. Check
@@ -535,16 +589,34 @@ wallet, so there is no password, only a confirm dialog.
   admin does not top it up or dilute it. One whose node the manager did not name says its node's
   wallet could not be read. With no stamp, the group says "No archive stamps yet." With no
   catalogue node designated, the group comes first.
+- **The trash button** stands at the end of the row of a stamp that has run out: read expired or
+  gone, or with its time left gone by since the reading. It opens a confirm, "Remove the archive
+  stamp?", which says the stamp leaves the manager's list and the tab, the recordings archived only
+  on it show as expired, and nothing changes on Swarm or on the chain, so adopting the batch again
+  in the manager brings it back. Remove sends `DELETE /api/archive/stamps/:batchId`. Once it is
+  done the confirm closes, a notice says so, and the tab reads the stamps again. Until a read lists
+  the stamp no more, as the manager's record takes a moment to arrive, the tab leaves it out all
+  the same. A refusal keeps the confirm open and says why in the manager's sentence
+  (`components/funding/ArchiveStamps.tsx`, `useArchiveStampRemoval`).
 - **Buy archive stamp**, under the group, opens the buy dialog
-  (`components/archive/BuyStampDialog.tsx`, which the archive panel shares): a row per depth from
-  17 to 41, each with what it holds and costs for the days typed, 30 by default and 2 at least, an
-  optional label, the catalogue node's wallet, and a confirm step with the exact cost. The choice
-  goes to `POST /api/archive/stamp-purchases` with its depth, days, label and that cost. There is no
-  password: the node pays. A purchase still running is listed under the group as being bought, then
-  waiting to be usable, read again every 10 seconds, and the batches are read again once it is
-  done. When no stamp can be priced the button says why. The dialog shows the API's refusal, such as
-  a manager that offers no purchases, or the new cost when the price moved. After a refusal the
-  stamps are read again, so the dialog, still open, prices the stamp at the new terms, and the next
+  (`components/archive/BuyStampDialog.tsx`, which the archive panel shares): the days on the tab's
+  own picker, a slider, presets and a field, 30 by default and 2 at least, a row per depth from 17
+  to 41, each with what it holds and costs for those days, an optional label, and the catalogue
+  node's wallet. It and Buy new's dialog are one form, `components/funding/StampBuyForm.tsx`: the
+  days, the depth rows, the paying node's wallet, why the stamp cannot be bought, and Start Wizard,
+  with what differs between the two as settings. A catalogue node short of the stamp's cost is told
+  in xBZZ. Start Wizard is on while every check passes or the wallet is all that keeps the stamp
+  from being bought; it starts a funding run, "Buy an archive stamp", which holds nothing here, and
+  closes the dialog once the run's wizard is open, or says a refused start in the dialog. The run
+  sends the stamp's cost plus 10% of it, less what the wallet holds, when the node is short, and
+  otherwise starts at Run. There it buys the stamp as chosen: a confirm step with the exact cost,
+  priced again at the terms read then, then the purchase's line until it is usable or failed, and
+  Done. The choice goes to `POST /api/archive/stamp-purchases` with its depth, days, label and that
+  cost. There is no password: the node pays. A purchase still running is listed under the group as
+  being bought, then waiting to be usable, read again every 10 seconds, and the batches are read
+  again once it is done. When no stamp can be priced the button says why. The wizard shows the API's
+  refusal, such as a manager that offers no purchases, or the new cost when the price moved. After a
+  refusal the stamps are read again, so the wizard prices the stamp at the new terms, and the next
   confirm sends the new cost.
 - **Auto top-up** is a switch under the batch of every row that has a tick box for Top up, and of
   every marked row, so a batch that cannot be topped up any more can be unmarked. It marks or
@@ -562,14 +634,38 @@ wallet, so there is no password, only a confirm dialog.
   Each ticked row shows its time left after, its cost in xBZZ, and its node's xBZZ after. Dilute
   takes 1 or 2 steps, and each row shows its new depth and time left after.
 - A row shows in red what its node lacks, and a dilution that would leave its batch under 7 days or
-  take it past depth 40 is refused there. Fund all opens Balance with every short node ticked and
-  the amount it lacks filled in.
-- The dialog reads the view again and lists each batch with its days and cost, or its new depth.
-  Each top-up carries the price the page quoted, and the API refuses it if postage costs more by
-  then, so a top-up never costs more than the dialog said.
+  take it past depth 40 is refused there. The funding wizard sends each short node the xBZZ to bring
+  it to its operations' cost plus 10% of that cost (`FUND_PRICE_MARGIN_PERCENT` in
+  `components/funding/balance.ts`, `stampFundNeeds` in `stamps.ts`), rounded up to three decimals,
+  and 0.01 xDAI to one with none.
+- Start Wizard, under the tables, starts a funding run for the operation, such as "Top up 3
+  batches", with the ticked batches and what each node needs (`stampRunStart` in
+  `components/funding/fundingRunStart.ts`, `docs/architecture/funding-runs.md`), as every funding
+  operation does: Buy new and Buy an archive stamp, and the archive panel's new stamp, too. It is on
+  while nothing stands in the way, or only a node short of xBZZ or holding no xDAI; any other
+  problem turns it off, as does a start on its way. A bulk of its kind still on its way, which the
+  tab follows above the tables, leaves it on: a run started then waits for its turn at Run. A ticked
+  batch that an open run holds opens that run's wizard instead, and a refused start, such as all
+  five places being in use, is said in the bar. A run that starts takes the ticks, and the tab reads
+  its view again each time a run moves on. The run's wizard opens over the page
+  (`components/funding/FundingRunWizard.tsx`, [Funding runs](#funding-runs)).
+  It draws the run as the admin reads it: what each node needs and whether the brand wallet holds
+  it, Send behind the password, Arrival until the admin reads each node holding its target, and then
+  the operation in the same modal (`RunOperation` in `components/funding/RunOperations.tsx`): its
+  confirm step, read again at today's price, its progress (`StampProgress`), and Done with each
+  transaction's link. With nothing to fund the run starts at Run, and What's needed, Send and
+  Arrival read "Not needed". While another stamp operation is on its way, the run waits its turn at
+  Run and says so. A node short again at that price takes the run back to What's needed with only
+  the difference. While a step is under way it shows a spinner, and a line says what is happening.
+  The X at the wizard's top right and Esc close it at any moment, and a click beside it leaves it
+  open. Closing it stops nothing: the run stays in the header's list.
+- The confirm step reads the view again and lists each batch with its days and cost, or its new
+  depth. Each top-up carries the price the page quoted, and the API refuses it if postage costs more
+  by then, so a top-up never costs more than the confirm step said.
 
 **Chequebooks** brings the chequebooks of the catalogue node and the stages' nodes to a target
-balance. Each node pays from its own wallet, so there is no password, only a confirm dialog.
+balance. Each node pays from its own wallet, so the moves ask no password, only a confirm step in
+the funding wizard.
 
 - A row per chequebook, the catalogue node's first, since it pays its peers for every recording it
   copies onto an archive stamp, then each stage's under its name: a tick box, the node's card, the
@@ -577,8 +673,13 @@ balance. Each node pays from its own wallet, so there is no password, only a con
   xDAI. A gateway's is shown read-only.
 - The target is in xBZZ, at least 1. Each ticked row then shows its move: a deposit from the node's
   wallet when it is under the target, a withdrawal into the node's wallet when it is over, or no
-  change. Fund all works as on the Stamps tab.
-- The dialog lists each move with every digit, and says each move is worked out again from the
+  change. Start Wizard starts a funding run as on the Stamps tab (`chequebookRunStart`), with the
+  target and every ticked chequebook, named for the moves by their count, such as "Apply 2
+  chequebook moves", a chequebook at the target not counted. The run sends exactly what a deposit
+  lacks, with no margin (`fundNeeds` in `components/funding/balance.ts`), and its wizard runs the
+  moves in `RunOperation`: their confirm step, then `ChequebookProgress`. While other chequebook
+  moves are on their way, the run waits its turn at Run and says so.
+- The confirm step lists each move with every digit, and says each move is worked out again from the
   balance read when it is sent and never moves more than listed. A busy node keeps paying its
   peers, so its balance lands near the target, not on it.
 - The page follows each move through Sent, Mined and Confirmed. A move is confirmed once its block
@@ -616,6 +717,43 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
   is rounded half up to two decimals, as the notices write them (the common
   `AUTO_TOPUP_AMOUNT_PLACES`), and one above zero that rounds to nothing reads `<0.01`. The
   numbers' fields keep the exact amounts typed.
+
+**History** lists every funding action taken through the admin, by a user or by Auto top-up
+(`docs/architecture/funding-history.md`). It reads `GET /api/funding/history` a page at a time
+(`components/funding/HistoryTab.tsx`), the newest first.
+
+- A line per action, in the columns Date, Action, Target, Amount, Executing user, Result and
+  Transaction, each cell on one line, so a narrow screen scrolls the table. The lines scroll in the
+  table's own frame (`TableContainer`), as tall as the screen leaves below the page's tabs and
+  320 px at least, under the column names, which stay at its top (`stickyHeader`). The target is the node
+  and, centred under it, the stamp's batch id or a send's wallet in short, which a click copies
+  whole with a snackbar to say so (`clipboard.ts`); a chequebook move names its node alone. Amounts
+  are rounded to two decimals, `<0.01` for under a hundredth, with the exact amount on hover. The
+  result is one word: Success, Pending, Failure or Unknown. A line with a transaction links to it on
+  the block explorer the Balance tab links to; one without shows no link.
+- Each column but Transaction sorts by its name (`sortHistoryLines` in `history.ts`). Date reads
+  the history again in its order, the newest or the oldest first; another column sorts the lines
+  read so far, and a line above the table says so while more are left to read.
+- Details, a column that stays in view at the table's right edge (`position: sticky`), opens a modal
+  (`components/ModalDialog.tsx`) with the line in full, why a failed one failed, and what its kind
+  adds: a send's address, state and block; a purchase's terms and its steps; a top-up's days, a
+  dilution's depths and a chequebook move's target balance; the numbers a settings save changed,
+  before and after; the stamps a mark was put on or taken off; a job paused or resumed; how Run jobs
+  now went; a notice's channel, title, text and tries; a test notice's channel. Its For debugging
+  part holds the line's id, its node's id, its moment in UTC and the line whole as JSON, with Copy as
+  JSON; it is open from the start for a line that failed or whose result is unknown. The addresses,
+  batch ids and transaction hash in the modal copy too.
+- Filters: an icon in front of each column's name but Amount's opens its filter in a popover, and
+  is filled while the filter is on. Date takes From and To as whole days in the browser's time zone;
+  Action's groups and Result's results are boxes to tick, none meaning all; Target, Executing user
+  and Transaction take a text the backend searches for, asked for once the typing has stopped for
+  a second. Clear empties one column's filter. A change reads the first page again, with the query the
+  common `fundingHistorySearch` writes (the filters are `HistoryFilters` in `history.ts`); To before
+  From reads nothing and says so in the table, whose headers stay.
+- Pages: the page after the last one is read with its `nextCursor` as the end of the list comes
+  within 400 px of the bottom of the table's frame, watched by an `IntersectionObserver` rooted on
+  the frame; a page that could not be read says so with Retry, and No more lines ends the list.
+- When the history cannot be read, the tab says why with Retry.
 
 ### Notifications, `#/notifications`
 
@@ -657,6 +795,14 @@ Who can sign in. An admin adds and removes users and signs anyone out. Everyone 
 Everyone can change their own password. `#/account` redirects here.
 
 ## How the console behaves
+
+### Modals
+
+Every modal is drawn by `components/ModalDialog.tsx`: an X at its top right closes it, as Esc does,
+and a click beside it never does. While a modal works, buying, sending or saving, its X is off and
+Esc does nothing. The X is a modal's one way out: no modal has a Close or a Cancel button, and a
+question such as "Cancel the export?" shows only the button that does it. Back, in a modal with
+steps, goes to the step before.
 
 ### Downloading a recording
 
@@ -739,9 +885,16 @@ and every signed-in user sees it
   The panel's title links to the stream's page with ↗, which closes the panel.
 - **A new stamp.** Once the recording is measured, the panel shows the stamp it proposes, its depth,
   days and cost, and what the catalogue node's wallet lacks, with Choose the stamp, which opens the
-  buy dialog. The dialog's confirm goes to the archive, which buys the stamp, waits until it is
-  usable, then copies onto it. A cost that moved since the dialog priced the stamp is refused, and
-  the dialog says the cost now.
+  buy dialog (`ArchiveJobBuyDialog` in `components/archive/ArchiveJobBuyRun.tsx`), with the catalogue
+  node read from the funding view. Its Start Wizard starts that archive's funding run, which holds
+  the archive, or opens the open run that holds it, and closes the dialog once the run's wizard is
+  open. The run funds a short catalogue node, and its wizard then confirms the stamp: a confirm step
+  priced afresh from the archive's proposal, read again as it opens, whose confirm goes to the
+  archive that dialog was opened for (`confirmPurchase`), which buys the stamp, waits until it is
+  usable, then copies onto it. The wizard follows the purchase until the stamp is usable or the
+  purchase failed. A cost that moved since the wizard priced the stamp is refused, and the wizard
+  says the cost now. Once that archive no longer waits for a stamp, the wizard says so and confirms
+  nothing.
 - **The indicators.** The export's and the archive's sit side by side in the header, which stays at
   the top of every page, the one that holds the place first, so a paused archive shows after a
   running export. The archive's shows its stream, its qualities and where it stands, with a thin
@@ -799,6 +952,47 @@ export and the archive, and every signed-in user sees it (`docs/architecture/vod
   it has waited for a part once one is late, and once done, a close button for each user.
 
 The console reads the import every two seconds while one runs, and every ten seconds otherwise.
+
+### Funding runs
+
+Each use of the funding wizard is a run on the admin server, at most five open at once for the
+whole admin, which every signed-in user sees and can continue
+([funding-runs.md](../../../docs/architecture/funding-runs.md)). `components/funding/FundingRunsProvider.tsx`
+reads the runs and offers them and their steps to every page through `useFundingRuns()`
+(`components/funding/fundingRunSeams.ts`), and draws the list and the wizard of the run that is
+open over whichever page is shown.
+
+- **The indicator.** While there is a run, it shows in the header of every page for every
+  signed-in user, after the export's, the archive's and the upload's: how many runs there are, and where they
+  stand, one run in its own words and several by how many wait for a person, have failed, are under
+  way and are done. It turns orange while a run waits for a person, at What's needed or at its
+  confirm with its turn free, or at a slow arrival, and when a run has failed. It turns green when
+  every run is done, and takes the look's accent otherwise. On a screen narrower than a tablet it
+  is its icon with the count. Clicking it opens the list.
+- **The list.** How many of the five places are in use, as "3 of 5 places in use. A finished run
+  holds none.", then the open runs, oldest first, and the finished ones nobody dismissed. Each line shows the run's title, who started it and where it
+  stands (`components/funding/fundingRunText.ts`): "Waits for a send to 2 nodes", "Waits for
+  another send from the brand wallet", "Sending to 2 nodes", "Waits for the funds to arrive on 1
+  node", "The funds are slow to arrive on 1 node", "Waits for its confirm", "Waits for another
+  stamp operation" (or for other chequebook moves, or another archive stamp's purchase), "Under
+  way", "Done", or "Failed" with the reason. A line opens its run's wizard in place of the list. A
+  finished run's line has Dismiss, which takes it off the list for everyone. Dismiss all, on the
+  line that says how many places are in use, dismisses every finished run, one after the other.
+- **Starting a run.** Start Wizard starts a run with what was chosen and opens its wizard. On a
+  batch, a chequebook, a Buy new row or an archive that an open run holds, it opens that run's
+  wizard instead. While five runs are open it starts none and says "All five funding runs are in
+  use. Wait for one to finish, then start the wizard again."
+- **The wizard.** Closing it stops nothing: the run stays in the list, and anyone opens it again
+  there. The arrow at its top left closes it and opens the list. A run that left the list,
+  cancelled or dismissed by another user, closes its wizard. Each step goes to the admin, and the
+  run as the admin answers it takes the place of the one shown. A step refused reads the runs again
+  and says why; Send says a wrong password as the Balance tab does. Cancel run and End run ask
+  first, "Cancel this run?" and "End this run?".
+
+The console reads the runs every five seconds while a run's wizard is open, and every ten seconds
+otherwise, in the background, so an open console still signs out when idle. A read that finds a
+run at another step, or a run fewer, grows the context's `changes`, by which a tab that shows what
+a run changes reads its own view again.
 
 ### The OBS panel
 

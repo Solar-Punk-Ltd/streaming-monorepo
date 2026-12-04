@@ -79,6 +79,8 @@ How it works:
 - [docs/architecture/overview.md](docs/architecture/overview.md): the parts, how a stream travels, the ports, and what must never be public.
 - [docs/architecture/stages.md](docs/architecture/stages.md): how the admin learns every stage from the manager, the tokens and keys, and the catalogue batch.
 - [docs/architecture/funding.md](docs/architecture/funding.md): how a brand funds its nodes, stamps and chequebooks from the admin.
+- [docs/architecture/funding-history.md](docs/architecture/funding-history.md): the Funding page's History tab, and where each of its lines is read from.
+- [docs/architecture/funding-runs.md](docs/architecture/funding-runs.md): the funding wizard as a run on the admin server, which every user finds in the header.
 - [docs/architecture/notifications.md](docs/architecture/notifications.md): how the admin sends its notices by email, Slack and Telegram.
 - [docs/architecture/vod-upload.md](docs/architecture/vod-upload.md): how an uploaded video becomes a recording on Swarm.
 - [docs/architecture/](docs/architecture/): the admin's own design pages.

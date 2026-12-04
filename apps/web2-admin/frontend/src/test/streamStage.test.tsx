@@ -261,7 +261,7 @@ describe('the stream form stage picker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update Stream' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Save with Main stage?');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'close the dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitForPageHandedBack();
     expect(sent).toHaveLength(0);

@@ -1,0 +1,697 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  FUNDING_HISTORY_KIND_NAMES,
+  fundingHistorySearch,
+  type FundingHistoryKind,
+  type FundingHistoryView,
+} from '@streaming-monorepo/web2-admin-common';
+
+import { EXPLORER_TX_URL } from '../components/funding/balance';
+import { historyFrom, historyTo } from '../components/funding/history';
+import { HistoryTab } from '../components/funding/HistoryTab';
+import { formatDateTime } from '../dateUtil';
+import { shortHex } from '../format';
+import { FundingPage } from '../pages/FundingPage';
+import { makeView } from './fundingFixtures';
+import {
+  BATCH_OLD,
+  HISTORY_LINES,
+  historyLine,
+  makeHistoryView,
+  NODE_ADDRESS,
+  TX_SEND,
+} from './fundingHistoryFixtures';
+import { jsonError, jsonOk, mockFetch, renderWithProviders, waitForPageHandedBack } from './helpers';
+
+const HISTORY = '/api/funding/history';
+
+/**
+ * jsdom has no IntersectionObserver. This one keeps what it is told to watch and calls back only when a test scrolls
+ * the end of the list into view, so each further page is read when the test says.
+ */
+class FakeIntersectionObserver {
+  static all: FakeIntersectionObserver[] = [];
+  readonly watched = new Set<Element>();
+
+  constructor(
+    readonly callback: IntersectionObserverCallback,
+    readonly options: IntersectionObserverInit = {},
+  ) {
+    FakeIntersectionObserver.all.push(this);
+  }
+
+  observe(target: Element) {
+    this.watched.add(target);
+  }
+
+  unobserve(target: Element) {
+    this.watched.delete(target);
+  }
+
+  disconnect() {
+    this.watched.clear();
+  }
+
+  takeRecords(): IntersectionObserverEntry[] {
+    return [];
+  }
+}
+
+/** The end of the list scrolled into view: each observer still watching something hears of it. */
+function scrollToEnd() {
+  act(() => {
+    for (const observer of FakeIntersectionObserver.all) {
+      if (observer.watched.size === 0) continue;
+      const entries = [...observer.watched].map(
+        (target) => ({ isIntersecting: true, target }) as unknown as IntersectionObserverEntry,
+      );
+      observer.callback(entries, observer as unknown as IntersectionObserver);
+    }
+  });
+}
+
+beforeEach(() => {
+  FakeIntersectionObserver.all = [];
+  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
+});
+
+afterEach(() => {
+  // `restoreMocks` does not undo defineProperty on navigator.
+  Reflect.deleteProperty(navigator as object, 'clipboard');
+});
+
+/** A clipboard that takes every text it is given, which jsdom does not have. */
+function stubClipboard() {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  return writeText;
+}
+
+/**
+ * The history route, answering each request with what `answer` gives for its whole URL, query string and all. The
+ * answer is read from the call the mock recorded, which is the request being answered.
+ */
+function serve(answer: (url: string) => FundingHistoryView | Response) {
+  const fetchMock = mockFetch([
+    { path: '/api/funding', respond: () => jsonOk(makeView()) },
+    {
+      path: HISTORY,
+      respond: () => {
+        const answered = answer(String(fetchMock.mock.calls.at(-1)?.[0]));
+        return 'ok' in answered ? answered : jsonOk(answered);
+      },
+    },
+  ]);
+  return fetchMock;
+}
+
+/** The history URLs the tab asked for, in order. */
+const asked = (fetchMock: ReturnType<typeof mockFetch>) =>
+  fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.startsWith(HISTORY));
+
+const row = (id: string) => within(document.querySelector(`[data-line="${id}"]`) as HTMLElement);
+
+/** How many lines the table shows. */
+const lineCount = () => document.querySelectorAll('[data-line]').length;
+
+/** Renders the tab and waits for its first lines. */
+async function openLines() {
+  renderWithProviders(<HistoryTab />);
+  await waitFor(() => expect(lineCount()).toBeGreaterThan(0));
+}
+
+/** Opens a line's details in their modal, after closing one already open, and answers what the modal shows. */
+async function openDetail(kind: FundingHistoryKind) {
+  const shown = screen.queryByRole('dialog');
+  if (shown) {
+    fireEvent.click(within(shown).getByRole('button', { name: 'close the dialog' }));
+    await waitForPageHandedBack();
+  }
+  fireEvent.click(row(historyLine(kind).id).getByRole('button', { name: 'Details' }));
+  return within(await screen.findByRole('dialog', { name: FUNDING_HISTORY_KIND_NAMES[kind] }));
+}
+
+/** Opens a column's filter from the icon in front of its name, and answers what pops up. */
+async function openFilter(column: string) {
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^Filter by ${column}`) }));
+  return within(await screen.findByRole('dialog', { name: `Filter by ${column}` }));
+}
+
+/** Closes the open filter with Escape, and waits for it to hand the page back. */
+async function closeFilter() {
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  await waitForPageHandedBack();
+}
+
+/** The lines on screen, by their ids, top to bottom. */
+const lineOrder = () => [...document.querySelectorAll('[data-line]')].map((tr) => tr.getAttribute('data-line'));
+
+describe('the History tab', () => {
+  it('is the fifth tab of the Funding page, and opens with the first page of everything, the newest first', async () => {
+    const fetchMock = serve(() => makeHistoryView());
+    renderWithProviders(<FundingPage />);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Balance',
+      'Stamps',
+      'Chequebooks',
+      'Auto top-up',
+      'History',
+    ]);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
+    await screen.findByRole('table', { name: 'Funding history' });
+    expect(asked(fetchMock)).toEqual([HISTORY]);
+    // The newest first, by the Date column, with no order buttons of its own.
+    expect(screen.getByRole('columnheader', { name: 'Date' })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.queryByRole('button', { name: 'Newest first' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Oldest first' })).not.toBeInTheDocument();
+  });
+
+  it('names its columns Date, Action, Target, Amount, Executing user, Result and Transaction', async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Date',
+      'Action',
+      'Target',
+      'Amount',
+      'Executing user',
+      'Result',
+      'Transaction',
+      '',
+    ]);
+  });
+
+  it('shows a line of each kind with its date, action, target, amount, executing user and result', async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    for (const line of HISTORY_LINES) {
+      const cells = row(line.id);
+      expect(cells.getByText(formatDateTime(line.at))).toBeInTheDocument();
+      expect(cells.getByText(FUNDING_HISTORY_KIND_NAMES[line.kind])).toBeInTheDocument();
+      expect(cells.getByText(line.actor.name)).toBeInTheDocument();
+    }
+    // The target: the node, and under it the address the action was on, a send's wallet or the stamp's batch.
+    const batch = historyLine('stamp_topup').stamp?.batchId ?? '';
+    expect(row('transfer:t1').getByText('Stage one 360p')).toBeInTheDocument();
+    expect(
+      row('transfer:t1').getByRole('button', { name: `Copy wallet address ${shortHex(NODE_ADDRESS)}` }),
+    ).toHaveTextContent(shortHex(NODE_ADDRESS));
+    expect(row('stamp:s1').getByText('Stage one 360p')).toBeInTheDocument();
+    expect(row('stamp:s1').getByRole('button', { name: `Copy batch id ${shortHex(batch)}` })).toHaveTextContent(
+      shortHex(batch),
+    );
+    expect(row('audit:2').getByText('2 stamps')).toBeInTheDocument();
+    // Amounts to two decimals, the exact one on hover.
+    expect(row('transfer:t1').getByText('0.25 xDAI')).toBeInTheDocument();
+    expect(row('purchase:p1').getByText('1.25 xBZZ')).toBeInTheDocument();
+    expect(row('stamp:s1').getByText('0.30 xBZZ')).toHaveAttribute('title', '0.3 xBZZ');
+    expect(row('chequebook:c1').getByText('1.00 xBZZ')).toBeInTheDocument();
+    expect(row('chequebook:c2').getByText('0.50 xBZZ')).toBeInTheDocument();
+    expect(row('stamp:s2').getByText('—')).toBeInTheDocument();
+    // Results in one word.
+    expect(row('transfer:t1').getByText('Success')).toBeInTheDocument();
+    expect(row('stamp:s1').getByText('Auto top-up')).toBeInTheDocument();
+    expect(row('stamp:s1').getByText('Pending')).toBeInTheDocument();
+    expect(row('chequebook:c1').getByText('Unknown')).toBeInTheDocument();
+  });
+
+  it('says Failure alone in the table, and why in the details', async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    expect(row('purchase:p1').getByText('Failure')).toBeInTheDocument();
+    expect(row('purchase:p1').queryByText(/too little/)).not.toBeInTheDocument();
+    expect(row('audit:5').queryByText('The manager could not be read.')).not.toBeInTheDocument();
+
+    const buy = await openDetail('stamp_buy');
+    expect(buy.getByText('Result').nextSibling).toHaveTextContent('Failure');
+    expect(buy.getByText('Why it failed').nextSibling).toHaveTextContent(
+      'The node holds too little xBZZ for the batch.',
+    );
+    expect((await openDetail('auto_topup_run')).getByText('Why it failed').nextSibling).toHaveTextContent(
+      'The manager could not be read.',
+    );
+  });
+
+  it('links a line with a transaction to it on Gnosis, and shows no link for a line without one', async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    expect(row('transfer:t1').getByRole('link', { name: shortHex(TX_SEND) })).toHaveAttribute(
+      'href',
+      `${EXPLORER_TX_URL}${TX_SEND}`,
+    );
+    for (const line of HISTORY_LINES) {
+      const links = row(line.id).queryAllByRole('link');
+      expect(links).toHaveLength(line.txHash ? 1 : 0);
+    }
+  });
+
+  it('opens the details of each kind of line in a modal, with the line in full, and its X closes it', async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    const send = await openDetail('wallet_send');
+    expect(send.getByText('Date').nextSibling).toHaveTextContent(formatDateTime(historyLine('wallet_send').at));
+    expect(send.getByText('Target').nextSibling).toHaveTextContent(`Stage one 360p${NODE_ADDRESS}`);
+    expect(send.getByText('Amount').nextSibling).toHaveTextContent('0.25 xDAI');
+    expect(send.getByText('Executing user').nextSibling).toHaveTextContent(historyLine('wallet_send').actor.name);
+    expect(send.getByText('Result').nextSibling).toHaveTextContent('Success');
+    expect(send.getByRole('link', { name: TX_SEND })).toHaveAttribute('href', `${EXPLORER_TX_URL}${TX_SEND}`);
+    expect(send.getByText('To').nextSibling).toHaveTextContent(NODE_ADDRESS);
+    expect(send.getByText('Confirmed')).toBeInTheDocument();
+    expect(send.getByText('41234567')).toBeInTheDocument();
+
+    const buy = await openDetail('stamp_buy');
+    expect(buy.getByText('The catalogue batch')).toBeInTheDocument();
+    expect(buy.getByText(shortHex(BATCH_OLD))).toBeInTheDocument();
+    const steps = buy.getByRole('list', { name: 'Steps' });
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(2);
+    expect(within(steps).getByText(/Asked for\./)).toBeInTheDocument();
+
+    const topup = await openDetail('stamp_topup');
+    expect(topup.getByText('Days added').nextSibling).toHaveTextContent('7');
+    expect(topup.getByText('State').nextSibling).toHaveTextContent('Sent');
+
+    expect((await openDetail('stamp_dilute')).getByText('22 to 23')).toBeInTheDocument();
+
+    const deposit = await openDetail('chequebook_deposit');
+    expect(deposit.getByText('Target balance').nextSibling).toHaveTextContent('2 xBZZ');
+    expect(deposit.getByText('Available then').nextSibling).toHaveTextContent('1 xBZZ');
+    expect((await openDetail('chequebook_withdraw')).getByText('Available then').nextSibling).toHaveTextContent(
+      '1.5 xBZZ',
+    );
+
+    const settings = await openDetail('auto_topup_settings');
+    expect(settings.getByText('Changed: Top up when under, Margin.')).toBeInTheDocument();
+    const under = within(settings.getByText('Top up when under').closest('tr') as HTMLElement);
+    expect(under.getByText('7 days')).toBeInTheDocument();
+    expect(under.getByText('10 days')).toBeInTheDocument();
+    expect(settings.getAllByText('Half the monthly estimate')).toHaveLength(2);
+
+    const marked = (await openDetail('auto_topup_mark')).getByRole('list', { name: 'Stamps' });
+    expect(within(marked).getAllByRole('listitem')).toHaveLength(2);
+    expect((await openDetail('auto_topup_unmark')).getByText(/on stage-1:360p/)).toBeInTheDocument();
+    expect((await openDetail('auto_topup_job')).getByText('Wallet job paused.')).toBeInTheDocument();
+    expect(
+      (await openDetail('auto_topup_run')).getByText('The manager could not be read, so no job ran.'),
+    ).toBeInTheDocument();
+
+    const notice = await openDetail('notice');
+    expect(notice.getByText('Channel').nextSibling).toHaveTextContent('Telegram');
+    expect(notice.getByText('Stamp auto top-up: a top-up failed')).toBeInTheDocument();
+    expect(notice.getByText(/It is tried again on the next tick\./)).toBeInTheDocument();
+    expect(notice.getByText('Tries').nextSibling).toHaveTextContent(/^3, the first at /);
+
+    const test = await openDetail('test_notice');
+    expect(test.getByText('Channel').nextSibling).toHaveTextContent('Email');
+
+    // The X at its top right closes it, and the table is there again.
+    fireEvent.click(test.getByRole('button', { name: 'close the dialog' }));
+    await waitForPageHandedBack();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Funding history' })).toBeInTheDocument();
+  });
+
+  it('shows a failed line for debugging, open from the start, with the line whole to copy as JSON', async () => {
+    const writeText = stubClipboard();
+    serve(() => makeHistoryView());
+    await openLines();
+
+    const buy = await openDetail('stamp_buy');
+    expect(buy.getByRole('button', { name: 'For debugging' })).toHaveAttribute('aria-expanded', 'true');
+    expect(buy.getByText('Line id').nextSibling).toHaveTextContent('purchase:p1');
+    expect(buy.getByText('Node id').nextSibling).toHaveTextContent('catalogue');
+    expect(buy.getByText('Moment, UTC').nextSibling).toHaveTextContent(historyLine('stamp_buy').at);
+    fireEvent.click(buy.getByRole('button', { name: 'Copy as JSON' }));
+    expect(await screen.findByText('The line copied to your clipboard as JSON.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenLastCalledWith(JSON.stringify(historyLine('stamp_buy'), null, 2));
+
+    // A line whose result is unknown opens it too; one that went through keeps it closed until asked.
+    const deposit = await openDetail('chequebook_deposit');
+    expect(deposit.getByRole('button', { name: 'For debugging' })).toHaveAttribute('aria-expanded', 'true');
+    const send = await openDetail('wallet_send');
+    const debug = send.getByRole('button', { name: 'For debugging' });
+    expect(debug).toHaveAttribute('aria-expanded', 'false');
+    expect(send.queryByText('Line id')).not.toBeInTheDocument();
+    fireEvent.click(debug);
+    expect(await send.findByText('Line id')).toBeInTheDocument();
+  });
+
+  it('copies a batch id or a wallet address whole when it is clicked, and says so', async () => {
+    const writeText = stubClipboard();
+    serve(() => makeHistoryView());
+    await openLines();
+
+    const batch = historyLine('stamp_topup').stamp?.batchId ?? '';
+    fireEvent.click(row('stamp:s1').getByRole('button', { name: `Copy batch id ${shortHex(batch)}` }));
+    expect(await screen.findByText('Batch id copied to your clipboard.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenLastCalledWith(batch);
+
+    fireEvent.click(row('transfer:t1').getByRole('button', { name: `Copy wallet address ${shortHex(NODE_ADDRESS)}` }));
+    expect(await screen.findByText('Wallet address copied to your clipboard.')).toBeInTheDocument();
+    expect(writeText).toHaveBeenLastCalledWith(NODE_ADDRESS);
+
+    // A chequebook move names its node alone: there is no address of it to copy.
+    expect(row('chequebook:c1').queryByRole('button', { name: /^Copy/ })).not.toBeInTheDocument();
+
+    // In the details, the batch it replaced and the transaction hash copy too.
+    const buy = await openDetail('stamp_buy');
+    fireEvent.click(buy.getByRole('button', { name: `Copy batch id ${shortHex(BATCH_OLD)}` }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(BATCH_OLD));
+    const send = await openDetail('wallet_send');
+    fireEvent.click(send.getByRole('button', { name: 'copy transaction hash' }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(TX_SEND));
+  });
+
+  it('shows an amount under a hundredth as <0.01 in the table, and exact in the details', async () => {
+    const tiny = { ...historyLine('wallet_send'), amount: { value: '1000', unit: 'xDAI' as const } };
+    serve(() => makeHistoryView([tiny], null));
+    await openLines();
+
+    expect(row(tiny.id).getByText('<0.01 xDAI')).toHaveAttribute('title', '0.000000000000001 xDAI');
+    const send = await openDetail('wallet_send');
+    expect(send.getByText('Amount').nextSibling).toHaveTextContent('0.000000000000001 xDAI');
+  });
+
+  it('sorts the lines read by a column, both ways, and reads nothing for it', async () => {
+    const fetchMock = serve(() => makeHistoryView());
+    await openLines();
+    const read = asked(fetchMock).length;
+    const noAmount = HISTORY_LINES.filter((line) => line.amount === null).map((line) => line.id);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Amount' }));
+    // xBZZ before xDAI, each by its value; the lines with no amount after them, as read.
+    expect(lineOrder()).toEqual([
+      'stamp:s1',
+      'chequebook:c2',
+      'chequebook:c1',
+      'purchase:p1',
+      'transfer:t1',
+      ...noAmount,
+    ]);
+    expect(screen.getByRole('columnheader', { name: 'Amount' })).toHaveAttribute('aria-sort', 'ascending');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Amount' }));
+    expect(lineOrder()).toEqual([
+      'purchase:p1',
+      'chequebook:c1',
+      'chequebook:c2',
+      'stamp:s1',
+      'transfer:t1',
+      ...noAmount,
+    ]);
+    expect(screen.getByRole('columnheader', { name: 'Amount' })).toHaveAttribute('aria-sort', 'descending');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Result' }));
+    expect(lineOrder().slice(0, 2)).toEqual(['purchase:p1', 'audit:5']);
+    expect(row(lineOrder()[0] ?? '').getByText('Failure')).toBeInTheDocument();
+
+    // Back to Date: the lines as the server read them, the newest first, with no read of their own.
+    fireEvent.click(screen.getByRole('button', { name: 'Date' }));
+    expect(lineOrder()).toEqual(HISTORY_LINES.map((line) => line.id));
+    expect(asked(fetchMock)).toHaveLength(read);
+  });
+
+  it('reads the lines again the oldest first from the Date header, and says when a sort covers only the lines read', async () => {
+    const fetchMock = serve((url) =>
+      url.includes('order=oldest')
+        ? makeHistoryView([...HISTORY_LINES].reverse(), null)
+        : makeHistoryView(HISTORY_LINES, 'next'),
+    );
+    await openLines();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Executing user' }));
+    expect(
+      screen.getByText(`Sorted among the ${HISTORY_LINES.length} lines read so far. Scrolling down reads more.`),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Date' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Date' }));
+    await waitFor(() => expect(asked(fetchMock).at(-1)).toBe(`${HISTORY}${fundingHistorySearch({ order: 'oldest' })}`));
+    await waitFor(() => expect(lineOrder()).toEqual([...HISTORY_LINES].reverse().map((line) => line.id)));
+    expect(screen.getByRole('columnheader', { name: 'Date' })).toHaveAttribute('aria-sort', 'ascending');
+    expect(screen.queryByText(/Sorted among the/)).not.toBeInTheDocument();
+  });
+
+  it('keeps each cell on one line, the column names at the top of the table and Details at its right', async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    const date = row('purchase:p1').getByText(formatDateTime(historyLine('stamp_buy').at));
+    expect(getComputedStyle(date).whiteSpace).toBe('nowrap');
+    expect(getComputedStyle(row('purchase:p1').getByText('Failure')).whiteSpace).toBe('nowrap');
+    expect(getComputedStyle(row('purchase:p1').getByText('Catalogue node')).whiteSpace).toBe('nowrap');
+    const container = screen.getByRole('table', { name: 'Funding history' }).parentElement as HTMLElement;
+    expect(getComputedStyle(container).overflowX).toBe('auto');
+    // Details stays at the right edge however far the table scrolls.
+    for (const id of ['purchase:p1', 'audit:6']) {
+      const details = row(id).getByRole('button', { name: 'Details' }).closest('td') as HTMLElement;
+      expect(getComputedStyle(details).position).toBe('sticky');
+    }
+    // The lines scroll in the table's own frame, under the column names, which stay at its top.
+    expect(getComputedStyle(container).overflowY).toBe('auto');
+    const heads = screen.getAllByRole('columnheader');
+    for (const head of heads) expect(getComputedStyle(head).position).toBe('sticky');
+    // Details' header cell sits above the other names, which slide under it sideways.
+    const detailsHead = heads[heads.length - 1] as HTMLElement;
+    expect(Number(getComputedStyle(detailsHead).zIndex)).toBeGreaterThan(
+      Number(getComputedStyle(heads[0] as HTMLElement).zIndex),
+    );
+  });
+
+  it('shows a filter icon in front of each column name but Amount, marks the ones on, and clears one alone', async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    expect(
+      screen.getAllByRole('button', { name: /^Filter by / }).map((icon) => icon.getAttribute('aria-label')),
+    ).toEqual([
+      'Filter by Date',
+      'Filter by Action',
+      'Filter by Target',
+      'Filter by Executing user',
+      'Filter by Result',
+      'Filter by Transaction',
+    ]);
+    const dateHeader = within(screen.getByRole('columnheader', { name: 'Date' }));
+    expect(
+      dateHeader.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent),
+    ).toEqual(['Filter by Date', 'Date']);
+    expect(
+      within(screen.getByRole('columnheader', { name: 'Amount' })).queryByRole('button', { name: /^Filter by/ }),
+    ).not.toBeInTheDocument();
+
+    const result = await openFilter('Result');
+    expect(result.getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual([
+      'Pending',
+      'Success',
+      'Failure',
+      'Unknown',
+    ]);
+    fireEvent.click(result.getByRole('checkbox', { name: 'Failure' }));
+    expect(result.getByRole('checkbox', { name: 'Failure' })).toBeChecked();
+    await closeFilter();
+    const action = await openFilter('Action');
+    fireEvent.click(action.getByRole('checkbox', { name: 'Wallet' }));
+    await closeFilter();
+    expect(screen.getByRole('button', { name: 'Filter by Result (on)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Filter by Action (on)' })).toBeInTheDocument();
+
+    // Clear empties that column's filter, and leaves the others on.
+    const again = await openFilter('Result');
+    fireEvent.click(again.getByRole('button', { name: 'Clear' }));
+    expect(again.getByRole('checkbox', { name: 'Failure' })).not.toBeChecked();
+    expect(again.getByRole('button', { name: 'Clear' })).toBeDisabled();
+    await closeFilter();
+    expect(screen.getByRole('button', { name: 'Filter by Result' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Filter by Action (on)' })).toBeInTheDocument();
+  });
+
+  it('asks for the query fundingHistorySearch gives for the filters chosen in the column headers', async () => {
+    const fetchMock = serve(() => makeHistoryView());
+    await openLines();
+
+    const action = await openFilter('Action');
+    fireEvent.click(action.getByRole('checkbox', { name: 'Wallet' }));
+    fireEvent.click(action.getByRole('checkbox', { name: 'Chequebook' }));
+    await closeFilter();
+    const result = await openFilter('Result');
+    fireEvent.click(result.getByRole('checkbox', { name: 'Failure' }));
+    await closeFilter();
+    const date = await openFilter('Date');
+    fireEvent.change(date.getByLabelText('From'), { target: { value: '2026-11-01' } });
+    fireEvent.change(date.getByLabelText('To'), { target: { value: '2026-11-29' } });
+    await closeFilter();
+    for (const [column, text] of [
+      ['Target', '  Stage one '],
+      ['Executing user', 'operator'],
+      ['Transaction', '0xab'],
+    ] as const) {
+      const filter = await openFilter(column);
+      fireEvent.change(filter.getByLabelText(`${column} contains`), { target: { value: text } });
+      await closeFilter();
+    }
+    // The Date header, pressed while the newest are first, reads the oldest first.
+    fireEvent.click(await screen.findByRole('button', { name: 'Date' }));
+
+    const expected = `${HISTORY}${fundingHistorySearch({
+      groups: ['wallet', 'chequebook'],
+      results: ['failed'],
+      from: historyFrom('2026-11-01'),
+      to: historyTo('2026-11-29'),
+      target: 'Stage one',
+      user: 'operator',
+      tx: '0xab',
+      order: 'oldest',
+    })}`;
+    await waitFor(() => expect(asked(fetchMock).at(-1)).toBe(expected));
+    expect(expected).toContain('group=wallet%2Cchequebook');
+    expect(expected).toContain('result=failed');
+    expect(expected).toContain('target=Stage+one&user=operator&tx=0xab');
+    expect(expected).toContain('order=oldest');
+    expect(historyTo('2026-11-29')).toBe(new Date(2026, 10, 30).toISOString());
+    expect(historyFrom('2026-11-01')).toBe(new Date(2026, 10, 1).toISOString());
+  });
+
+  it('searches a text once its typing stops, for what was typed last, and reads everything again when cleared', async () => {
+    const fetchMock = serve(() => makeHistoryView());
+    await openLines();
+
+    const target = await openFilter('Target');
+    const field = target.getByLabelText('Target contains');
+    for (const value of ['S', 'St', 'Stage']) fireEvent.change(field, { target: { value } });
+    await waitFor(() => expect(asked(fetchMock)).toHaveLength(2));
+    expect(asked(fetchMock)).toEqual([HISTORY, `${HISTORY}${fundingHistorySearch({ target: 'Stage' })}`]);
+
+    fireEvent.click(target.getByRole('button', { name: 'Clear' }));
+    expect(field).toHaveValue('');
+    await waitFor(() => expect(asked(fetchMock)).toHaveLength(3));
+    expect(asked(fetchMock).at(-1)).toBe(HISTORY);
+  });
+
+  it('searches a second after the last key, and not before', async () => {
+    const fetchMock = serve(() => makeHistoryView());
+    await openLines();
+    const field = (await openFilter('Target')).getByLabelText('Target contains');
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(field, { target: { value: 'Stage' } });
+      act(() => {
+        vi.advanceTimersByTime(999);
+      });
+      expect(asked(fetchMock)).toEqual([HISTORY]);
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() =>
+      expect(asked(fetchMock)).toEqual([HISTORY, `${HISTORY}${fundingHistorySearch({ target: 'Stage' })}`]),
+    );
+  });
+
+  it('asks for nothing while To is before From, and says so', async () => {
+    const fetchMock = serve(() => makeHistoryView());
+    await openLines();
+
+    const date = await openFilter('Date');
+    fireEvent.change(date.getByLabelText('From'), { target: { value: '2026-11-20' } });
+    await waitFor(() => expect(asked(fetchMock)).toHaveLength(2));
+    fireEvent.change(date.getByLabelText('To'), { target: { value: '2026-11-10' } });
+    expect(await date.findByText('To is before From.')).toBeInTheDocument();
+    await closeFilter();
+
+    // The table says so in place of its lines, and keeps its headers, so Date's filter can be changed.
+    expect(screen.getByText('To is before From.')).toBeInTheDocument();
+    expect(lineCount()).toBe(0);
+    expect(screen.getByRole('button', { name: 'Filter by Date (on)' })).toBeInTheDocument();
+    expect(asked(fetchMock)).toHaveLength(2);
+  });
+
+  it('reads the next lines as the end of the list scrolls into view, with nextCursor and the same filters', async () => {
+    const [first, second] = [HISTORY_LINES.slice(0, 7), HISTORY_LINES.slice(7)];
+    const fetchMock = serve((url) =>
+      url.includes('cursor=') ? makeHistoryView(second, null) : makeHistoryView(first, 'page-2:opaque'),
+    );
+    await openLines();
+    const action = await openFilter('Action');
+    fireEvent.click(action.getByRole('checkbox', { name: 'Notifications' }));
+    await closeFilter();
+    await waitFor(() => expect(asked(fetchMock)).toHaveLength(2));
+    await waitFor(() => expect(lineCount()).toBe(7));
+    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
+    expect(screen.queryByText('No more lines.')).not.toBeInTheDocument();
+    // The end is in the table's frame, and watched coming into view there, within 400 px of the frame's bottom.
+    const frame = screen.getByRole('table', { name: 'Funding history' }).parentElement as HTMLElement;
+    const watching = FakeIntersectionObserver.all.filter((observer) => observer.watched.size > 0);
+    expect(watching).toHaveLength(1);
+    expect(watching[0]?.options.root).toBe(frame);
+    expect(watching[0]?.options.rootMargin).toBe('0px 0px 400px 0px');
+    expect([...(watching[0]?.watched ?? [])].every((watched) => frame.contains(watched))).toBe(true);
+
+    scrollToEnd();
+
+    await waitFor(() => expect(lineCount()).toBe(HISTORY_LINES.length));
+    expect(asked(fetchMock).at(-1)).toBe(
+      `${HISTORY}${fundingHistorySearch({ groups: ['notification'], cursor: 'page-2:opaque' })}`,
+    );
+    expect(screen.getByText('No more lines.')).toBeInTheDocument();
+    // The last page is in, so nothing watches the end any more.
+    scrollToEnd();
+    expect(asked(fetchMock)).toHaveLength(3);
+  });
+
+  it('says when the next lines could not be read, reads nothing more on its own, and reads them on Retry', async () => {
+    let fail = true;
+    const fetchMock = serve((url) =>
+      !url.includes('cursor=')
+        ? makeHistoryView(HISTORY_LINES.slice(0, 7), 'page-2')
+        : fail
+          ? jsonError(502, { error: 'manager_unavailable', message: 'The next lines could not be read now.' })
+          : makeHistoryView(HISTORY_LINES.slice(7), null),
+    );
+    await openLines();
+
+    scrollToEnd();
+    expect(await screen.findByText('The next lines could not be read now.')).toBeInTheDocument();
+    expect(lineCount()).toBe(7);
+    scrollToEnd();
+    expect(asked(fetchMock)).toHaveLength(2);
+
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(lineCount()).toBe(HISTORY_LINES.length));
+    expect(asked(fetchMock)).toHaveLength(3);
+    expect(screen.queryByText('The next lines could not be read now.')).not.toBeInTheDocument();
+  });
+
+  it('says when no action matches', async () => {
+    serve(() => makeHistoryView([], null));
+    renderWithProviders(<HistoryTab />);
+    expect(await screen.findByText('No action matches.')).toBeInTheDocument();
+  });
+
+  it('shows why the history could not be read, and reads it again on Retry', async () => {
+    let fail = true;
+    const fetchMock = serve(() =>
+      fail
+        ? jsonError(502, { error: 'manager_unavailable', message: 'The history could not be read now.' })
+        : makeHistoryView(),
+    );
+    renderWithProviders(<HistoryTab />);
+    expect(await screen.findByText('The history could not be read now.')).toBeInTheDocument();
+
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(lineCount()).toBe(HISTORY_LINES.length));
+    expect(asked(fetchMock)).toHaveLength(2);
+  });
+});

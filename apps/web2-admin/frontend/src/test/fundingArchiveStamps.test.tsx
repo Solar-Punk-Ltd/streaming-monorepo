@@ -1,21 +1,25 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  ARCHIVE_PURCHASES_NOT_OFFERED,
-  type ArchiveBuyChoice,
-  type ArchiveStampsResponse,
-  type FundingPostage,
-  type FundingView,
-} from '@streaming-monorepo/web2-admin-common';
+import type { ArchiveStamp, ArchiveStampsResponse, FundingView } from '@streaming-monorepo/web2-admin-common';
 
-import { archiveReadFailed, PURCHASE_POLL_MS } from '../components/funding/ArchiveStamps';
+import {
+  archiveReadFailed,
+  PURCHASE_POLL_MS,
+  REMOVE_STAMP_TITLE,
+  removeStampMessage,
+  stampRemovedNotice,
+  useArchiveStampRemoval,
+  type ArchiveStampsRead,
+} from '../components/funding/ArchiveStamps';
 import { NO_ARCHIVE_STAMPS } from '../components/funding/BatchTable';
 import {
   ARCHIVE_STAMP_UNREAD_TEXT,
+  EXPIRED_TEXT,
   FORMER_CATALOGUE_NODE_TEXT,
   TOP_UP_ONLY_TEXT,
   WALLET_UNREAD_TEXT,
 } from '../components/funding/stamps';
+import { SnackbarProvider } from '../components/Snackbar';
 import { FundingPage } from '../pages/FundingPage';
 import {
   ARCHIVE,
@@ -23,18 +27,22 @@ import {
   makeArchivePurchase,
   makeArchiveStamp,
   makeArchiveStamps,
-  makeStampItem,
   makeStampView,
-  POSTAGE,
-  THIRTY_DAYS_DEPTH_20,
 } from './fundingFixtures';
-import { jsonError, jsonOk, mockFetch, renderWithProviders, type Route } from './helpers';
+import { fakeFundingRuns, renderWithRuns, startedWith, type FakeFundingRuns } from './fundingRunsFake';
+import {
+  jsonError,
+  jsonOk,
+  mockFetch,
+  noContent,
+  renderWithProviders,
+  waitForPageHandedBack,
+  type Route,
+} from './helpers';
 
 const FUNDING = '/api/funding';
 const ARCHIVE_STAMPS = '/api/archive/stamps';
 const PURCHASES = '/api/archive/stamp-purchases';
-const STAMPS = '/api/funding/stamp-operations';
-const BULK = '3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f';
 
 /** The Stamps view of the fixtures. The archive stamps come from the admin's own answer, each naming its node. */
 const archiveView = (): FundingView => makeStampView();
@@ -85,15 +93,16 @@ function serve(
 const callsTo = (fetchMock: ReturnType<typeof mockFetch>, path: string, method = 'GET') =>
   fetchMock.mock.calls.filter(([url, init]) => String(url) === path && (init?.method ?? 'GET') === method);
 
-const bodyOf = (fetchMock: ReturnType<typeof mockFetch>, path: string) =>
-  JSON.parse(String(callsTo(fetchMock, path, 'POST')[0]?.[1]?.body)) as unknown;
-
-/** The Funding page on its Stamps tab, once its archive group is drawn and, with `withStamps`, its stamps' rows. */
-async function openStamps(withStamps = true) {
-  renderWithProviders(<FundingPage />);
+/**
+ * The Funding page on its Stamps tab, under the funding runs `runs`, once its archive group is drawn and, with
+ * `withStamps`, its stamps' rows. Answers the runs.
+ */
+async function openStamps(withStamps = true, runs: FakeFundingRuns = fakeFundingRuns()) {
+  renderWithRuns(<FundingPage />, runs);
   fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
   await screen.findByRole('heading', { name: 'Archive stamps' });
   if (withStamps) await screen.findByRole('table', { name: 'Archive stamps' });
+  return runs;
 }
 
 const archiveTable = () => within(screen.getByRole('table', { name: 'Archive stamps' }));
@@ -135,12 +144,8 @@ describe('the archive stamps on the Stamps tab', () => {
   });
 
   it("tops one up with the catalogue batch, both paid from the catalogue node's one wallet", async () => {
-    const sent = makeStampItem();
-    const fetchMock = serve(archiveView, undefined, [
-      { path: STAMPS, method: 'POST', respond: () => jsonOk({ bulkId: BULK, items: [sent] }, 202) },
-      { path: STAMPS, respond: () => jsonOk({ items: [sent] }) },
-    ]);
-    await openStamps();
+    serve(archiveView);
+    const runs = await openStamps();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Top up the archive stamp Talks' }));
@@ -148,31 +153,20 @@ describe('the archive stamps on the Stamps tab', () => {
     expect(within(screen.getByRole('table', { name: 'Catalogue batch' })).getByText('2.391 xBZZ')).toBeInTheDocument();
     expect(rowOf('Talks').getByText('2.391 xBZZ')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Top up 2 batches' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Top up 2 batches?' }));
-    await waitFor(() => expect(dialog.getByRole('button', { name: 'Top up' })).toBeEnabled());
-    fireEvent.click(dialog.getByRole('button', { name: 'Top up' }));
-    await screen.findByRole('table', { name: 'Stamp operations sent' });
-    const price = POSTAGE.pricePerChunkPerBlockPlur;
-    expect(bodyOf(fetchMock, STAMPS)).toEqual({
-      items: [
-        {
-          kind: 'topup',
-          nodeId: 'catalogue:bee',
-          batchId: BATCH.catalogue,
-          expectedDepth: 20,
-          days: 30,
-          pricePerChunkPerBlockPlur: price,
-        },
-        {
-          kind: 'topup',
-          nodeId: 'catalogue:bee',
-          batchId: ARCHIVE.talks,
-          expectedDepth: 20,
-          days: 30,
-          pricePerChunkPerBlockPlur: price,
-        },
-      ],
+    fireEvent.click(screen.getByRole('button', { name: 'Start Wizard' }));
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)).toEqual({
+      choice: {
+        kind: 'stamps',
+        operation: 'topup',
+        days: 30,
+        batches: [
+          { nodeId: 'catalogue:bee', batchId: BATCH.catalogue },
+          { nodeId: 'catalogue:bee', batchId: ARCHIVE.talks },
+        ],
+      },
+      title: 'Top up 2 batches',
+      needs: [],
     });
   });
 
@@ -196,7 +190,12 @@ describe('the archive stamps on the Stamps tab', () => {
     expect(rowOf('Talks').getByRole('checkbox', { name: 'Dilute the archive stamp Talks' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Dilute every archive stamp' }));
-    expect(screen.getByRole('button', { name: 'Dilute 1 batch' })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_content, element) =>
+          element?.tagName === 'P' && element.textContent === 'To dilute: 1 batch, 1 step deeper each.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('says why the archive stamps could not be read, and lists the other batches all the same', async () => {
@@ -291,20 +290,11 @@ describe('the archive stamps on the Stamps tab', () => {
 });
 
 describe('buying an archive stamp from the Stamps tab', () => {
-  it('opens the buy dialog with every depth, and starts the purchase chosen', async () => {
-    let stamps = archiveStamps();
-    const purchase = makeArchivePurchase();
-    const fetchMock = serve(archiveView, () => stamps, [
-      {
-        path: PURCHASES,
-        method: 'POST',
-        respond: () => {
-          stamps = archiveStamps({ purchases: [purchase] });
-          return jsonOk(purchase, 202);
-        },
-      },
+  it('opens the buy dialog with every depth, and starts a run for the stamp chosen', async () => {
+    const fetchMock = serve(archiveView, undefined, [
+      { path: PURCHASES, method: 'POST', respond: () => jsonOk(makeArchivePurchase(), 202) },
     ]);
-    await openStamps();
+    const runs = await openStamps();
     await waitFor(() => expect(callsTo(fetchMock, ARCHIVE_STAMPS)).not.toHaveLength(0));
     await screen.findByText('On catalogue-node · Room for 4.1 GB · 3 qualities on it');
 
@@ -313,86 +303,17 @@ describe('buying an archive stamp from the Stamps tab', () => {
     expect(dialog.getAllByRole('radio')).toHaveLength(25);
     fireEvent.click(dialog.getByRole('radio', { name: 'Depth 20' }));
     fireEvent.change(dialog.getByRole('textbox', { name: 'Label (optional)' }), { target: { value: 'Spring' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Next: 1.305 xBZZ' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Buy for 1.305 xBZZ' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Start Wizard' }));
 
-    expect(await screen.findByText('Being bought: depth 20 “Spring”, 1.305 xBZZ.')).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(bodyOf(fetchMock, PURCHASES)).toEqual({
-      depth: 20,
-      days: 30,
-      label: 'Spring',
-      costPlur: THIRTY_DAYS_DEPTH_20,
+    // The catalogue node holds the cost: the run has nothing to fund, and its wizard buys the stamp.
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)).toEqual({
+      choice: { kind: 'archive_stamp', depth: 20, days: 30, label: 'Spring' },
+      title: 'Buy an archive stamp',
+      needs: [],
     });
-  });
-
-  it('says in the dialog that the manager offers no purchases when the API answers so', async () => {
-    serve(archiveView, undefined, [
-      {
-        path: PURCHASES,
-        method: 'POST',
-        respond: () =>
-          jsonError(409, {
-            error: 'archive_refused',
-            problem: 'purchases_not_offered',
-            message: ARCHIVE_PURCHASES_NOT_OFFERED,
-          }),
-      },
-    ]);
-    await openStamps();
-    await screen.findByText('On catalogue-node · Room for 4.1 GB · 3 qualities on it');
-    fireEvent.click(screen.getByRole('button', { name: 'Buy archive stamp' }));
-    await screen.findByRole('dialog', { name: 'Buy an archive stamp' });
-    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Buy for/ }));
-    expect(await screen.findByText(ARCHIVE_PURCHASES_NOT_OFFERED)).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
-  });
-
-  it('reads the stamps again after a refusal, so the next confirm sends the cost at the new price', async () => {
-    // The price of postage moves before the first purchase reaches the API, from 24000 PLUR to 30000.
-    const moved: FundingPostage = { ...POSTAGE, pricePerChunkPerBlockPlur: '30000' };
-    /** What 30 days cost a batch of depth 20 at the moved price, in PLUR: 1.631 xBZZ. */
-    const movedCost = '16307453952000000';
-    let postage = POSTAGE;
-    const terms = makeArchiveStamps().buy;
-    const fetchMock = serve(archiveView, () => archiveStamps({ buy: terms && { ...terms, postage } }), [
-      {
-        path: PURCHASES,
-        method: 'POST',
-        respond: (init) => {
-          postage = moved;
-          const choice = JSON.parse(String(init?.body)) as ArchiveBuyChoice;
-          if (choice.costPlur === movedCost) return jsonOk(makeArchivePurchase({ costPlur: movedCost }), 202);
-          return jsonError(409, {
-            error: 'archive_refused',
-            problem: 'price_moved',
-            message: `The price of postage moved, and this stamp now costs ${movedCost} PLUR. Confirm it again at that cost.`,
-          });
-        },
-      },
-    ]);
-    await openStamps();
-    await screen.findByText('On catalogue-node · Room for 4.1 GB · 3 qualities on it');
-    fireEvent.click(screen.getByRole('button', { name: 'Buy archive stamp' }));
-    const choose = within(await screen.findByRole('dialog', { name: 'Buy an archive stamp' }));
-    fireEvent.click(choose.getByRole('radio', { name: 'Depth 20' }));
-    fireEvent.click(choose.getByRole('button', { name: 'Next: 1.305 xBZZ' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Buy for 1.305 xBZZ' }));
-
-    const refused = /this stamp now costs 16307453952000000 PLUR/;
-    expect(await screen.findByText(refused)).toBeInTheDocument();
-    const buy = await screen.findByRole('button', { name: 'Buy for 1.631 xBZZ' });
-    expect(screen.getByRole('dialog', { name: 'Buy this archive stamp?' })).toBeInTheDocument();
-    expect(screen.getByText(refused)).toBeInTheDocument();
-
-    fireEvent.click(buy);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    const bodies = callsTo(fetchMock, PURCHASES, 'POST').map(([, init]) => JSON.parse(String(init?.body)) as unknown);
-    expect(bodies).toEqual([
-      { depth: 20, days: 30, label: null, costPlur: THIRTY_DAYS_DEPTH_20 },
-      { depth: 20, days: 30, label: null, costPlur: movedCost },
-    ]);
+    expect(callsTo(fetchMock, PURCHASES, 'POST')).toHaveLength(0);
   });
 
   it('keeps Buy on and says why when no stamp can be bought now', async () => {
@@ -419,5 +340,142 @@ describe('buying an archive stamp from the Stamps tab', () => {
     });
     await waitFor(() => expect(callsTo(fetchMock, FUNDING).length).toBeGreaterThan(views));
     expect(screen.queryByText(/waiting to be usable/)).not.toBeInTheDocument();
+  });
+});
+
+describe('removing an archive stamp that has run out', () => {
+  const WINTER = `0x${'9c'.repeat(32)}`;
+  const STAMP_PATH = `${ARCHIVE_STAMPS}/${WINTER.slice(2)}`;
+
+  /** "Winter", which the node read expired: no time left, written no more. */
+  const winter = (over: Partial<ArchiveStamp> = {}) =>
+    makeArchiveStamp({
+      batchId: WINTER.slice(2),
+      label: 'Winter',
+      depth: 20,
+      state: 'expired',
+      ttlSeconds: 0,
+      writable: false,
+      qualitiesArchived: 1,
+      ...over,
+    });
+
+  const trashOf = (label: string) => rowOf(label).queryByRole('button', { name: `Remove the archive stamp ${label}` });
+
+  it('offers the trash button on a stamp read expired or gone, or whose time ran out since, and on no other', async () => {
+    serve(archiveView, () =>
+      archiveStamps({
+        stamps: [
+          ...archiveStamps().stamps,
+          winter(),
+          winter({ batchId: '9d'.repeat(32), label: 'Vanished', state: 'gone', ttlSeconds: null, fillRatio: null }),
+          winter({ batchId: '9e'.repeat(32), label: 'Lapsed', state: 'active' }),
+          makeArchiveStamp({
+            batchId: '9f'.repeat(32),
+            label: 'Unread',
+            state: 'unknown',
+            ttlSeconds: null,
+            fillRatio: null,
+            writable: false,
+          }),
+        ],
+      }),
+    );
+    await openStamps();
+
+    expect(rowOf('Winter').getByText(EXPIRED_TEXT)).toBeInTheDocument();
+    for (const label of ['Winter', 'Vanished', 'Lapsed']) expect(trashOf(label)).toBeInTheDocument();
+    // Time left, a stamp topped up only, and one the manager could not read: none is removed here.
+    expect(trashOf('Talks')).not.toBeInTheDocument();
+    expect(rowOf('No label').queryByRole('button', { name: /^Remove the archive stamp/ })).not.toBeInTheDocument();
+    expect(trashOf('Unread')).not.toBeInTheDocument();
+  });
+
+  it('asks first, then removes it, and leaves it off the tab while the list the admin answers still has it', async () => {
+    const fetchMock = serve(archiveView, () => archiveStamps({ stamps: [makeArchiveStamp(), winter()] }), [
+      { path: STAMP_PATH, method: 'DELETE', respond: () => noContent() },
+    ]);
+    await openStamps();
+
+    fireEvent.click(rowOf('Winter').getByRole('button', { name: 'Remove the archive stamp Winter' }));
+    const dialog = within(await screen.findByRole('dialog', { name: REMOVE_STAMP_TITLE }));
+    expect(dialog.getByText(removeStampMessage(winter()))).toBeInTheDocument();
+    expect(removeStampMessage(winter())).toMatch(/Recordings archived only on it then show as expired/);
+    expect(removeStampMessage(winter())).toMatch(/Nothing changes on Swarm or on the chain/);
+    expect(callsTo(fetchMock, STAMP_PATH, 'DELETE')).toHaveLength(0);
+    const reads = callsTo(fetchMock, ARCHIVE_STAMPS).length;
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText(stampRemovedNotice(winter()))).toBeInTheDocument();
+    expect(callsTo(fetchMock, STAMP_PATH, 'DELETE')).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // Read again at once. The manager's record has not arrived: the answer still lists the stamp, and the tab does not.
+    await waitFor(() => expect(callsTo(fetchMock, ARCHIVE_STAMPS).length).toBeGreaterThan(reads));
+    await waitForPageHandedBack();
+    expect(archiveTable().queryByText('Winter')).not.toBeInTheDocument();
+    expect(archiveTable().getByText('Talks')).toBeInTheDocument();
+  });
+
+  it('keeps the confirm open and says why when the manager does not remove it', async () => {
+    const why =
+      'The node did not say whether this batch has expired, so it stays on the list. Try again once the node answers.';
+    serve(archiveView, () => archiveStamps({ stamps: [makeArchiveStamp(), winter()] }), [
+      {
+        path: STAMP_PATH,
+        method: 'DELETE',
+        respond: () => jsonError(409, { error: 'archive_refused', problem: 'remove_refused', message: why }),
+      },
+    ]);
+    await openStamps();
+
+    fireEvent.click(rowOf('Winter').getByRole('button', { name: 'Remove the archive stamp Winter' }));
+    const dialog = within(await screen.findByRole('dialog', { name: REMOVE_STAMP_TITLE }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Remove' }));
+
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: REMOVE_STAMP_TITLE })).toBeInTheDocument();
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Remove' })).toBeEnabled());
+    expect(screen.getByText('Winter')).toBeInTheDocument();
+  });
+});
+
+describe('useArchiveStampRemoval', () => {
+  const WINTER = '9c'.repeat(32);
+  const talks = makeArchiveStamp();
+  const lapsed = makeArchiveStamp({ batchId: WINTER, label: 'Winter', state: 'expired', ttlSeconds: 0 });
+  const readOf = (stamps: ArchiveStamp[], reload = vi.fn()): ArchiveStampsRead => ({
+    stamps: makeArchiveStamps({ stamps }),
+    error: null,
+    reload,
+  });
+  const labels = (stamps: readonly ArchiveStamp[]) => stamps.map((stamp) => stamp.label);
+
+  it('leaves a removed stamp out while reads list it, and lists it again once one did not and a later one does', async () => {
+    mockFetch([{ path: `/api/archive/stamps/${WINTER}`, method: 'DELETE', respond: () => noContent() }]);
+    const reload = vi.fn();
+    const { result, rerender } = renderHook(({ read }) => useArchiveStampRemoval(read), {
+      initialProps: { read: readOf([talks, lapsed], reload) },
+      wrapper: SnackbarProvider,
+    });
+
+    act(() => result.current.ask(lapsed));
+    expect(result.current.open).toBe(true);
+    expect(result.current.asking).toBe(lapsed);
+    await act(() => result.current.confirm());
+    // Closed, with its stamp kept, so the confirm keeps its words while it fades.
+    expect(result.current.open).toBe(false);
+    expect(result.current.asking).toBe(lapsed);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(labels(result.current.listed)).toEqual(['Talks']);
+
+    // The manager's record has not arrived yet: a read still lists the stamp.
+    rerender({ read: readOf([talks, lapsed]) });
+    expect(labels(result.current.listed)).toEqual(['Talks']);
+    // It has arrived: a read lists it no more.
+    rerender({ read: readOf([talks]) });
+    expect(labels(result.current.listed)).toEqual(['Talks']);
+    // Adopted again in the manager, it is listed again.
+    rerender({ read: readOf([talks, lapsed]) });
+    expect(labels(result.current.listed)).toEqual(['Talks', 'Winter']);
   });
 });

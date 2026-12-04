@@ -72,6 +72,7 @@ function stream(title: string): Promise<StreamRow> {
     title,
     description: 'a stream whose recording a check reads',
     tags: [],
+    links: [],
     media_type: 'video',
     scheduled_start_time: null,
     publish_key: newPublishKey(),

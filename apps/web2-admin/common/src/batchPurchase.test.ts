@@ -155,7 +155,10 @@ describe('why a choice cannot be bought', () => {
 
   it('is a wallet short of the cost, with the amount, and one with no xDAI for the gas', () => {
     const short = (BigInt(cost) - 7n).toString();
-    assert.match(batchBuyProblem('rung', choice(), { ...terms, walletXbzzPlur: short }) ?? '', /is 7 PLUR short/);
+    assert.match(
+      batchBuyProblem('rung', choice(), { ...terms, walletXbzzPlur: short }) ?? '',
+      /^The node's wallet is 0\.001 xBZZ short of the batch's cost\./,
+    );
     assert.match(batchBuyProblem('rung', choice(), { ...terms, walletXdaiWei: '0' }) ?? '', /no xDAI/);
   });
 });

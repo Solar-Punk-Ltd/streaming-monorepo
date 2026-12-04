@@ -49,8 +49,8 @@ export const AUTO_TOPUP_ONCE_PER_SECONDS = SECONDS_PER_DAY;
 export const AUTO_TOPUP_UNREAD_FAILS_AFTER_SECONDS = 3600;
 
 /**
- * What a node without gas is sent, in wei: 0.01 xDAI, the amount Fund all enters on the Balance tab for a node that
- * holds none.
+ * What a node without gas is sent, in wei: 0.01 xDAI, the amount the funding wizard sends a node that holds no xDAI,
+ * for the gas.
  */
 export const NODE_GAS_FUND_WEI = '10000000000000000';
 

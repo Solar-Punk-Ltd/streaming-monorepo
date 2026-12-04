@@ -37,6 +37,11 @@ import { BrandWallet } from './domain/funding/BrandWallet.js';
 import { BrandWalletRepository } from './domain/funding/BrandWalletRepository.js';
 import { FundingChequebookRepository } from './domain/funding/FundingChequebookRepository.js';
 import { FundingChequebookService } from './domain/funding/FundingChequebookService.js';
+import { FundingHistoryRepository } from './domain/funding/FundingHistoryRepository.js';
+import { FundingHistoryService } from './domain/funding/FundingHistoryService.js';
+import { fundingRunReadings, fundingRunRequests } from './domain/funding/fundingRunAdapters.js';
+import { FundingRunRepository } from './domain/funding/FundingRunRepository.js';
+import { FundingRunService } from './domain/funding/FundingRunService.js';
 import { AutoTopUpAlertJob } from './domain/funding/AutoTopUpAlertJob.js';
 import { AutoTopUpStampJob } from './domain/funding/AutoTopUpStampJob.js';
 import { AutoTopUpTick } from './domain/funding/AutoTopUpTick.js';
@@ -64,6 +69,7 @@ import { channelSecretKeyFrom } from './domain/notifications/channelSecrets.js';
 import { NotificationDispatcher } from './domain/notifications/NotificationDispatcher.js';
 import { NotificationRepository } from './domain/notifications/NotificationRepository.js';
 import { NotificationService } from './domain/notifications/NotificationService.js';
+import { SentNoticeRepository } from './domain/notifications/SentNoticeRepository.js';
 import { PostgresAuditLog } from './domain/PostgresAuditLog.js';
 import { PublishService } from './domain/PublishService.js';
 import { createRecordings, type RecordingCheckService } from './domain/recordings/index.js';
@@ -404,6 +410,8 @@ async function main(): Promise<void> {
   batchPurchases.boot();
   // The admin's notification channels, set on the Notifications page, and the notices that wait for one.
   const notificationStore = new NotificationRepository(database.pool);
+  // The record of every notice tried on a channel, which the Funding page's History tab reads.
+  const sentNotices = new SentNoticeRepository(database.pool);
   // Stamp auto top-up's settings, marks and pauses, and what its three jobs keep between their runs.
   const autoTopUpStore = new StampAutoTopUpRepository(database.pool);
   // A channel's secret is sealed under a key derived from BRAND_WALLET_SECRET: without that secret no channel can be
@@ -446,7 +454,13 @@ async function main(): Promise<void> {
     jobs: [
       new AutoTopUpAlertJob(
         autoTopUpStore,
-        new NotificationDispatcher({ store: notificationStore, key: channelSecretKey, channelFrom, logger }),
+        new NotificationDispatcher({
+          store: notificationStore,
+          key: channelSecretKey,
+          channelFrom,
+          logger,
+          sent: sentNotices,
+        }),
         logger,
       ),
       new AutoTopUpWalletJob({ funding: fundingService, store: autoTopUpStore }),
@@ -469,6 +483,13 @@ async function main(): Promise<void> {
     tick: autoTopUpTick,
   });
   autoTopUpTick.start();
+
+  // The Funding page's History tab: one timeline of the funding actions taken through the admin, read from the
+  // journals, the purchases, the audit log and the record of the notices sent.
+  const fundingHistory = new FundingHistoryService({
+    journals: new FundingHistoryRepository(database.pool),
+    notices: sentNotices,
+  });
 
   // Archiving a recording: copied through the catalogue node onto an archive stamp, sharing the export's place. A job
   // left running by the last process goes on where it stopped. While a stream's "List only archived qualities"
@@ -551,6 +572,22 @@ async function main(): Promise<void> {
   importService = imports;
   await imports.boot();
 
+  // The funding wizard's runs, kept here so every signed-in user sees each one and a reload loses nothing. A run reads
+  // the funding view and asks for its send and its operation through the funding and archive services.
+  const runAdapters = {
+    funding: fundingService,
+    transfers: new FundingTransferRepository(database.pool),
+    archive: archiveService,
+    archivePurchases: new ArchiveRepository(database.pool),
+    manager: managerFunding,
+  };
+  const fundingRuns = new FundingRunService({
+    store: new FundingRunRepository(database.pool),
+    readings: fundingRunReadings(runAdapters),
+    requests: fundingRunRequests(runAdapters),
+    audit: auditLog,
+  });
+
   // Checking the recordings and removing the lost ones from the Streams page. A check the last process left running
   // is stopped.
   recordings = createRecordings({
@@ -588,6 +625,8 @@ async function main(): Promise<void> {
       recordings,
       fundingService,
       autoTopUp,
+      fundingHistory,
+      fundingRuns,
       notifications,
       consoleSettings,
       internalApiToken: config.internalApiToken,

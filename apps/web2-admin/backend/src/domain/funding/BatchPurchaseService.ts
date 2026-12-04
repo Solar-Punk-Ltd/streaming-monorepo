@@ -375,8 +375,15 @@ export class BatchPurchaseService {
    * `POST /api/funding/batch-purchases`: checks the purchase against the manager's inventory, read fresh, writes it,
    * and sends it to the manager, answering it as it stands after {@link BATCH_PURCHASE_WAIT_MS} at most. The refusals,
    * nothing written, are the module's.
+   *
+   * `purchaseId` is the id the purchase is written under, named first by the caller that keeps it, a funding run; a new
+   * one by default. A purchase refused before it is written leaves nothing under it.
    */
-  async start(actor: OperatorActor, request: BatchPurchaseRequest): Promise<BatchPurchase> {
+  async start(
+    actor: OperatorActor,
+    request: BatchPurchaseRequest,
+    purchaseId: string = this.newId(),
+  ): Promise<BatchPurchase> {
     const manager = this.requireManager();
     if (request.purpose === 'catalogue' && !this.move.enabled()) {
       throw new FundingRefusedError('not_set_up', BATCH_PURCHASE_MOVE_OFF);
@@ -400,7 +407,7 @@ export class BatchPurchaseService {
     if (problem) throw new FundingRefusedError(buyRefusalKind(problem, postage), problem);
 
     const row = await this.store.create({
-      id: this.newId(),
+      id: purchaseId,
       purpose: request.purpose,
       nodeId: node.nodeId,
       nodeLabel: node.label,

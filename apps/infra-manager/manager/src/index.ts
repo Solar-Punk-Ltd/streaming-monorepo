@@ -48,11 +48,16 @@ import { chequebookMoveUnderWay, FundingChequebookService } from './domain/fundi
 import { FundingStampService } from './domain/funding/FundingStampService.js';
 import { PostgresFundingStampOperationJournal } from './domain/funding/FundingStampOperationJournal.js';
 import { createFundingBatchPurchaseRouter } from './api/routes/fundingBatchPurchases.js';
+import { createFundingArchiveBatchRouter } from './api/routes/fundingArchiveBatches.js';
 import { FundingBatchPurchaseService } from './domain/funding/FundingBatchPurchaseService.js';
 import { FundingPurchaseFollowUp } from './domain/funding/FundingPurchaseFollowUp.js';
 import { purchaseFollowUpPorts } from './domain/stages/purchaseFollowUp.js';
 import { PostgresFundingStampPurchaseJournal } from './domain/funding/FundingStampPurchaseJournal.js';
-import type { ArchiveBatchDesignator, ArchiveBatchReader } from './domain/stages/archiveBatchPorts.js';
+import type {
+  ArchiveBatchDesignator,
+  ArchiveBatchReader,
+  ArchiveBatchRemover,
+} from './domain/stages/archiveBatchPorts.js';
 import { ChainRpc } from './domain/chequebook/ChainRpc.js';
 import { BeeClient } from './domain/BeeClient.js';
 import { CataloguePublisher, publishedBeeApiUrl } from './domain/stages/CataloguePublisher.js';
@@ -523,9 +528,10 @@ async function main(): Promise<void> {
     isArchiveBatch: (batchId) => archiveBatchService.isArchiveBatch(batchId),
     lock: batchDesignationLock,
   });
-  // The archive batches meet the funding API through two ports (domain/stages/archiveBatchPorts.ts), both answered by
-  // the archive batches' own service: the inventory lists them, and a purchase the funding API confirms is made one.
-  const archiveBatchPorts: ArchiveBatchReader & ArchiveBatchDesignator = archiveBatchService;
+  // The archive batches meet the funding API through three ports (domain/stages/archiveBatchPorts.ts), all answered by
+  // the archive batches' own service: the inventory lists them, a purchase the funding API confirms is made one, and
+  // the web2 admin removes an expired one.
+  const archiveBatchPorts: ArchiveBatchReader & ArchiveBatchDesignator & ArchiveBatchRemover = archiveBatchService;
   // The web2 admin's funding API reads every stage's nodes and the catalogue node with it, each with its wallet, its
   // batch and its chequebook, the catalogue node's archive batches, and the price of postage. A node's address stays
   // here: the inventory names each node by an opaque id.
@@ -705,6 +711,7 @@ async function main(): Promise<void> {
           createFundingStampRouter(fundingStamps),
           createFundingBatchPurchaseRouter(fundingPurchases),
           createFundingChequebookRouter(fundingChequebooks),
+          createFundingArchiveBatchRouter(archiveBatchPorts),
         ],
       },
       managerVersion: config.managerVersion,

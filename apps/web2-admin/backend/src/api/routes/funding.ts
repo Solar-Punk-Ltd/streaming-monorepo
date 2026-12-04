@@ -15,11 +15,12 @@ import type {
 } from '@streaming-monorepo/web2-admin-common';
 import { clientIpOf } from '@streaming-monorepo/web-auth';
 import { Request, RequestHandler, Response, Router } from 'express';
-import { boolean, number, object, string } from 'yup';
+import { object, string } from 'yup';
 
 import type { AuthService } from '../../domain/auth/AuthService.js';
 import type { FundingService } from '../../domain/funding/FundingService.js';
 import {
+  batchPurchaseSchema,
   chequebookOperationsOf,
   type FundingChequebookOperationsBody,
   type FundingPinsBody,
@@ -251,43 +252,6 @@ function answerPurchase(res: Response, id: string, purchase: BatchPurchase | nul
 const purchaseIdParamSchema = object({
   id: string().required().matches(UUID_PATTERN, 'id must be a UUID'),
 }).strict();
-
-/**
- * `POST /api/funding/batch-purchases`: a `BatchPurchaseRequest`. The shape is held here; what the purpose takes, the
- * cost at today's price and the wallet are the purchase service's to check.
- */
-const batchPurchaseSchema = object({
-  purpose: string()
-    .strict()
-    .required('purpose is required')
-    .oneOf(['rung', 'catalogue'] as const, 'purpose must be rung or catalogue'),
-  nodeId: string()
-    .strict()
-    .required('nodeId is required')
-    .matches(/^[A-Za-z0-9:._-]{1,200}$/, 'nodeId must be 1 to 200 letters, digits or :._-'),
-  depth: number()
-    .strict()
-    .required('depth is required')
-    .integer('depth must be a whole number')
-    .min(0, 'depth must be 0 or more')
-    .max(255, 'depth must be at most 255'),
-  immutable: boolean().strict().required('immutable is required'),
-  days: number()
-    .strict()
-    .required('days is required')
-    .integer('days must be a whole number')
-    .min(1, 'days must be 1 or more')
-    .max(2 ** 31 - 1, `days must be at most ${2 ** 31 - 1}`),
-  costPlur: string()
-    .strict()
-    .required('costPlur is required')
-    .matches(/^[1-9][0-9]{0,77}$/, 'costPlur must be a whole number of PLUR above 0'),
-  replacesBatchId: string()
-    .strict()
-    .nullable()
-    .defined('replacesBatchId is required, null for a node with no batch')
-    .matches(/^0x[0-9a-fA-F]{64}$/, 'replacesBatchId must be 0x and 64 hex digits'),
-});
 
 /** `POST /api/funding/batch-purchases/:id/restart`: a `BatchPurchaseRestartRequest`. */
 const purchaseRestartSchema = object({

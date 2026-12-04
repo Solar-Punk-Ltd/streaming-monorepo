@@ -382,6 +382,18 @@ describe('refusing a send, in order', () => {
     );
   });
 
+  it('journals a send under the bulk id it is given, as a funding run names it first', async () => {
+    pinAll();
+    const answer = await service.send(
+      TEST_OPERATOR,
+      [xdai(NODE_A, 1n), xbzz(NODE_A, 1n)],
+      '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f',
+    );
+
+    assert.equal(answer.bulkId, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    assert.equal((await transfers.listBulk('0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f')).length, 2);
+  });
+
   it("journals a send the stamp auto top-up asks for as the system's, with its reason and no user", async () => {
     pinAll();
     const answer = await service.send(STAMP_AUTO_TOPUP, [xbzz(NODE_A, 1n)]);

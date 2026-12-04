@@ -66,7 +66,8 @@ export function StampProgress({
   initial: readonly FundingStampItem[];
   /** Said when the operations no longer hold the next bulk back, and again each time one more comes to its end. */
   onSettled: () => void;
-  onDismiss: () => void;
+  /** Its Dismiss once settled, or none. */
+  onDismiss?: () => void;
 }) {
   return (
     <BulkProgress

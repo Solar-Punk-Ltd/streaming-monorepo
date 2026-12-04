@@ -414,7 +414,6 @@ function StartView({ streamId, onClose }: { streamId: string | null; onClose: ()
         title="Delete the exported file?"
         message={REPLACES_EXPORT_PROMPT}
         confirmText="Start upload"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() => void start()}
         onCancel={() => setConfirmReplace(false)}
@@ -685,7 +684,6 @@ function FollowView({ openedForStart, onClose }: { openedForStart: boolean; onCl
         title="Cancel the upload?"
         message={cancelUploadPrompt(current)}
         confirmText="Cancel upload"
-        cancelText="Keep it"
         busy={busy}
         onConfirm={() =>
           void run(async () => {

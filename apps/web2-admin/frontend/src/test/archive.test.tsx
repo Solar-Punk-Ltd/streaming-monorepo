@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -19,14 +19,18 @@ import {
 import { AppShell } from '../components/AppShell';
 import type { BuyStampDialogProps } from '../components/archive/archiveSeams';
 import { ArchivePanel, CANCEL_ARCHIVE_PROMPT } from '../components/archive/ArchivePanel';
-import { ARCHIVE_POLL_IDLE_MS, decisionKey, useArchive } from '../components/archive/ArchiveProvider';
+import {
+  ARCHIVE_POLL_ACTIVE_MS,
+  ARCHIVE_POLL_IDLE_MS,
+  decisionKey,
+  useArchive,
+} from '../components/archive/ArchiveProvider';
 import { archiveActionLabel, estimateLine, estimateOf, formatXbzzRange } from '../components/archive/archiveJobText';
 import { ExportPanel } from '../components/export/ExportPanel';
 import { STREAM_PAGE_LINK_LABEL } from '../components/export/exportText';
 import { JobIndicators, JobProviders } from '../components/Jobs';
 import { StreamDetailsPage } from '../pages/StreamDetailsPage';
 import {
-  jsonError,
   jsonOk,
   makeIngest,
   makeStream,
@@ -36,26 +40,41 @@ import {
   type Route as MockRoute,
   waitForPageHandedBack,
 } from './helpers';
+import { makeView } from './fundingFixtures';
+import { fakeFundingRuns, makeRun, OPEN_RUN_ID, startedWith, WithRuns, type FakeFundingRuns } from './fundingRunsFake';
 
-const { CHOICE } = vi.hoisted(() => ({
-  CHOICE: { depth: 22, days: 30, label: 'Keynotes', costPlur: '100663296000000000' },
-}));
+const { PICK } = vi.hoisted(() => ({ PICK: { depth: 22, days: 30, label: 'Keynotes' } }));
 
-// The buy dialog is a part of its own, with its own tests. Here it stands as a dialog that confirms one choice and
-// shows what the API refused it with.
-vi.mock('../components/archive/BuyStampDialog', async () => {
+// The buy dialog is a part of its own, with its own tests. Here it stands as a dialog that starts the funding run of one
+// choice, with nothing to fund, for the archive it was opened for, as the dialog does, and says which node it would
+// fund. Its confirm step's parts stay as they are.
+vi.mock('../components/archive/BuyStampDialog', async (importOriginal) => {
   const { Dialog } = await import('@mui/material');
-  return {
-    BuyStampDialog: ({ open, chunkCount, refusal, onConfirm, onClose }: BuyStampDialogProps) => (
+  const { archiveStampRunStart, useFundingRunStart } = await import('../components/funding/fundingRunStart');
+  function BuyDouble({ open, chunkCount, payerNodeId, jobId, onClose }: BuyStampDialogProps) {
+    const { start } = useFundingRunStart();
+    return (
       <Dialog open={open} onClose={onClose} aria-labelledby="buy-double-title">
         <h2 id="buy-double-title">buy a new archive stamp</h2>
         <p>Sized for {chunkCount} chunks</p>
-        {refusal ? <p>{refusal}</p> : null}
-        <button type="button" onClick={() => onConfirm(CHOICE)}>
-          Confirm the stamp
+        <p>Paid by {payerNodeId ?? 'a node not read yet'}</p>
+        <p>For archive {jobId ?? 'none'}</p>
+        <button
+          type="button"
+          onClick={() =>
+            void start(archiveStampRunStart('Buy an archive stamp', PICK, new Map(), jobId ?? null)).then((outcome) => {
+              if (outcome !== 'refused') onClose();
+            })
+          }
+        >
+          Start the wizard
         </button>
       </Dialog>
-    ),
+    );
+  }
+  return {
+    ...(await importOriginal<typeof import('../components/archive/BuyStampDialog')>()),
+    BuyStampDialog: BuyDouble,
   };
 });
 
@@ -286,14 +305,22 @@ function Opener({ streamId, preselect }: { streamId: string | null; preselect?: 
   );
 }
 
-/** The panels and the job indicators as the shell holds them, with a button that opens the archive panel. */
-function renderPanels(opener: { streamId: string | null; preselect?: string[] } = { streamId: ID }) {
+/**
+ * The panels and the job indicators as the shell holds them, with a button that opens the archive panel, under the
+ * funding runs `runs`.
+ */
+function renderPanels(
+  opener: { streamId: string | null; preselect?: string[] } = { streamId: ID },
+  runs: FakeFundingRuns = fakeFundingRuns(),
+) {
   return renderWithProviders(
     <JobProviders>
-      <Opener {...opener} />
-      <JobIndicators />
-      <ExportPanel />
-      <ArchivePanel />
+      <WithRuns runs={runs}>
+        <Opener {...opener} />
+        <JobIndicators />
+        <ExportPanel />
+        <ArchivePanel />
+      </WithRuns>
     </JobProviders>,
   );
 }
@@ -753,10 +780,8 @@ describe('the archive panel', () => {
     expect(within(panel).getByText(/started by other-operator/)).toBeInTheDocument();
   });
 
-  it('opens the buy dialog on the stamp the archive proposes, confirms it, and says why when the price moved', async () => {
-    const moved =
-      'The price of postage moved, and this stamp now costs 103079215104000000 PLUR. Confirm it again at that cost.';
-    let job: ArchiveJobSummary = makeJob({
+  it("starts the archive's funding run from the buy dialog, for the stamp the archive proposes", async () => {
+    const job: ArchiveJobSummary = makeJob({
       state: 'awaiting_purchase',
       holdsPlace: false,
       startedByYou: true,
@@ -773,64 +798,79 @@ describe('the archive panel', () => {
       items: [makeItem({ state: 'waiting', chunksCopied: 0 })],
       actions: ['use_stamp', 'cancel'],
     });
-    let confirms = 0;
     const fetchMock = mockFetch([
       { path: '/api/archive', respond: () => jsonOk({ archive: job }) },
       { path: '/api/export', respond: () => jsonOk({ export: null }) },
-      {
-        path: `/api/archive/${JOB_ID}/confirm-purchase`,
-        method: 'POST',
-        respond: () => {
-          confirms += 1;
-          if (confirms === 1) {
-            return jsonError(409, { error: 'archive_refused', problem: 'price_moved', message: moved });
-          }
-          job = makeJob({
-            state: 'buying',
-            startedByYou: true,
-            target: {
-              kind: 'purchase',
-              purchase: {
-                id: 'p1',
-                depth: 22,
-                days: 30,
-                amountPerChunkPlur: '24000',
-                costPlur: CHOICE.costPlur,
-                label: 'Keynotes',
-                state: 'buying',
-                batchId: null,
-                error: null,
-                startedBy: 'test-operator',
-                startedAt: '2026-11-10T10:40:00.000Z',
-              },
-            },
-            actions: ['pause', 'cancel'],
-          });
-          return jsonOk({ archive: job });
-        },
-      },
+      { path: '/api/funding', respond: () => jsonOk(makeView()) },
+      { path: `/api/archive/${JOB_ID}/confirm-purchase`, method: 'POST', respond: () => jsonOk({ archive: job }) },
     ]);
-    renderPanels({ streamId: null });
+    const runs = fakeFundingRuns();
+    renderPanels({ streamId: null }, runs);
 
+    // The dialog comes to front on the proposal, for that archive, and funds the catalogue node as the view names it.
     const buy = await screen.findByRole('dialog', { name: 'buy a new archive stamp' });
     expect(within(buy).getByText('Sized for 544000 chunks')).toBeInTheDocument();
-    fireEvent.click(within(buy).getByRole('button', { name: 'Confirm the stamp' }));
-    expect(await within(buy).findByText(moved)).toBeInTheDocument();
-    expect(bodyOf(fetchMock, 'POST', `/api/archive/${JOB_ID}/confirm-purchase`)).toEqual(CHOICE);
+    expect(await within(buy).findByText('Paid by catalogue:bee')).toBeInTheDocument();
+    expect(within(buy).getByText(`For archive ${JOB_ID}`)).toBeInTheDocument();
+    fireEvent.click(within(buy).getByRole('button', { name: 'Start the wizard' }));
 
-    fireEvent.click(within(buy).getByRole('button', { name: 'Confirm the stamp' }));
+    // The run names the archive, which it holds; its wizard, which the header draws, confirms the purchase.
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)).toEqual({
+      choice: { kind: 'archive_job', jobId: JOB_ID, ...PICK },
+      title: 'Buy an archive stamp',
+      needs: [],
+    });
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'buy a new archive stamp' })).not.toBeInTheDocument(),
     );
-    await waitForPageHandedBack();
-    const panel = screen.getByRole('dialog', { name: 'Archive of “Opening keynote”' });
-    expect(
-      within(panel).getByText("Buying the archive stamp: the catalogue node's transaction is not mined yet."),
-    ).toBeInTheDocument();
-    expect(within(panel).getByText(/The new stamp: depth 22 for 30 days/)).toBeInTheDocument();
+    // The panel draws no wizard of its own, and confirms nothing itself.
+    expect(screen.queryByRole('dialog', { name: 'Buy an archive stamp' })).not.toBeInTheDocument();
+    expect(bodyOf(fetchMock, 'POST', `/api/archive/${JOB_ID}/confirm-purchase`)).toBeUndefined();
   });
 
-  it('confirms for the archive the buy dialog was opened for, never for a new one read meanwhile', async () => {
+  it('opens the open run that holds the archive in place of a new one', async () => {
+    mockFetch([
+      {
+        path: '/api/archive',
+        respond: () =>
+          jsonOk({
+            archive: makeJob({
+              state: 'awaiting_purchase',
+              holdsPlace: false,
+              startedByYou: true,
+              target: { kind: 'purchase', purchase: null },
+              proposal: {
+                chunkCount: 544_000,
+                depth: 22,
+                days: 30,
+                costPlur: '100663296000000000',
+                shortfallPlur: null,
+                terms: TERMS,
+              },
+              actions: ['use_stamp', 'cancel'],
+            }),
+          }),
+      },
+      { path: '/api/export', respond: () => jsonOk({ export: null }) },
+      { path: '/api/funding', respond: () => jsonOk(makeView()) },
+    ]);
+    const holder = makeRun({
+      title: 'Buy an archive stamp',
+      choice: { kind: 'archive_job', jobId: JOB_ID, depth: 22, days: 30, label: null },
+    });
+    const runs = fakeFundingRuns({ runs: [holder] });
+    renderPanels({ streamId: null }, runs);
+
+    const buy = await screen.findByRole('dialog', { name: 'buy a new archive stamp' });
+    fireEvent.click(within(buy).getByRole('button', { name: 'Start the wizard' }));
+
+    await waitFor(() => expect(runs.openRun).toHaveBeenCalledWith(OPEN_RUN_ID));
+    expect(runs.start).not.toHaveBeenCalled();
+  });
+
+  it('starts the run for the archive the buy dialog was opened for, never for a new one read meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const OTHER_JOB_ID = '9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b';
     const awaitingPurchase = (overrides: Partial<ArchiveJobSummary>) =>
       makeJob({
@@ -850,40 +890,28 @@ describe('the archive panel', () => {
         ...overrides,
       });
     let job = awaitingPurchase({ startedByYou: true, startedBy: 'test-operator' });
-    const movedOn = 'The archive moved on, so it cannot buy a stamp now.';
-    const fetchMock = mockFetch([
+    mockFetch([
       { path: '/api/archive', respond: () => jsonOk({ archive: job }) },
       { path: '/api/export', respond: () => jsonOk({ export: null }) },
-      {
-        path: `/api/archive/${JOB_ID}/confirm-purchase`,
-        method: 'POST',
-        respond: () => {
-          // Meanwhile another user cancelled this archive and started one of another recording, waiting for a stamp.
-          job = awaitingPurchase({ id: OTHER_JOB_ID, streamTitle: 'Closing talk', startedBy: 'other-operator' });
-          return jsonError(409, { error: 'archive_refused', problem: 'not_now', message: movedOn });
-        },
-      },
-      {
-        path: `/api/archive/${OTHER_JOB_ID}/confirm-purchase`,
-        method: 'POST',
-        respond: () => jsonOk({ archive: job }),
-      },
+      { path: '/api/funding', respond: () => jsonOk(makeView()) },
     ]);
-    renderPanels({ streamId: null });
-
+    const runs = fakeFundingRuns();
+    renderPanels({ streamId: null }, runs);
     const buy = await screen.findByRole('dialog', { name: 'buy a new archive stamp' });
-    fireEvent.click(within(buy).getByRole('button', { name: 'Confirm the stamp' }));
-    expect(await within(buy).findByText(movedOn)).toBeInTheDocument();
-    // The console has read the new archive by now; a second confirm still names the one the dialog was opened for.
-    expect(await screen.findByText('Archive of “Closing talk”')).toBeInTheDocument();
-    fireEvent.click(within(buy).getByRole('button', { name: 'Confirm the stamp' }));
-    const posts = (path: string) =>
-      fetchMock.mock.calls.filter(([input, init]) => String(input) === path && init?.method === 'POST').length;
-    await waitFor(() => expect(posts(`/api/archive/${JOB_ID}/confirm-purchase`)).toBe(2));
-    expect(posts(`/api/archive/${OTHER_JOB_ID}/confirm-purchase`)).toBe(0);
+
+    // Meanwhile another user cancelled this archive and started one of another recording, waiting for a stamp.
+    job = awaitingPurchase({ id: OTHER_JOB_ID, streamTitle: 'Closing talk', startedBy: 'other-operator' });
+    await act(() => vi.advanceTimersByTimeAsync(ARCHIVE_POLL_ACTIVE_MS));
+    await waitFor(() => expect(screen.getAllByText(/Closing talk/).length).toBeGreaterThan(0));
+
+    expect(within(buy).getByText(`For archive ${JOB_ID}`)).toBeInTheDocument();
+    fireEvent.click(within(buy).getByRole('button', { name: 'Start the wizard' }));
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)?.choice).toEqual({ kind: 'archive_job', jobId: JOB_ID, ...PICK });
+    vi.useRealTimers();
   });
 
-  it('asks before cancelling, and Keep it sends nothing', async () => {
+  it('asks before cancelling, and its X sends nothing', async () => {
     const fetchMock = mockFetch([
       ...jobRoutes(makeJob()),
       { path: `/api/archive/${JOB_ID}/actions`, method: 'POST', respond: () => jsonOk({ archive: null }) },
@@ -897,7 +925,9 @@ describe('the archive panel', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Cancel archive' }));
     const ask = await screen.findByRole('dialog', { name: 'Cancel the archive?' });
     expect(within(ask).getByText(CANCEL_ARCHIVE_PROMPT)).toBeInTheDocument();
-    fireEvent.click(within(ask).getByRole('button', { name: 'Keep it' }));
+    // The question has no Cancel or Keep it: its X at the top right leaves the archive as it is.
+    expect(within(ask).queryByRole('button', { name: 'Keep it' })).not.toBeInTheDocument();
+    fireEvent.click(within(ask).getByRole('button', { name: 'close the dialog' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cancel the archive?' })).not.toBeInTheDocument());
     await waitForPageHandedBack();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);

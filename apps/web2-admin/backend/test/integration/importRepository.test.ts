@@ -71,6 +71,7 @@ async function uploadStream(title = 'An itest upload stream'): Promise<string> {
     publish_key: newPublishKey(),
     stage_id: null,
     upload: true,
+    links: [],
   });
   return row.id;
 }

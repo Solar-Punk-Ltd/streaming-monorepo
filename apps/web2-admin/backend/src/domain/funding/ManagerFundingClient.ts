@@ -7,6 +7,9 @@ import {
   type FundingAccountAnswer,
   fundingAccountAnswerSchema,
   fundingAccountPath,
+  type FundingArchiveBatchRemovalAnswer,
+  fundingArchiveBatchPath,
+  fundingArchiveBatchRemovalAnswerSchema,
   type FundingBatchPurchaseAnswer,
   fundingBatchPurchaseAnswerSchema,
   fundingBatchPurchaseCheckPath,
@@ -50,8 +53,8 @@ import {
 /**
  * The client of the manager's funding API (`packages/contracts/src/funding.ts`, docs/architecture/funding.md): the
  * stages' nodes with their wallets, batches and chequebooks, the brand wallet's account, the transfers the admin signs
- * and the manager sends, and the stamp and chequebook operations the manager asks the nodes for. The funding services
- * are its users.
+ * and the manager sends, the stamp and chequebook operations the manager asks the nodes for, and the removal of an
+ * archive batch that has run out. The funding services and the archive are its users.
  *
  * Every request carries `Authorization: Bearer <MANAGER_API_TOKEN>` to the manager's address and nowhere else:
  * the address is held to the funding rules (https, or plain http to this host), and no redirect is followed. Each
@@ -81,6 +84,13 @@ export const MANAGER_FUNDING_STAMP_TIMEOUT_MS = 200_000;
  * before it asks the node.
  */
 export const MANAGER_FUNDING_CHEQUEBOOK_TIMEOUT_MS = 240_000;
+
+/**
+ * How long the removal of an archive batch may take, its answer read whole. The manager reads the batch from its node
+ * first, which its Bee client gives 10 seconds, and reads it again, three times in all, while other changes move its
+ * list meanwhile, so a node that does not answer is refused in the manager's own sentence before this runs out.
+ */
+export const MANAGER_FUNDING_REMOVAL_TIMEOUT_MS = 45_000;
 
 /**
  * The largest answer the client reads, the bound the manager's own chain client keeps. An inventory of a hundred
@@ -410,8 +420,26 @@ export class ManagerFundingClient {
     return this.#call('GET', fundingChequebookOperationPath(requestId), fundingChequebookOperationStatusSchema);
   }
 
+  /**
+   * `DELETE /api/admin-funding/archive-batches/:batchId`: takes an archive batch off the manager's list, by the rules
+   * of the Remove on the manager's own settings page. The manager reads the batch from its node now and removes only
+   * one that has run out; it refuses any other with `stamp_refused` (422) and the sentence why. `requestedBy` is the
+   * admin user who asked, which the manager logs. The manager may read the node more than once, so the call has a
+   * deadline of its own ({@link MANAGER_FUNDING_REMOVAL_TIMEOUT_MS}). Throws, asking nothing, for what is not a batch
+   * id, `0x` and 64 hex digits.
+   */
+  async removeArchiveBatch(batchId: string, requestedBy: string): Promise<FundingArchiveBatchRemovalAnswer> {
+    return this.#call(
+      'DELETE',
+      fundingArchiveBatchPath(batchId),
+      fundingArchiveBatchRemovalAnswerSchema,
+      { requestedBy },
+      MANAGER_FUNDING_REMOVAL_TIMEOUT_MS,
+    );
+  }
+
   async #call<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'DELETE',
     path: string,
     schema: AnswerSchema<T>,
     body?: object,

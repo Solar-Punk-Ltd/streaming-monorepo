@@ -7,7 +7,7 @@ import {
   type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { formatUnits, readAmount } from './amounts';
+import { formatUnits, readAmount, roundUpUnits } from './amounts';
 
 /** Gnosis Chain's block explorer, where a transfer is looked up by its hash. The one place the page names it. */
 export const EXPLORER_TX_URL = 'https://gnosis.blockscout.com/tx/';
@@ -91,8 +91,8 @@ export function hasDrafts(view: Inventory, drafts: Drafts): boolean {
 }
 
 /**
- * The least xDAI Fund all leaves in the xDAI field of a node that holds none, in wei: 0.01 xDAI, for the gas of its
- * operations. The tabs count a node as having no xDAI only when it holds 0.
+ * The xDAI the funding wizard sends a node that holds none, in wei: 0.01 xDAI, for the gas of its operations. The tabs
+ * count a node as having no xDAI only when it holds 0.
  */
 export const GAS_WEI = NODE_GAS_FUND_WEI;
 
@@ -100,9 +100,10 @@ export const GAS_WEI = NODE_GAS_FUND_WEI;
 export const GAS_XDAI = formatUnits(GAS_WEI, FUNDING_KIND_DECIMALS.xdai);
 
 /**
- * What a node lacks for what is ticked on the Stamps or the Chequebooks tab, as that tab's ledger of it says: the xBZZ
- * it lacks, rounded up to three decimals, in PLUR, or null when it lacks none, and whether it holds no xDAI for the
- * gas.
+ * What a node needs for what is ticked on the Stamps or the Chequebooks tab, or for a stamp a buy dialog buys: the xBZZ
+ * the funding wizard sends, in PLUR, or null when it lacks none, and whether it holds no xDAI for the gas. For a stamp
+ * operation the xBZZ carries the price margin ({@link fundWithMargin}); for a chequebook deposit it is what the node
+ * lacks, exactly. Either is rounded up to three decimals.
  */
 export interface FundNeed {
   readonly fundPlur: string | null;
@@ -110,11 +111,40 @@ export interface FundNeed {
 }
 
 /**
- * The nodes Fund all funds, by id, in the order the ledgers list them: each one short of xBZZ or with no xDAI, the
- * nodes the tab's bar names. Fund all stands beside the tab's button while there is any.
+ * The nodes the funding wizard funds, by id, in the order the ledgers list them: each one short of xBZZ or with no
+ * xDAI, the nodes the tab's bar names. Empty when no node lacks anything, and the wizard then sends nothing.
  */
 export function fundNeeds(ledgers: ReadonlyMap<string, FundNeed>): ReadonlyMap<string, FundNeed> {
   return new Map([...ledgers].filter(([, need]) => need.fundPlur !== null || need.noGas));
+}
+
+/**
+ * The margin the funding wizard adds for a stamp operation, in percent of the operation's cost: the price of postage
+ * may rise while the xBZZ is on its way, and the node still holds enough. A chequebook deposit takes none.
+ */
+export const FUND_PRICE_MARGIN_PERCENT = 10;
+
+/**
+ * The xBZZ the funding wizard sends a node short of it for a stamp operation: enough to bring the node to the
+ * operation's cost plus {@link FUND_PRICE_MARGIN_PERCENT} of that cost, `cost × 1.10 − what it holds`, rounded up to
+ * three decimals, in PLUR. `shortPlur` is what the node lacks for the cost itself, exactly, or null when it lacks none,
+ * and then it needs nothing: the margin changes the amount, not when funding is asked for.
+ */
+export function fundWithMargin(costPlur: string, shortPlur: string | null): string | null {
+  if (shortPlur === null) return null;
+  const margin = (BigInt(costPlur) * BigInt(FUND_PRICE_MARGIN_PERCENT) + 99n) / 100n;
+  return roundUpUnits(BigInt(shortPlur) + margin, FUNDING_KIND_DECIMALS.xbzz).toString();
+}
+
+/**
+ * Whether every reason an operation cannot be asked for is a funding one: a node short of xBZZ or holding no xDAI. The
+ * Stamps and the Chequebooks tabs' checks say one sentence for each, which `ledgers` count, among `problems`. Then the
+ * tab's Start Wizard stays on, and the funding wizard sends what the nodes lack; any other reason turns it off.
+ */
+export function fundingOnly(problems: readonly string[], ledgers: ReadonlyMap<string, FundNeed>): boolean {
+  let funding = 0;
+  for (const need of ledgers.values()) funding += (need.fundPlur === null ? 0 : 1) + (need.noGas ? 1 : 0);
+  return funding > 0 && problems.length === funding;
 }
 
 /**
@@ -128,9 +158,9 @@ function raisedTo(typed: string, least: string, kind: FundingTransferKind): stri
 }
 
 /**
- * The Balance tab's drafts once Fund all has entered what each node needs: the node ticked, its xBZZ field raised to
- * the xBZZ it lacks, and its xDAI field to {@link GAS_XDAI} when it holds no xDAI. A field never goes lower than
- * what was typed in it, and every other field, and every other node, keeps what was typed.
+ * Drafts with what each node needs entered: the node ticked, its xBZZ field raised to the xBZZ it lacks, and its xDAI
+ * field to {@link GAS_XDAI} when it holds no xDAI. A field never goes lower than what was typed in it, and every other
+ * field, and every other node, keeps what was typed. The funding wizard checks and sends `fundAll({}, needs)`.
  */
 export function fundAll(drafts: Drafts, needs: ReadonlyMap<string, FundNeed>): Drafts {
   const next: Record<string, NodeDraft> = { ...drafts };
@@ -143,23 +173,6 @@ export function fundAll(drafts: Drafts, needs: ReadonlyMap<string, FundNeed>): D
     };
   }
   return next;
-}
-
-/** The amount field that takes the focus as the Balance tab is drawn: one node's field of one token. */
-export interface NodeFocus {
-  nodeId: string;
-  kind: FundingTransferKind;
-}
-
-/**
- * Where the Balance tab puts the focus when Fund all opens it, which scrolls the field into view: in the first node's
- * xBZZ field when it lacks xBZZ, and in its xDAI field when the gas is all it lacks. None without a node.
- */
-export function fundFocus(needs: ReadonlyMap<string, FundNeed>): NodeFocus | null {
-  const [entry] = needs;
-  if (!entry) return null;
-  const [nodeId, need] = entry;
-  return { nodeId, kind: need.fundPlur === null ? 'xdai' : 'xbzz' };
 }
 
 /** One transfer Send would ask for: an amount of one kind, in base units, to one node. */

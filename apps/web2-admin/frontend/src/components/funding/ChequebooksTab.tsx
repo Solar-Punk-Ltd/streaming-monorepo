@@ -3,9 +3,8 @@ import { Alert, Box, Button, InputAdornment, Paper, Stack, TextField, Typography
 import { XBZZ_DECIMALS, type FundingChequebookItem, type FundingView } from '@streaming-monorepo/web2-admin-common';
 
 import { acceptsAmountTyping, formatShort, formatUnits } from './amounts';
-import { fundNeeds, type FundNeed } from './balance';
+import { fundingOnly } from './balance';
 import { followBulk, type FollowedBulk } from './BulkProgress';
-import { ChequebookDialog } from './ChequebookDialog';
 import { ChequebookProgress } from './ChequebookProgress';
 import { ChequebookTable } from './ChequebookTable';
 import {
@@ -25,10 +24,8 @@ import {
   type ChequebookTotal,
 } from './chequebooks';
 import { FundingFrame, useFundingView } from './FundingFrame';
+import { chequebookRunStart, useFundingRunStart, useRunChanges } from './fundingRunStart';
 import { SelectAllBar, withTicks } from './Ticks';
-
-/** Said while a chequebook bulk is still on its way, so a second one does not start before the first has settled. */
-export const WAIT_FOR_CHEQUEBOOKS = 'Wait for the chequebook operations above to finish.';
 
 /** Said when the manager reports no stage, so there is no chequebook to list. */
 export const NO_STAGES = 'The manager reports no stages yet.';
@@ -113,23 +110,28 @@ function Summary({ check }: { check: ChequebookCheck }) {
 }
 
 /**
- * What Apply would do, why it cannot ask for it yet, Apply, and beside it Fund all while a ticked chequebook's node is
- * short of xBZZ for its deposit or has no xDAI for the gas: the nodes the bar names so.
+ * What Apply would do, why it cannot ask for it yet, and Start Wizard, which starts a funding run for the moves
+ * (`onStart`). Start Wizard is on while nothing stands in the way, or only funding: a node short of xBZZ for its
+ * deposit or holding no xDAI, which the run sends. Any other reason turns it off, and so does a start on its way. A
+ * chequebook bulk still on its way does not: a run started meanwhile waits for its turn at Run. A refused start is said
+ * under the reasons.
  */
 function ChequebookBar({
   check,
-  blocked,
-  onGo,
-  onFund,
+  starting,
+  refusal,
+  onStart,
+  onClearRefusal,
 }: {
   check: ChequebookCheck;
-  blocked: string | null;
-  onGo: () => void;
-  onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
+  starting: boolean;
+  refusal: string | null;
+  onStart: () => void;
+  onClearRefusal: () => void;
 }) {
   // Said once each: two nodes that share a label would otherwise give the same sentence twice.
-  const problems = [...new Set(blocked ? [...check.problems, blocked] : check.problems)];
-  const needs = fundNeeds(check.ledgerOf);
+  const problems = [...new Set(check.problems)];
+  const can = check.problems.length === 0 || fundingOnly(check.problems, check.ledgerOf);
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
       <Stack spacing={1}>
@@ -141,15 +143,15 @@ function ChequebookBar({
             {problem}
           </Typography>
         ))}
-        <Stack direction="row" spacing={1}>
-          <Button variant="contained" disabled={problems.length > 0} onClick={onGo}>
-            Apply
+        {refusal ? (
+          <Alert severity="warning" onClose={onClearRefusal}>
+            {refusal}
+          </Alert>
+        ) : null}
+        <Stack direction="row">
+          <Button variant="contained" disabled={!can || starting} onClick={onStart}>
+            Start Wizard
           </Button>
-          {needs.size > 0 ? (
-            <Button variant="outlined" onClick={() => onFund(needs)}>
-              Fund all
-            </Button>
-          ) : null}
         </Stack>
       </Stack>
     </Paper>
@@ -162,30 +164,29 @@ function ChequebookBar({
  * copied onto an archive stamp, then each stage's chequebooks under its name. Type the
  * target, tick chequebooks, and each ticked one shows its move: a deposit of the difference from its node's wallet when
  * it is under the target, a withdrawal of the difference into its node's wallet when it is over it, and no change at
- * it. Apply opens a confirm dialog, which reads the view again as it opens and asks for what that reading shows; each
- * operation is then followed until it comes to its end, and the view is read again once they have settled. While a
- * ticked chequebook's node is short of xBZZ for its deposit, or of xDAI for the gas, which its row says in red, Fund
- * all beside Apply opens the Balance tab with what each such node lacks entered. A gateway's chequebook is shown
- * read-only. A new chequebook bulk waits while one is on its way, the one made here or the one the view says is
- * open, which the page follows after a reload too. Select all, above the tables, ticks every chequebook that has a tick
- * box, and Clear unticks them all; the tick box in front of a group's name ticks or clears the group's.
+ * it. Start Wizard, under the tables, starts a funding run for the moves as ticked (`fundingRunStart.ts`), named by
+ * their count, such as "Apply 2 chequebook moves", with exactly what each node short of xBZZ for its deposit, or of
+ * xDAI for the gas, which its row says in red, lacks; the run's wizard opens over the page, sends it from the brand
+ * wallet, and asks for the moves and follows them. A ticked chequebook that an open run holds opens that run's wizard
+ * instead, and a refused start, such as all five places being in use, is said in the bar. A run that starts takes the
+ * ticks, and the tab reads its view again each time a run moves on. A gateway's chequebook is shown read-only. A
+ * chequebook bulk on its way, the one the view says is open, is followed above the tables, after a reload too; Start
+ * Wizard stays on meanwhile, and a run started then waits for its turn at Run. Select all, above the tables, ticks
+ * every chequebook that has a tick box, and Clear unticks them all; the tick box in front of a group's name ticks or
+ * clears the group's.
  *
- * The target and the ticks, `selection`, are the Funding page's, so they stay while another tab is shown; the
- * operations sent clear the ticks and keep the target. The tab reads the view again each time it is shown, and a tick
- * left on a chequebook that has lost its tick box since is neither counted nor asked for.
+ * The target and the ticks, `selection`, are the Funding page's, so they stay while another tab is shown; a run that
+ * starts takes the ticks and leaves the target. The tab reads the view again each time it is shown, and a tick left on
+ * a chequebook that has lost its tick box since is neither counted nor asked for.
  */
 export function ChequebooksTab({
   selection,
   onSelection,
-  onFund,
 }: {
   selection: ChequebookSelection;
   onSelection: Dispatch<SetStateAction<ChequebookSelection>>;
-  /** Fund all: opens the Balance tab with what each of these nodes lacks entered. */
-  onFund: (needs: ReadonlyMap<string, FundNeed>) => void;
 }) {
   const { target, ticked } = selection;
-  const [confirming, setConfirming] = useState(false);
   const [followed, setFollowed] = useState<FollowedBulk<FundingChequebookItem> | null>(null);
 
   const onRead = useCallback(
@@ -194,6 +195,9 @@ export function ChequebooksTab({
   );
   const read = useFundingView(onRead);
   const { view, load } = read;
+  // A run that moved on may have moved the chequebooks the tab lists, or funded their nodes.
+  useRunChanges(load);
+  const runStart = useFundingRunStart();
 
   const groups = useMemo(() => (view ? chequebookGroups(view) : []), [view]);
   const movable = useMemo(() => [...new Set(groups.flatMap((group) => movableChequebooks(group)))], [groups]);
@@ -221,10 +225,14 @@ export function ChequebooksTab({
   const clearTicks = useCallback(() => onSelection((current) => ({ ...current, ticked: new Set() })), [onSelection]);
   const setTarget = (next: string) => onSelection((current) => ({ ...current, target: next }));
 
-  /** Opens the confirm dialog and reads the view again, which the dialog lists what it asks for from. */
-  const openConfirm = () => {
-    setConfirming(true);
-    load();
+  /**
+   * Starts a funding run for the moves as ticked now, or opens the run that holds a ticked chequebook. A run that
+   * starts takes the ticks: it moves the chequebooks as they were ticked, whatever is ticked here after.
+   */
+  const startWizard = async () => {
+    const request = check ? chequebookRunStart(check) : null;
+    if (request === null) return;
+    if ((await runStart.start(request)) === 'started') clearTicks();
   };
 
   return (
@@ -270,27 +278,13 @@ export function ChequebooksTab({
           {check ? (
             <ChequebookBar
               check={check}
-              blocked={followed && !followed.settled ? WAIT_FOR_CHEQUEBOOKS : null}
-              onGo={openConfirm}
-              onFund={onFund}
+              starting={runStart.starting}
+              refusal={runStart.refusal}
+              onStart={() => void startWizard()}
+              onClearRefusal={runStart.clearRefusal}
             />
           ) : null}
         </>
-      ) : null}
-
-      {confirming && check ? (
-        <ChequebookDialog
-          check={check}
-          reading={read.loading}
-          readError={read.error}
-          onSent={(answer) => {
-            setConfirming(false);
-            clearTicks();
-            setFollowed({ bulkId: answer.bulkId, items: answer.items, settled: false });
-          }}
-          onFailed={load}
-          onCancel={() => setConfirming(false)}
-        />
       ) : null}
     </Stack>
   );

@@ -272,6 +272,17 @@ describe('a request, answered at once', () => {
     }
   });
 
+  it('journals a request under the bulk id it is given, as a funding run names it first', async () => {
+    const answer = await stamps.request(TEST_OPERATOR, TWO_TOP_UPS, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    await stamps.idle();
+
+    assert.equal(answer.bulkId, '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f');
+    assert.deepEqual(
+      answer.items.map((item) => journal.get(item.requestId)?.bulkId),
+      ['0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f', '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f'],
+    );
+  });
+
   it("journals a request the stamp auto top-up asks for as the system's, with its reason and no user", async () => {
     const answer = await funding.stampOperations(STAMP_AUTO_TOPUP, TWO_TOP_UPS);
     await stamps.idle();
