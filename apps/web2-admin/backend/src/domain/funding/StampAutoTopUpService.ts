@@ -78,6 +78,7 @@ function settingsOf(row: AutoTopUpSettingsRow): AutoTopUpSettings {
     lookAheadDays: row.lookAheadDays,
     marginPercent: row.marginPercent,
     xdaiWarningWei: row.xdaiWarningWei,
+    chequebookWarningPlur: row.chequebookWarningPlur,
     dailyCeilingPlur: row.dailyCeilingPlur,
   };
 }
@@ -85,6 +86,11 @@ function settingsOf(row: AutoTopUpSettingsRow): AutoTopUpSettings {
 /** The nodes a stamp may be held by and paid for from: each stage's nodes and the designated catalogue node. */
 function fundedNodes(inventory: FundingInventory): FundingNode[] {
   return [...inventory.stages.flatMap((stage) => stage.nodes), ...(inventory.catalogue ? [inventory.catalogue] : [])];
+}
+
+/** The label of a node the inventory lists by this id, first among the stages' nodes, or null when it lists none. */
+function nodeLabelOf(inventory: FundingInventory, nodeId: string): string | null {
+  return fundedNodes(inventory).find((node) => node.nodeId === nodeId)?.label ?? null;
 }
 
 /** The batch as the inventory reads it now: a funded node's own, or an archive stamp, or null when it lists none. */
@@ -210,6 +216,8 @@ export class StampAutoTopUpService {
       warnings: warnings.map((warning) => ({
         kind: warning.kind,
         batchId: warning.batchId,
+        nodeId: warning.nodeId,
+        nodeLabel: warning.nodeId === null || !inventory ? null : nodeLabelOf(inventory, warning.nodeId),
         since: warning.since.toISOString(),
         message: warning.message,
         notifiedAt: warning.notifiedAt?.toISOString() ?? null,
@@ -227,6 +235,7 @@ export class StampAutoTopUpService {
       lookAheadDays: settings.lookAheadDays,
       marginPercent: settings.marginPercent,
       xdaiWarningWei: settings.xdaiWarningWei,
+      chequebookWarningPlur: settings.chequebookWarningPlur,
       dailyCeilingPlur: settings.dailyCeilingPlur,
     };
     await this.store.saveSettings(saved, actor.username, new Date(this.now()));

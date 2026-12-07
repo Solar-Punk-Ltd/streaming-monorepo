@@ -288,10 +288,13 @@ describe('the History tab', () => {
     );
 
     const settings = await openDetail('auto_topup_settings');
-    expect(settings.getByText('Changed: Top up when under, Margin.')).toBeInTheDocument();
+    expect(settings.getByText('Changed: Top up when under, Margin, Chequebook warning.')).toBeInTheDocument();
     const under = within(settings.getByText('Top up when under').closest('tr') as HTMLElement);
     expect(under.getByText('7 days')).toBeInTheDocument();
     expect(under.getByText('10 days')).toBeInTheDocument();
+    const chequebook = within(settings.getByText('Chequebook warning').closest('tr') as HTMLElement);
+    expect(chequebook.getByText('1 xBZZ')).toBeInTheDocument();
+    expect(chequebook.getByText('2.5 xBZZ')).toBeInTheDocument();
     expect(settings.getAllByText('Half the monthly estimate')).toHaveLength(2);
 
     const marked = (await openDetail('auto_topup_mark')).getByRole('list', { name: 'Stamps' });

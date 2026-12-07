@@ -49,13 +49,14 @@ describe('the auto top-up routes', () => {
 });
 
 describe('the settings', () => {
-  it('default to under 7 days, top up to 14, a day ahead, 10%, 0.1 xDAI and a ceiling that follows', () => {
+  it('default to under 7 days, top up to 14, a day ahead, 10%, 0.1 xDAI, 1 xBZZ and a ceiling that follows', () => {
     assert.deepEqual(AUTO_TOPUP_DEFAULTS, {
       topUpUnderDays: 7,
       topUpToDays: 14,
       lookAheadDays: 1,
       marginPercent: 10,
       xdaiWarningWei: '100000000000000000',
+      chequebookWarningPlur: '10000000000000000',
       dailyCeilingPlur: null,
     });
     assert.deepEqual(autoTopUpSettingsProblems(AUTO_TOPUP_DEFAULTS), []);
@@ -91,6 +92,18 @@ describe('the settings', () => {
       assert.equal(autoTopUpSettingsProblems(settings({ xdaiWarningWei })).length, 1, JSON.stringify(xdaiWarningWei));
     }
     assert.equal(autoTopUpSettingsProblems(settings({ dailyCeilingPlur: '' })).length, 1);
+  });
+
+  it('take the chequebook warning in PLUR, none included', () => {
+    assert.deepEqual(autoTopUpSettingsProblems(settings({ chequebookWarningPlur: '0' })), []);
+    assert.deepEqual(autoTopUpSettingsProblems(settings({ chequebookWarningPlur: '25000000000000000' })), []);
+    for (const chequebookWarningPlur of ['1.5', '', '-1', '01', '1e16']) {
+      assert.deepEqual(
+        autoTopUpSettingsProblems(settings({ chequebookWarningPlur })),
+        ['The chequebook warning is an amount of xBZZ.'],
+        JSON.stringify(chequebookWarningPlur),
+      );
+    }
   });
 });
 

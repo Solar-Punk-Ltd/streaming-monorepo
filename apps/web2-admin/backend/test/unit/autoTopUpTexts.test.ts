@@ -1,12 +1,20 @@
 /**
  * The words of stamp auto top-up: every amount written to two decimals, rounded half up, so a notice reads `0.19 xBZZ`
- * rather than every digit of the PLUR behind it, and the warning of an expired stamp saying how it is switched off.
+ * rather than every digit of the PLUR behind it, the warning of an expired stamp saying how it is switched off, and the
+ * warning of a low chequebook saying where it is deposited into.
  */
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { comingNotice, stampExpiredWarningText, xbzzText, xdaiText } from '../../src/domain/funding/autoTopUpTexts.js';
+import {
+  chequebookLowWarningText,
+  comingNotice,
+  newWarningsNotice,
+  stampExpiredWarningText,
+  xbzzText,
+  xdaiText,
+} from '../../src/domain/funding/autoTopUpTexts.js';
 
 describe('the amounts in the words of stamp auto top-up', () => {
   it('are written to two decimals, rounded half up', () => {
@@ -70,5 +78,41 @@ describe('the warning of a marked stamp that expired', () => {
       text,
       /Buy a new batch with Buy new on its row of the Stamps tab, mark the new one, then disable auto top-up for this batch on the Auto top-up tab\. Batch: 0x(ab){32}\.$/,
     );
+  });
+});
+
+describe('the warning of a low chequebook', () => {
+  it('names the node, what it can pay out and the floor to two decimals, and points to the Chequebooks tab', () => {
+    const text = chequebookLowWarningText({
+      nodeLabel: 'Catalogue node',
+      gateway: false,
+      availablePlur: '4567000000000000',
+      thresholdPlur: '10000000000000000',
+    });
+    assert.equal(
+      text,
+      'The chequebook of Catalogue node holds 0.46 xBZZ it can pay out, under the 1.00 xBZZ of the chequebook ' +
+        "warning. It pays the node's peers for bandwidth. Deposit into it on the Chequebooks tab of the Funding page.",
+    );
+  });
+
+  it("says of a gateway's that the manager does not move it, and points nowhere in the admin", () => {
+    const text = chequebookLowWarningText({
+      nodeLabel: 'Main stage gateway',
+      gateway: true,
+      availablePlur: '0',
+      thresholdPlur: '10000000000000000',
+    });
+    assert.match(text, /^The chequebook of Main stage gateway holds 0\.00 xBZZ it can pay out, under the 1\.00 xBZZ/);
+    assert.match(
+      text,
+      /The manager does not move a gateway's chequebook, so deposit into it through the node's own Bee API\.$/,
+    );
+    assert.doesNotMatch(text, /Chequebooks tab/);
+  });
+
+  it(`titles its first notice "a node's chequebook is low"`, () => {
+    const notice = newWarningsNotice([{ kind: 'chequebook_low', message: 'It is low.', since: new Date(0) }]);
+    assert.equal(notice.title, "Stamp auto top-up: a node's chequebook is low");
   });
 });

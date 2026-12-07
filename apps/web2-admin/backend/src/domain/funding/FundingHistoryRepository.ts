@@ -304,6 +304,7 @@ const SETTINGS_KEYS: readonly (keyof AutoTopUpSettings)[] = [
   'lookAheadDays',
   'marginPercent',
   'xdaiWarningWei',
+  'chequebookWarningPlur',
   'dailyCeilingPlur',
 ];
 
@@ -318,6 +319,10 @@ function settingsOf(value: unknown): AutoTopUpSettings {
     lookAheadDays: whole('lookAheadDays'),
     marginPercent: whole('marginPercent'),
     xdaiWarningWei: typeof kept.xdaiWarningWei === 'string' ? kept.xdaiWarningWei : AUTO_TOPUP_DEFAULTS.xdaiWarningWei,
+    chequebookWarningPlur:
+      typeof kept.chequebookWarningPlur === 'string'
+        ? kept.chequebookWarningPlur
+        : AUTO_TOPUP_DEFAULTS.chequebookWarningPlur,
     dailyCeilingPlur:
       typeof kept.dailyCeilingPlur === 'string' || kept.dailyCeilingPlur === null
         ? kept.dailyCeilingPlur
