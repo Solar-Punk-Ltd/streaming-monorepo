@@ -186,7 +186,7 @@ function whenSent(
   return `${lookAhead} after the alert, which goes out at the next run.`;
 }
 
-/** The numbers as typed on the Auto top-up tab: whole numbers, and the two amounts in xDAI and xBZZ. */
+/** The numbers as typed on the Auto top-up tab: whole numbers, and the three amounts in xDAI and xBZZ. */
 export interface NumbersDraft {
   topUpUnderDays: string;
   topUpToDays: string;
@@ -194,6 +194,8 @@ export interface NumbersDraft {
   marginPercent: string;
   /** xDAI, as typed. */
   xdaiWarning: string;
+  /** xBZZ, as typed. */
+  chequebookWarning: string;
   /** xBZZ, as typed; empty, the ceiling follows half the monthly estimate. */
   dailyCeiling: string;
 }
@@ -206,6 +208,7 @@ export function numbersDraftOf(settings: AutoTopUpSettings): NumbersDraft {
     lookAheadDays: String(settings.lookAheadDays),
     marginPercent: String(settings.marginPercent),
     xdaiWarning: formatUnits(settings.xdaiWarningWei, XDAI_DECIMALS),
+    chequebookWarning: formatUnits(settings.chequebookWarningPlur, XBZZ_DECIMALS),
     dailyCeiling: settings.dailyCeilingPlur === null ? '' : formatUnits(settings.dailyCeilingPlur, XBZZ_DECIMALS),
   };
 }
@@ -221,6 +224,9 @@ function wholeOf(typed: string): number {
 /** Said when the xDAI warning is left empty. */
 export const XDAI_WARNING_EMPTY = 'The xDAI warning is an amount of xDAI.';
 
+/** Said when the chequebook warning is left empty. */
+export const CHEQUEBOOK_WARNING_EMPTY = 'The chequebook warning is an amount of xBZZ.';
+
 /**
  * The typed numbers as the API takes them, and every reason they cannot be saved: the common
  * `autoTopUpSettingsProblems`, and before it why an amount cannot be read.
@@ -230,6 +236,9 @@ export function readNumbersDraft(draft: NumbersDraft): { settings: AutoTopUpSett
   const xdai = readAmount(draft.xdaiWarning, XDAI_DECIMALS);
   if (xdai.kind === 'empty') problems.push(XDAI_WARNING_EMPTY);
   if (xdai.kind === 'invalid') problems.push(`The xDAI warning: ${xdai.problem}`);
+  const chequebook = readAmount(draft.chequebookWarning, XBZZ_DECIMALS);
+  if (chequebook.kind === 'empty') problems.push(CHEQUEBOOK_WARNING_EMPTY);
+  if (chequebook.kind === 'invalid') problems.push(`The chequebook warning: ${chequebook.problem}`);
   const ceiling = readAmount(draft.dailyCeiling, XBZZ_DECIMALS);
   if (ceiling.kind === 'invalid') problems.push(`The daily ceiling: ${ceiling.problem}`);
   const settings: AutoTopUpSettings = {
@@ -238,6 +247,7 @@ export function readNumbersDraft(draft: NumbersDraft): { settings: AutoTopUpSett
     lookAheadDays: wholeOf(draft.lookAheadDays),
     marginPercent: wholeOf(draft.marginPercent),
     xdaiWarningWei: xdai.kind === 'ok' ? xdai.value : '0',
+    chequebookWarningPlur: chequebook.kind === 'ok' ? chequebook.value : '0',
     dailyCeilingPlur: ceiling.kind === 'ok' ? ceiling.value : null,
   };
   return { settings, problems: [...problems, ...autoTopUpSettingsProblems(settings)] };
@@ -251,6 +261,7 @@ export function sameSettings(a: AutoTopUpSettings, b: AutoTopUpSettings): boolea
     a.lookAheadDays === b.lookAheadDays &&
     a.marginPercent === b.marginPercent &&
     a.xdaiWarningWei === b.xdaiWarningWei &&
+    a.chequebookWarningPlur === b.chequebookWarningPlur &&
     a.dailyCeilingPlur === b.dailyCeilingPlur
   );
 }

@@ -251,6 +251,7 @@ export function settingsOf(row: AutoTopUpSettings | null): AutoTopUpSettings {
     lookAheadDays: row.lookAheadDays,
     marginPercent: row.marginPercent,
     xdaiWarningWei: row.xdaiWarningWei,
+    chequebookWarningPlur: row.chequebookWarningPlur,
     dailyCeilingPlur: row.dailyCeilingPlur,
   };
 }

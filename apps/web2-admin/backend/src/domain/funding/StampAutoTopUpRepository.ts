@@ -32,6 +32,7 @@ interface SettingsDbRow {
   look_ahead_days: number;
   margin_percent: number;
   xdai_warning_wei: string;
+  chequebook_warning_plur: string;
   daily_ceiling_plur: string | null;
   updated_at: Date;
   updated_by: string;
@@ -66,6 +67,7 @@ interface MarkDbRow {
 interface WarningDbRow {
   kind: AutoTopUpWarningKind;
   batch_id: string | null;
+  node_id: string | null;
   since: Date;
   message: string;
   notified_at: Date | null;
@@ -127,7 +129,7 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
   async settings(): Promise<AutoTopUpSettingsRow | null> {
     const result = await this.pool.query<SettingsDbRow>(
       `SELECT top_up_under_days, top_up_to_days, look_ahead_days, margin_percent, xdai_warning_wei::text,
-              daily_ceiling_plur::text, updated_at, updated_by
+              chequebook_warning_plur::text, daily_ceiling_plur::text, updated_at, updated_by
          FROM stamp_auto_topup_settings`,
     );
     const row = result.rows[0];
@@ -138,6 +140,7 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
       lookAheadDays: row.look_ahead_days,
       marginPercent: row.margin_percent,
       xdaiWarningWei: row.xdai_warning_wei,
+      chequebookWarningPlur: row.chequebook_warning_plur,
       dailyCeilingPlur: row.daily_ceiling_plur,
       updatedAt: row.updated_at,
       updatedBy: row.updated_by,
@@ -148,15 +151,16 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
     await this.pool.query(
       `INSERT INTO stamp_auto_topup_settings (
          id, top_up_under_days, top_up_to_days, look_ahead_days, margin_percent, xdai_warning_wei,
-         daily_ceiling_plur, updated_at, updated_by
+         chequebook_warning_plur, daily_ceiling_plur, updated_at, updated_by
        )
-       VALUES (TRUE, $1, $2, $3, $4, $5::numeric, $6::numeric, $7, $8)
+       VALUES (TRUE, $1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric, $8, $9)
        ON CONFLICT (id) DO UPDATE
           SET top_up_under_days = EXCLUDED.top_up_under_days,
               top_up_to_days = EXCLUDED.top_up_to_days,
               look_ahead_days = EXCLUDED.look_ahead_days,
               margin_percent = EXCLUDED.margin_percent,
               xdai_warning_wei = EXCLUDED.xdai_warning_wei,
+              chequebook_warning_plur = EXCLUDED.chequebook_warning_plur,
               daily_ceiling_plur = EXCLUDED.daily_ceiling_plur,
               updated_at = EXCLUDED.updated_at,
               updated_by = EXCLUDED.updated_by`,
@@ -166,6 +170,7 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
         settings.lookAheadDays,
         settings.marginPercent,
         settings.xdaiWarningWei,
+        settings.chequebookWarningPlur,
         settings.dailyCeilingPlur,
         at,
         by,
@@ -279,13 +284,14 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
 
   async warnings(): Promise<AutoTopUpWarningRow[]> {
     const result = await this.pool.query<WarningDbRow>(
-      `SELECT kind, batch_id, since, message, notified_at
+      `SELECT kind, batch_id, node_id, since, message, notified_at
          FROM stamp_auto_topup_warnings
-        ORDER BY since, kind, batch_id NULLS FIRST`,
+        ORDER BY since, kind, batch_id NULLS FIRST, node_id NULLS FIRST`,
     );
     return result.rows.map((row) => ({
       kind: row.kind,
       batchId: row.batch_id,
+      nodeId: row.node_id,
       since: row.since,
       message: row.message,
       notifiedAt: row.notified_at,
@@ -294,17 +300,18 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
 
   async raiseWarning(key: AutoTopUpWarningKey, message: string, at: Date): Promise<void> {
     await this.pool.query(
-      `INSERT INTO stamp_auto_topup_warnings (kind, batch_id, since, message)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (kind, COALESCE(batch_id, '')) DO UPDATE SET message = EXCLUDED.message`,
-      [key.kind, key.batchId, at, message],
+      `INSERT INTO stamp_auto_topup_warnings (kind, batch_id, node_id, since, message)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (kind, COALESCE(batch_id, ''), COALESCE(node_id, '')) DO UPDATE SET message = EXCLUDED.message`,
+      [key.kind, key.batchId, key.nodeId ?? null, at, message],
     );
   }
 
   async clearWarning(key: AutoTopUpWarningKey): Promise<void> {
     await this.pool.query(
-      'DELETE FROM stamp_auto_topup_warnings WHERE kind = $1 AND batch_id IS NOT DISTINCT FROM $2::text',
-      [key.kind, key.batchId],
+      `DELETE FROM stamp_auto_topup_warnings
+        WHERE kind = $1 AND batch_id IS NOT DISTINCT FROM $2::text AND node_id IS NOT DISTINCT FROM $3::text`,
+      [key.kind, key.batchId, key.nodeId ?? null],
     );
   }
 
@@ -313,10 +320,11 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
     await this.pool.query(
       `UPDATE stamp_auto_topup_warnings
           SET notified_at = $3
-        WHERE (kind, COALESCE(batch_id, '')) IN (
-          SELECT kind, batch_id FROM unnest($1::text[], $2::text[]) AS named (kind, batch_id)
+        WHERE (kind, COALESCE(batch_id, ''), COALESCE(node_id, '')) IN (
+          SELECT kind, batch_id, node_id
+            FROM unnest($1::text[], $2::text[], $4::text[]) AS named (kind, batch_id, node_id)
         )`,
-      [keys.map((key) => key.kind), keys.map((key) => key.batchId ?? ''), at],
+      [keys.map((key) => key.kind), keys.map((key) => key.batchId ?? ''), at, keys.map((key) => key.nodeId ?? '')],
     );
   }
 

@@ -140,6 +140,28 @@ describe('the auto top-up routes', () => {
     assert.equal(view.settingsSavedBy, 'owner');
   });
 
+  it('save the chequebook warning, and refuse settings without it or with one that is no amount', async () => {
+    const settings = { ...AUTO_TOPUP_DEFAULTS, chequebookWarningPlur: '50000000000000000' };
+    const saved = await send('PUT', FUNDING_AUTO_TOPUP_SETTINGS_PATH, { password: PASSWORD, settings });
+    assert.equal(saved.status, 200);
+    assert.equal(((await saved.json()) as AutoTopUpView).settings.chequebookWarningPlur, '50000000000000000');
+    assert.equal(store.settingsRow?.chequebookWarningPlur, '50000000000000000');
+
+    const { chequebookWarningPlur: _left, ...without } = settings;
+    const missing = await send('PUT', FUNDING_AUTO_TOPUP_SETTINGS_PATH, { password: PASSWORD, settings: without });
+    assert.equal(missing.status, 400);
+
+    const refused = await send('PUT', FUNDING_AUTO_TOPUP_SETTINGS_PATH, {
+      password: PASSWORD,
+      settings: { ...settings, chequebookWarningPlur: '0.5' },
+    });
+    assert.equal(refused.status, 400);
+    assert.deepEqual(((await refused.json()) as { errors: string[] }).errors, [
+      'The chequebook warning is an amount of xBZZ.',
+    ]);
+    assert.equal(store.settingsRow?.chequebookWarningPlur, '50000000000000000');
+  });
+
   it('mark a stamp, and answer 409 not_markable with a sentence for one the admin cannot top up', async () => {
     const marked = await send('PUT', FUNDING_AUTO_TOPUP_MARKS_PATH, {
       marked: true,

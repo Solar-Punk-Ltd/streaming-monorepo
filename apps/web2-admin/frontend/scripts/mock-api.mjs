@@ -3380,6 +3380,7 @@ const HISTORY_SETTINGS_BEFORE = {
   lookAheadDays: 1,
   marginPercent: 10,
   xdaiWarningWei: '100000000000000000',
+  chequebookWarningPlur: '10000000000000000',
   dailyCeilingPlur: null,
 };
 

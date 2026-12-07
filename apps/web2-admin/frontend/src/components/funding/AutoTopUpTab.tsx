@@ -162,8 +162,15 @@ function markOf(warning: AutoTopUpWarning, stamps: readonly AutoTopUpStampState[
   return stamps.find((stamp) => markKey(stamp.batchId) === key) ?? null;
 }
 
+/** The node a warning about a chequebook names: its label and id, or its id while the manager does not list it. */
+function warningNodeText(warning: AutoTopUpWarning): string | null {
+  if (warning.nodeId === null) return null;
+  return warning.nodeLabel === null ? `Node ${warning.nodeId}` : `Node ${warning.nodeLabel} (${warning.nodeId})`;
+}
+
 /**
  * The warnings that stand, each with since when and when a notice last told of it, or a line saying there are none. A
+ * warning about a node's chequebook names the node above its words. A
  * warning about a marked stamp, a top-up that failed or a stamp that expired, has Disable auto top-up for this stamp
  * under its words, outlined as the Stamps tab's Auto top-up off is: it takes the stamp's mark off, and the warning goes
  * with it. It is how a stamp the Stamps tab no longer lists, such as a batch its node holds no more, is switched off.
@@ -205,9 +212,15 @@ function Warnings({
       {error ? <Alert severity="error">{error}</Alert> : null}
       {warnings.map((warning) => {
         const stamp = markOf(warning, stamps);
+        const node = warningNodeText(warning);
         return (
-          <Alert key={`${warning.kind}:${warning.batchId ?? ''}:${warning.since}`} severity="warning">
+          <Alert
+            key={`${warning.kind}:${warning.batchId ?? ''}:${warning.nodeId ?? ''}:${warning.since}`}
+            severity="warning"
+            data-warning={warning.kind}
+          >
             <Stack spacing={0.25}>
+              {node ? <Typography variant="subtitle2">{node}</Typography> : null}
               <span>{warning.message}</span>
               <Typography variant="caption">
                 {`Since ${formatDateTime(warning.since)}, ${warning.notifiedAt ? `notified ${formatDateTime(warning.notifiedAt)}` : 'not notified yet'}.`}
@@ -434,6 +447,11 @@ const NUMBER_FIELDS: readonly { key: keyof NumbersDraft; label: string; help: st
     help: 'Added to the cost in the alert and to what the wallet job sends.',
   },
   { key: 'xdaiWarning', label: 'xDAI warning (xDAI)', help: 'The brand wallet holding less is warned about.' },
+  {
+    key: 'chequebookWarning',
+    label: 'Chequebook warning (xBZZ)',
+    help: "A node's chequebook holding less is warned about.",
+  },
   { key: 'dailyCeiling', label: 'Daily ceiling (xBZZ)', help: 'Empty, it follows half the monthly estimate.' },
 ];
 

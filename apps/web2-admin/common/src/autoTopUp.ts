@@ -74,7 +74,8 @@ export const AUTO_TOPUP_JOBS_RUNNING_ERROR = 'jobs_running';
 /**
  * The numbers of the Auto top-up tab. A marked stamp with less than `topUpUnderDays` left is due, and is topped up to
  * `topUpToDays`. The alert goes out `lookAheadDays` before a top-up falls due, and the wallet job waits that long after
- * it. `marginPercent` is added to the cost estimate in the alert and to what the wallet job sends.
+ * it. `marginPercent` is added to the cost estimate in the alert and to what the wallet job sends. The two warnings
+ * are floors: the brand wallet's xDAI, and each node's chequebook.
  */
 export interface AutoTopUpSettings {
   /** Whole days. */
@@ -88,19 +89,28 @@ export interface AutoTopUpSettings {
   /** The brand wallet holding less xDAI than this is warned about, wei as a decimal string. */
   xdaiWarningWei: string;
   /**
+   * A node's chequebook holding less xBZZ than this is warned about, every node the manager lists, PLUR as a decimal
+   * string.
+   */
+  chequebookWarningPlur: string;
+  /**
    * The most xBZZ the wallet job sends in any 24 hours, PLUR as a decimal string, or null, and then it follows half
    * the monthly estimate ({@link autoTopUpDailyCeilingPlur}).
    */
   dailyCeilingPlur: string | null;
 }
 
-/** The numbers while none were saved: under 7 days, top up to 14; a day ahead; 10%; 0.1 xDAI; the ceiling follows. */
+/**
+ * The numbers while none were saved: under 7 days, top up to 14; a day ahead; 10%; 0.1 xDAI; 1 xBZZ in a chequebook;
+ * the ceiling follows.
+ */
 export const AUTO_TOPUP_DEFAULTS: AutoTopUpSettings = {
   topUpUnderDays: 7,
   topUpToDays: 14,
   lookAheadDays: 1,
   marginPercent: 10,
   xdaiWarningWei: '100000000000000000',
+  chequebookWarningPlur: '10000000000000000',
   dailyCeilingPlur: null,
 };
 
@@ -140,6 +150,9 @@ export function autoTopUpSettingsProblems(settings: AutoTopUpSettings): string[]
     }
   }
   if (!BASE_UNITS_PATTERN.test(settings.xdaiWarningWei)) problems.push('The xDAI warning is an amount of xDAI.');
+  if (!BASE_UNITS_PATTERN.test(settings.chequebookWarningPlur)) {
+    problems.push('The chequebook warning is an amount of xBZZ.');
+  }
   if (settings.dailyCeilingPlur !== null && !BASE_UNITS_PATTERN.test(settings.dailyCeilingPlur)) {
     problems.push('The daily ceiling is an amount of xBZZ, or empty.');
   }
@@ -244,17 +257,31 @@ export interface AutoTopUpStampState {
 
 /**
  * The kinds of warning: the brand wallet's xBZZ under a month of top-ups for the marked stamps, its xDAI under the
- * threshold, a due marked stamp that could not be topped up, and a marked stamp that expired. The first three stand
- * while their cause lasts and go out in a notice once, then once a day. The last goes out once.
+ * threshold, a due marked stamp that could not be topped up, a marked stamp that expired, and a node's chequebook
+ * under the chequebook warning, for any node the manager lists, marked stamps or none. All but `stamp_expired` stand
+ * while their cause lasts and go out in a notice once, then once a day. `stamp_expired` goes out once.
  */
-export const AUTO_TOPUP_WARNING_KINDS = ['wallet_xbzz', 'wallet_xdai', 'topup_failed', 'stamp_expired'] as const;
+export const AUTO_TOPUP_WARNING_KINDS = [
+  'wallet_xbzz',
+  'wallet_xdai',
+  'topup_failed',
+  'stamp_expired',
+  'chequebook_low',
+] as const;
 export type AutoTopUpWarningKind = (typeof AUTO_TOPUP_WARNING_KINDS)[number];
 
 /** One warning that stands. */
 export interface AutoTopUpWarning {
   kind: AutoTopUpWarningKind;
-  /** The stamp it is about, or null for the brand wallet's. */
+  /** The stamp it is about, or null for the brand wallet's and a node's. */
   batchId: string | null;
+  /** The node it is about, by the manager's node id, for `chequebook_low`; null for the other kinds. */
+  nodeId: string | null;
+  /**
+   * That node's label as the manager lists it now, or null for the other kinds, and while the manager could not be
+   * read or lists the node no more.
+   */
+  nodeLabel: string | null;
   /** Since when it stands. */
   since: string;
   /** What it says, in a sentence or two. */

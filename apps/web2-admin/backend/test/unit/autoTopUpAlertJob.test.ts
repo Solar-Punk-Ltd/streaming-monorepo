@@ -24,6 +24,8 @@ import {
   AutoTopUpAlertJob,
   alertJobInputOf,
   alertReadingOf,
+  chequebookNodesOf,
+  type AlertChequebookNode,
   type AlertJobHistory,
   type AlertJobInput,
   type AlertStampNode,
@@ -147,6 +149,7 @@ function input(
     estimateDepths: Object.values(readings).flatMap((reading) => (reading.state === 'operable' ? [reading.depth] : [])),
     settingsSavedAt: null,
     confirmedTopUps: new Map(),
+    chequebookNodes: [],
     ...extra,
   };
 }
@@ -555,6 +558,229 @@ describe('the alert job keeps the warnings', () => {
     assert.ok(warningOf('topup_failed', BATCH_1), 'stands while the stamp is due');
     await run(input({ [BATCH_1]: operable(BATCH_1, 14 * DAY, RICH) }, at(2 * HOUR)));
     assert.equal(warningOf('topup_failed', BATCH_1), undefined);
+  });
+});
+
+describe("the alert job warns of a node's low chequebook", () => {
+  /** A node the manager lists, whose chequebook can pay out this much, has none, or could not be read. */
+  function chequebookNode(
+    nodeId: string,
+    chequebook: bigint | 'none' | 'unread',
+    over: Partial<AlertChequebookNode> = {},
+  ): AlertChequebookNode {
+    return {
+      nodeId,
+      label: `${nodeId} label`,
+      gateway: false,
+      chequebook:
+        typeof chequebook === 'bigint'
+          ? { state: 'read', availablePlur: chequebook.toString() }
+          : { state: chequebook },
+      ...over,
+    };
+  }
+
+  function lowOf(nodeId: string): AutoTopUpWarningRow | undefined {
+    return store.warningRows.find((row) => row.kind === 'chequebook_low' && row.nodeId === nodeId);
+  }
+
+  it('is kept by the store in memory as migration 041 keeps it: one for each node, and only with a node', async () => {
+    const low = (nodeId: string | null) => ({ kind: 'chequebook_low' as const, batchId: null, nodeId });
+    await store.raiseWarning(low('node-a'), 'Low.', T0);
+    await store.raiseWarning(low('node-b'), 'Low.', T0);
+    await store.raiseWarning(low('node-a'), 'Lower.', at(600));
+    assert.deepEqual(
+      store.warningRows.map((row) => [row.nodeId, row.message]),
+      [
+        ['node-a', 'Lower.'],
+        ['node-b', 'Low.'],
+      ],
+    );
+    await assert.rejects(() => store.raiseWarning(low(null), 'No node.', T0), /subject/);
+    await assert.rejects(() => store.raiseWarning({ kind: 'wallet_xdai', batchId: null, nodeId: 'node-a' }, 'x', T0));
+    await store.clearWarning(low('node-a'));
+    assert.deepEqual(
+      store.warningRows.map((row) => row.nodeId),
+      ['node-b'],
+    );
+  });
+
+  it('raises one for each node under the chequebook warning, and sends its notice at once', async () => {
+    await run(
+      input({}, T0, {
+        chequebookNodes: [
+          chequebookNode('node-a', XBZZ / 2n),
+          chequebookNode('node-b', 2n * XBZZ),
+          chequebookNode('catalogue', XBZZ - 1n),
+        ],
+      }),
+    );
+    assert.deepEqual(
+      store.warningRows.map((row) => [row.kind, row.batchId, row.nodeId]),
+      [
+        ['chequebook_low', null, 'node-a'],
+        ['chequebook_low', null, 'catalogue'],
+      ],
+    );
+    assert.equal(
+      lowOf('node-a')!.message,
+      'The chequebook of node-a label holds 0.50 xBZZ it can pay out, under the 1.00 xBZZ of the chequebook warning. ' +
+        "It pays the node's peers for bandwidth. Deposit into it on the Chequebooks tab of the Funding page.",
+    );
+    assert.equal(notifier.sent.length, 1);
+    assert.equal(notifier.sent[0]!.title, 'Stamp auto top-up: 2 new warnings');
+    assert.deepEqual(notifier.sent[0]!.subjects, [
+      'auto-top-up/warning/chequebook_low/node-a',
+      'auto-top-up/warning/chequebook_low/catalogue',
+    ]);
+    assert.equal(lowOf('node-a')!.notifiedAt, T0);
+  });
+
+  it('works to the saved chequebook warning, and warns of none at zero', async () => {
+    const settings = { ...AUTO_TOPUP_DEFAULTS, chequebookWarningPlur: (3n * XBZZ).toString() };
+    await run(input({}, T0, { settings, chequebookNodes: [chequebookNode('node-a', 2n * XBZZ)] }));
+    assert.match(lowOf('node-a')!.message, /holds 2\.00 xBZZ it can pay out, under the 3\.00 xBZZ/);
+    const none = { ...AUTO_TOPUP_DEFAULTS, chequebookWarningPlur: '0' };
+    await run(input({}, at(600), { settings: none, chequebookNodes: [chequebookNode('node-a', 0n)] }));
+    assert.equal(lowOf('node-a'), undefined);
+  });
+
+  it('clears it once the chequebook holds the chequebook warning, or the node has none', async () => {
+    const low = [chequebookNode('node-a', 0n), chequebookNode('node-b', 0n)];
+    await run(input({}, T0, { chequebookNodes: low }));
+    assert.ok(lowOf('node-a') && lowOf('node-b'));
+    await run(
+      input({}, at(600), { chequebookNodes: [chequebookNode('node-a', XBZZ), chequebookNode('node-b', 'none')] }),
+    );
+    assert.equal(lowOf('node-a'), undefined);
+    assert.equal(lowOf('node-b'), undefined);
+  });
+
+  it('leaves it as it stands while the chequebook could not be read', async () => {
+    await run(input({}, T0, { chequebookNodes: [chequebookNode('node-a', XBZZ / 4n)] }));
+    const raised = { ...lowOf('node-a')! };
+    await run(input({}, at(600), { chequebookNodes: [chequebookNode('node-a', 'unread')] }));
+    assert.deepEqual(lowOf('node-a'), raised);
+    await run(input({}, at(1200), { chequebookNodes: [] }));
+    assert.equal(lowOf('node-a'), undefined, 'a node the manager lists no more is cleared');
+  });
+
+  it('words it anew with the balance, keeping since when it stands and its notice', async () => {
+    await run(input({}, T0, { chequebookNodes: [chequebookNode('node-a', XBZZ / 2n)] }));
+    await run(input({}, at(600), { chequebookNodes: [chequebookNode('node-a', XBZZ / 5n)] }));
+    const warning = lowOf('node-a')!;
+    assert.match(warning.message, /holds 0\.20 xBZZ/);
+    assert.equal(warning.since, T0);
+    assert.equal(warning.notifiedAt, T0);
+    assert.equal(notifier.sent.length, 1);
+  });
+
+  it("tells of a gateway's without pointing to the Chequebooks tab", async () => {
+    await run(input({}, T0, { chequebookNodes: [chequebookNode('gw', 0n, { gateway: true })] }));
+    assert.match(lowOf('gw')!.message, /The manager does not move a gateway's chequebook/);
+    assert.doesNotMatch(lowOf('gw')!.message, /Chequebooks tab/);
+  });
+
+  it('repeats a standing one daily beside a new one for another node', async () => {
+    await run(input({}, T0, { chequebookNodes: [chequebookNode('node-a', 0n)] }));
+    const later = at(DAY + 600);
+    await run(input({}, later, { chequebookNodes: [chequebookNode('node-a', 0n), chequebookNode('node-b', 0n)] }));
+    assert.deepEqual(
+      notifier.sent.map((notice) => notice.title),
+      [
+        "Stamp auto top-up: a node's chequebook is low",
+        "Stamp auto top-up: a node's chequebook is low",
+        'Stamp auto top-up: 1 warning still standing',
+      ],
+    );
+    assert.deepEqual(notifier.sent[2]!.subjects, ['auto-top-up/warning/chequebook_low/node-a']);
+    assert.equal(lowOf('node-a')!.notifiedAt, later);
+    assert.equal(lowOf('node-b')!.notifiedAt, later);
+  });
+
+  it('runs on the tick context with no stamp marked, over every node the manager lists', async () => {
+    store = new InMemoryStampAutoTopUpStore();
+    job = new AutoTopUpAlertJob(store, notifier, silent);
+    const inventory = stampInventory();
+    const chequebook = (plur: bigint) => ({
+      address: null,
+      availablePlur: plur.toString(),
+      totalPlur: plur.toString(),
+      readError: null,
+    });
+    const [uploader, gateway, rung] = inventory.stages[0]!.nodes;
+    uploader!.chequebook = chequebook(0n);
+    gateway!.chequebook = chequebook(2n * XBZZ);
+    rung!.chequebook = null;
+    inventory.catalogue!.chequebook = chequebook(XBZZ / 10n);
+    const result = await job.run({
+      now: T0,
+      settings: AUTO_TOPUP_DEFAULTS,
+      funding: { inventory, postage: POSTAGE, brandWallet: null, pins: new Map() },
+      stamps: [],
+    });
+    assert.equal(result.ok, true);
+    assert.match(result.outcome, /^0 of 0 marked stamps have a top-up coming, 2 warnings standing/);
+    assert.deepEqual(
+      store.warningRows.map((row) => row.nodeId),
+      [NODE_A, NODE_CATALOGUE],
+    );
+    assert.match(lowOf(NODE_CATALOGUE)!.message, /^The chequebook of Catalogue node holds 0\.10 xBZZ/);
+  });
+});
+
+describe("a node's chequebook as the alert job reads it", () => {
+  it('reads every node the manager lists once by its id, the stages first and then the catalogue node', () => {
+    const inventory = stampInventory();
+    const [uploader, gateway, rung] = inventory.stages[0]!.nodes;
+    uploader!.chequebook = { address: null, availablePlur: '5', totalPlur: '7', readError: null };
+    gateway!.chequebook = null;
+    rung!.chequebook = { address: null, availablePlur: null, totalPlur: null, readError: 'It did not answer.' };
+    // The catalogue node says nothing of a chequebook, as a manager that does not read them answers.
+    assert.deepEqual(chequebookNodesOf(inventory), [
+      {
+        nodeId: NODE_A,
+        label: 'Main stage uploader',
+        gateway: false,
+        chequebook: { state: 'read', availablePlur: '5' },
+      },
+      { nodeId: 'stage-1:gateway', label: 'Main stage gateway', gateway: true, chequebook: { state: 'none' } },
+      { nodeId: 'stage-2:uploader', label: 'Main stage 720p rung', gateway: false, chequebook: { state: 'unread' } },
+      { nodeId: NODE_CATALOGUE, label: 'Catalogue node', gateway: false, chequebook: { state: 'unread' } },
+    ]);
+  });
+
+  it('keeps a node two stages list once, where its chequebook can be moved', () => {
+    const inventory = stampInventory();
+    const shared = {
+      ...inventory.stages[0]!.nodes[0]!,
+      nodeId: 'pool:uploader',
+      label: 'Pool, unread here',
+      chequebook: { address: null, availablePlur: null, totalPlur: null, readError: 'It did not answer.' },
+    };
+    inventory.stages = [
+      { stageId: 'one', name: 'One', nodes: [shared] },
+      {
+        stageId: 'two',
+        name: 'Two',
+        nodes: [
+          {
+            ...shared,
+            label: 'Pool, read here',
+            chequebook: { address: null, availablePlur: '9', totalPlur: '9', readError: null },
+          },
+        ],
+      },
+    ];
+    inventory.catalogue = null;
+    assert.deepEqual(chequebookNodesOf(inventory), [
+      {
+        nodeId: 'pool:uploader',
+        label: 'Pool, read here',
+        gateway: false,
+        chequebook: { state: 'read', availablePlur: '9' },
+      },
+    ]);
   });
 });
 

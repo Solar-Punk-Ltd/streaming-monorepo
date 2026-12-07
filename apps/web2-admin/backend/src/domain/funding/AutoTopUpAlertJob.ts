@@ -7,6 +7,7 @@ import {
   autoTopUpStampPlan,
   autoTopUpWalletPlan,
   autoTopUpWithinAlert,
+  movableChequebook,
   type AutoTopUpSettings,
   type AutoTopUpStampPlan,
   type AutoTopUpWalletTopUp,
@@ -14,6 +15,8 @@ import {
   type FundingPostage,
   type Notice,
 } from '@streaming-monorepo/web2-admin-common';
+
+import type { FundingInventory, FundingNode } from '@streaming-monorepo/contracts';
 
 import type { Logger } from '../Logger.js';
 import type { Notifier } from '../notifications/Notifier.js';
@@ -29,6 +32,7 @@ import {
   type StampAutoTopUpStore,
 } from './StampAutoTopUpStore.js';
 import {
+  chequebookLowWarningText,
   comingNotice,
   newWarningsNotice,
   stampExpiredWarningText,
@@ -61,7 +65,8 @@ import { estimateDepthsOf, stampNameOf } from './autoTopUpReadings.js';
  * - sends the "top-ups coming up" notice when a stamp turns upcoming, at most once a day, listing every recorded alert
  *   not given yet, and with no notification channel on counts an alert as given when it is recorded;
  * - raises, words anew and clears the warnings, and sends each one's first notice at once and the daily repeats of the
- *   standing ones together;
+ *   standing ones together; a node's chequebook under the chequebook warning is warned about for every node the
+ *   manager lists, whether or not any stamp is marked;
  * - tries the notices that wait for a channel again, through the `Notifier`, before it sends any new one, so a paused
  *   alert job sends and retries nothing.
  *
@@ -99,6 +104,24 @@ export type AlertStampReading =
   | { state: 'waiting'; name: StampName }
   | { state: 'unread'; name: StampName; ttlSeconds: number | null; reason: string };
 
+/**
+ * A node's chequebook as the manager lists it now, once for each node id:
+ *
+ * - `read`: what the chequebook can still pay out, PLUR;
+ * - `none`: the node answered that it has no chequebook;
+ * - `unread`: the node could not be read about it, or the manager says nothing of chequebooks.
+ */
+export type AlertChequebookState = { state: 'read'; availablePlur: string } | { state: 'none' } | { state: 'unread' };
+
+/** One node the manager lists, with its chequebook. */
+export interface AlertChequebookNode {
+  nodeId: string;
+  label: string;
+  /** Whether it is a gateway, whose chequebook the manager does not move. */
+  gateway: boolean;
+  chequebook: AlertChequebookState;
+}
+
 /** What one run of the alert job reads. */
 export interface AlertJobInput {
   now: Date;
@@ -123,6 +146,8 @@ export interface AlertJobInput {
    * the warning counts the stamps the Auto top-up tab's estimate and the wallet job's daily ceiling count.
    */
   estimateDepths: readonly number[];
+  /** Every node the manager lists, the stages' and the catalogue node, once by node id ({@link chequebookNodesOf}). */
+  chequebookNodes: readonly AlertChequebookNode[];
 }
 
 const DAY_MS = SECONDS_PER_DAY * 1000;
@@ -141,7 +166,7 @@ function plural(count: number, one: string, many = `${one}s`): string {
 const NOT_TAKEN = 'No channel took the notice';
 
 function warningId(key: AutoTopUpWarningKey): string {
-  return `${key.kind}:${key.batchId ?? ''}`;
+  return `${key.kind}:${key.batchId ?? ''}:${key.nodeId ?? ''}`;
 }
 
 /** An operable marked stamp with the rule's answer for it. */
@@ -362,6 +387,8 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
       }
     }
 
+    await this.reckonChequebooks(input);
+
     const plannedById = new Map(planned.map((stamp) => [stamp.mark.batchId, stamp]));
     for (const mark of marks) {
       const reading = input.readings.get(mark.batchId);
@@ -410,6 +437,38 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
       }
     }
     return this.store.warnings();
+  }
+
+  /**
+   * The chequebook warning, for every node the manager lists, each once: raised while the chequebook can pay out less
+   * than the chequebook warning, cleared at or above it and for a node with no chequebook, and left as it stands while
+   * the chequebook could not be read. A node the manager lists no more has its warning cleared.
+   */
+  private async reckonChequebooks(input: AlertJobInput): Promise<void> {
+    const floor = BigInt(input.settings.chequebookWarningPlur);
+    const listed = new Set<string>();
+    for (const node of input.chequebookNodes) {
+      listed.add(node.nodeId);
+      const key: AutoTopUpWarningKey = { kind: 'chequebook_low', batchId: null, nodeId: node.nodeId };
+      const { chequebook } = node;
+      if (chequebook.state === 'unread') continue;
+      if (chequebook.state === 'read' && BigInt(chequebook.availablePlur) < floor) {
+        const message = chequebookLowWarningText({
+          nodeLabel: node.label,
+          gateway: node.gateway,
+          availablePlur: chequebook.availablePlur,
+          thresholdPlur: input.settings.chequebookWarningPlur,
+        });
+        await this.store.raiseWarning(key, message, input.now);
+      } else {
+        await this.store.clearWarning(key);
+      }
+    }
+    for (const warning of await this.store.warnings()) {
+      if (warning.kind === 'chequebook_low' && (warning.nodeId === null || !listed.has(warning.nodeId))) {
+        await this.store.clearWarning(warning);
+      }
+    }
   }
 
   /**
@@ -687,6 +746,32 @@ export function alertJobInputOf(
     walletJobPaused,
     readings,
     estimateDepths: estimateDepthsOf(context.stamps),
+    chequebookNodes: chequebookNodesOf(context.funding.inventory),
     ...history,
   };
+}
+
+/**
+ * Every node the inventory lists, each stage's nodes and then the catalogue node, once by node id. A node listed in
+ * several places, a node pool two stages share or the catalogue node that is a stage's too, is kept where its
+ * chequebook can be moved, as the Chequebooks tab keeps it, or else where it is first listed.
+ */
+export function chequebookNodesOf(inventory: FundingInventory): AlertChequebookNode[] {
+  const byId = new Map<string, FundingNode>();
+  for (const node of [
+    ...inventory.stages.flatMap((stage) => stage.nodes),
+    ...(inventory.catalogue ? [inventory.catalogue] : []),
+  ]) {
+    const kept = byId.get(node.nodeId);
+    if (!kept || (!movableChequebook(kept) && movableChequebook(node))) byId.set(node.nodeId, node);
+  }
+  return [...byId.values()].map((node): AlertChequebookNode => {
+    const chequebook = node.chequebook;
+    let state: AlertChequebookState;
+    if (chequebook === null) state = { state: 'none' };
+    else if (chequebook === undefined || chequebook.readError !== null || chequebook.availablePlur === null) {
+      state = { state: 'unread' };
+    } else state = { state: 'read', availablePlur: chequebook.availablePlur };
+    return { nodeId: node.nodeId, label: node.label, gateway: node.role === 'gateway', chequebook: state };
+  });
 }

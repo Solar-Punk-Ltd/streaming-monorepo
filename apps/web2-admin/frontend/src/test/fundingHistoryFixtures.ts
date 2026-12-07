@@ -135,8 +135,13 @@ export const HISTORY_LINES: FundingHistoryLine[] = [
     at: at(60),
     detail: {
       before: AUTO_TOPUP_DEFAULTS,
-      after: { ...AUTO_TOPUP_DEFAULTS, topUpUnderDays: 10, marginPercent: 15 },
-      changed: ['topUpUnderDays', 'marginPercent'],
+      after: {
+        ...AUTO_TOPUP_DEFAULTS,
+        topUpUnderDays: 10,
+        marginPercent: 15,
+        chequebookWarningPlur: '25000000000000000',
+      },
+      changed: ['topUpUnderDays', 'marginPercent', 'chequebookWarningPlur'],
     },
   },
   {

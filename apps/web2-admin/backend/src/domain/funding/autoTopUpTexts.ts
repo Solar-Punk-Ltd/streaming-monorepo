@@ -102,6 +102,27 @@ export function walletXdaiWarningText(input: {
   );
 }
 
+/**
+ * A node's chequebook is under the chequebook warning: the node, what it can pay out, the floor, and where to deposit.
+ * The Chequebooks tab of the Funding page lists every node with a chequebook, the catalogue node first, and deposits
+ * into an uploader's or a rung's. The manager never moves a gateway's chequebook, so a gateway's is not sent there.
+ */
+export function chequebookLowWarningText(input: {
+  nodeLabel: string;
+  /** Whether the node is a gateway, whose chequebook the manager does not move. */
+  gateway: boolean;
+  availablePlur: string;
+  thresholdPlur: string;
+}): string {
+  const where = input.gateway
+    ? "The manager does not move a gateway's chequebook, so deposit into it through the node's own Bee API."
+    : 'Deposit into it on the Chequebooks tab of the Funding page.';
+  return (
+    `The chequebook of ${input.nodeLabel} holds ${xbzzText(input.availablePlur)} it can pay out, under the ` +
+    `${xbzzText(input.thresholdPlur)} of the chequebook warning. It pays the node's peers for bandwidth. ${where}`
+  );
+}
+
 /** A due marked stamp could not be topped up: the stamp, its time left, the reason, and what a person can do. */
 export function topUpFailedWarningText(input: {
   stamp: StampName;
@@ -256,6 +277,7 @@ const WARNING_TITLES = {
   wallet_xdai: 'the brand wallet is low on xDAI',
   topup_failed: 'a top-up failed',
   stamp_expired: 'a marked stamp expired',
+  chequebook_low: "a node's chequebook is low",
 } as const;
 
 /** A warning as a notice carries it. */

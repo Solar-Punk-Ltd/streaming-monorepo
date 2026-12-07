@@ -259,6 +259,7 @@ export const HISTORY_SETTINGS: readonly { key: keyof AutoTopUpSettings; label: s
   { key: 'lookAheadDays', label: 'Look ahead' },
   { key: 'marginPercent', label: 'Margin' },
   { key: 'xdaiWarningWei', label: 'xDAI warning' },
+  { key: 'chequebookWarningPlur', label: 'Chequebook warning' },
   { key: 'dailyCeilingPlur', label: 'Daily ceiling' },
 ];
 
@@ -273,6 +274,8 @@ export function settingText(settings: AutoTopUpSettings, key: keyof AutoTopUpSet
       return `${settings.marginPercent}%`;
     case 'xdaiWarningWei':
       return `${formatUnits(settings.xdaiWarningWei, XDAI_DECIMALS)} xDAI`;
+    case 'chequebookWarningPlur':
+      return `${formatUnits(settings.chequebookWarningPlur, XBZZ_DECIMALS)} xBZZ`;
     case 'dailyCeilingPlur':
       return settings.dailyCeilingPlur === null
         ? 'Half the monthly estimate'
