@@ -126,7 +126,7 @@ function operable(batchId: string, ttlSeconds: number, holder: AlertStampNode, d
 }
 
 function unreadOf(batchId: string): AlertStampReading {
-  return { state: 'unread', name: stampName(batchId), ttlSeconds: null, reason: 'Its node could not be read.' };
+  return { state: 'unread', name: stampName(batchId), ttlSeconds: null, reason: "node-a label can't be read" };
 }
 
 function plan(ttlSeconds: number, settings: AutoTopUpSettings = AUTO_TOPUP_DEFAULTS, depth = 20) {
@@ -214,23 +214,15 @@ describe('the alert job records an alert', () => {
     );
     assert.equal(notifier.sent.length, 1);
     const notice = notifier.sent[0]!;
-    assert.equal(notice.title, 'Stamp auto top-up: 2 top-ups coming up');
+    assert.equal(notice.title, '[Funding] 2 stamp top-ups coming up');
     assert.deepEqual(notice.subjects, [autoTopUpComingSubject(BATCH_1), autoTopUpComingSubject(BATCH_2)]);
     assert.equal(notice.raisedAt, T0);
     assert.match(
       notice.text,
-      /Stage b1 \(batch 0xb1b1b1b1…, on node-a label\): 7 days 12 hours left, due 2026-11-25 00:00 UTC\. Adds 7 days/,
+      /^- Stage b1 \(node-a label\): 7 d 12 h left, due 25 Nov 00:00 UTC\. \+7 days for 0\.30 xBZZ\. Node has enough\.\n/,
     );
-    assert.match(notice.text, /Stage c2 .*: 8 days 12 hours left/);
-    assert.match(
-      notice.text,
-      /node-a label holds 100\.00 xBZZ and 1\.00 xDAI\. It holds enough: the brand wallet sends it nothing\./,
-    );
-    assert.match(
-      notice.text,
-      /The brand wallet, 0x1234567890123456789012345678901234567890, holds 100\.00 xBZZ and 1\.00 xDAI/,
-    );
-    assert.match(notice.text, /It covers them\./);
+    assert.match(notice.text, /\n- Stage c2 \(node-a label\): 8 d 12 h left, .* Node has enough\.\n/);
+    assert.match(notice.text, /\nBrand wallet: 100\.00 xBZZ, 1\.00 xDAI\. Enough\.\n/);
     assert.equal(alertOf(BATCH_1)?.alertedAt, T0);
     assert.equal(alertOf(BATCH_2)?.alertedAt, T0);
     assert.equal(store.noticesRow.lastComingAt, T0);
@@ -250,7 +242,7 @@ describe('the alert job records an alert', () => {
       input({ [BATCH_1]: operable(BATCH_1, 6.5 * DAY, RICH), [BATCH_2]: operable(BATCH_2, 6.6 * DAY, RICH) }, at(DAY)),
     );
     assert.equal(notifier.sent.length, 2);
-    assert.equal(notifier.sent[1]!.title, 'Stamp auto top-up: 1 top-up coming up');
+    assert.equal(notifier.sent[1]!.title, '[Funding] 1 stamp top-up coming up');
     assert.match(notifier.sent[1]!.text, /Stage c2/);
     assert.doesNotMatch(notifier.sent[1]!.text, /Stage b1/);
     assert.equal(alertOf(BATCH_2)?.alertedAt?.getTime(), at(DAY).getTime());
@@ -272,7 +264,7 @@ describe('the alert job records an alert', () => {
     assert.equal(alert.gasSend, true);
     assert.match(
       notifier.sent[0]!.text,
-      /The brand wallet sends it [\d.]+ xBZZ and 0\.01 xDAI for gas at 2026-11-25 12:00 UTC at the earliest/,
+      /\n {2}node-a label is short: the brand wallet sends it [\d.]+ xBZZ and 0\.01 xDAI for gas from 25 Nov 12:00 UTC\.\n/,
     );
   });
 
@@ -280,19 +272,25 @@ describe('the alert job records an alert', () => {
     await run(input({ [BATCH_1]: operable(BATCH_1, 1.5 * DAY, node('node-a', WALLET_A, 0n, XDAI)) }, T0));
     assert.match(
       notifier.sent[0]!.text,
-      /without waiting 1 day after this notice, since a stamp of it has under 2 days left/,
+      /node-a label is short: the brand wallet sends it [\d.]+ xBZZ without waiting, as a stamp has under 2 d left\./,
     );
   });
 
   it('says the wallet job is paused, or that the node waits for its address to be confirmed', async () => {
     const short = node('node-a', WALLET_A, 0n, XDAI);
     await run(input({ [BATCH_1]: operable(BATCH_1, 7.5 * DAY, short) }, T0, { walletJobPaused: true }));
-    assert.match(notifier.sent[0]!.text, /the wallet job is paused: fund it on the Balance tab/);
+    assert.match(
+      notifier.sent[0]!.text,
+      /node-a label is short [\d.]+ xBZZ, and the wallet job is paused: fund it on Funding → Balance/,
+    );
     store.noticesRow.lastComingAt = null;
     await store.setAlert(BATCH_1, null);
     const unconfirmed = node('node-a', WALLET_A, 0n, XDAI, 'changed');
     await run(input({ [BATCH_1]: operable(BATCH_1, 7.5 * DAY, unconfirmed) }, at(HOUR)));
-    assert.match(notifier.sent[1]!.text, /until a person confirms its address on the Balance tab/);
+    assert.match(
+      notifier.sent[1]!.text,
+      /node-a label is short [\d.]+ xBZZ, and its address isn't confirmed: confirm it on Funding → Balance\./,
+    );
   });
 
   it('records a new alert, to be given afresh, when the node lacks more than the alert said', async () => {
@@ -469,11 +467,14 @@ describe('the alert job keeps the warnings', () => {
     const warning = warningOf('wallet_xbzz')!;
     assert.match(
       warning.message,
-      /^The brand wallet holds 1\.00 xBZZ, under the \d+\.\d{2} xBZZ that 30 days of top-ups/,
+      /^Brand wallet low on xBZZ\n1\.00 xBZZ left; a month of top-ups needs \d+\.\d{2} \(lasts about \d+ days\)\.\n/,
     );
-    assert.match(warning.message, /It covers about \d+ days of top-ups\. Send xBZZ to the brand wallet, 0x1234/);
+    assert.match(
+      warning.message,
+      /\nSend at least \d+\.\d{2} xBZZ to 0x1234567890123456789012345678901234567890 on Gnosis Chain\.$/,
+    );
     assert.equal(notifier.sent.length, 1);
-    assert.equal(notifier.sent[0]!.title, 'Stamp auto top-up: the brand wallet is low on xBZZ');
+    assert.equal(notifier.sent[0]!.title, '[Funding] Brand wallet low on xBZZ');
     assert.deepEqual(notifier.sent[0]!.subjects, [autoTopUpWarningSubject({ kind: 'wallet_xbzz', batchId: null })]);
     assert.equal(warning.notifiedAt, T0);
     await run(input({ [BATCH_1]: operable(BATCH_1, 10 * DAY, RICH) }, at(HOUR)));
@@ -483,7 +484,10 @@ describe('the alert job keeps the warnings', () => {
   it('raises the brand wallet low on xDAI under the threshold', async () => {
     const dry = { address: BRAND, xbzzPlur: (100n * XBZZ).toString(), xdaiWei: (XDAI / 20n).toString() };
     await run(input({ [BATCH_1]: operable(BATCH_1, 10 * DAY, RICH) }, T0, { brandWallet: dry }));
-    assert.match(warningOf('wallet_xdai')!.message, /^The brand wallet holds 0\.05 xDAI, under the 0\.10 xDAI/);
+    assert.match(
+      warningOf('wallet_xdai')!.message,
+      /^Brand wallet low on xDAI\n0\.05 xDAI left \(warning at 0\.10\)\./,
+    );
   });
 
   it('keeps a wallet warning as it stands while the balance could not be read', async () => {
@@ -498,15 +502,18 @@ describe('the alert job keeps the warnings', () => {
     const readings = { [BATCH_1]: operable(BATCH_1, 10 * DAY, RICH) };
     await run(input(readings, T0, { brandWallet: dry }));
     assert.equal(notifier.sent.length, 1);
-    assert.equal(notifier.sent[0]!.title, 'Stamp auto top-up: 2 new warnings');
+    assert.equal(notifier.sent[0]!.title, '[Funding] 2 new warnings');
     await run(input(readings, at(12 * HOUR), { brandWallet: dry }));
     assert.equal(notifier.sent.length, 1, 'no repeat within a day');
     await run(input(readings, at(DAY), { brandWallet: dry }));
     assert.equal(notifier.sent.length, 2);
     const repeat = notifier.sent[1]!;
-    assert.equal(repeat.title, 'Stamp auto top-up: 2 warnings still standing');
-    assert.match(repeat.text, /^These warnings still stand\. This notice goes once a day while one does\./);
-    assert.match(repeat.text, /- Since 2026-11-24 12:00 UTC: The brand wallet holds 0\.05 xDAI/);
+    assert.equal(repeat.title, '[Funding] 2 warnings still open');
+    assert.match(repeat.text, /^- Brand wallet low on xBZZ, since 24 Nov 12:00 UTC\n/);
+    assert.match(
+      repeat.text,
+      /\n- Brand wallet low on xDAI, since 24 Nov 12:00 UTC\nDetails on Funding → Auto top-up\.\n$/,
+    );
     assert.equal(store.noticesRow.lastRepeatAt?.getTime(), at(DAY).getTime());
     await run(input(readings, at(DAY + HOUR), { brandWallet: dry }));
     assert.equal(notifier.sent.length, 2);
@@ -517,9 +524,9 @@ describe('the alert job keeps the warnings', () => {
     await run(input({ [BATCH_1]: expired }, T0));
     assert.match(
       warningOf('stamp_expired', BATCH_1)!.message,
-      /expired, or its node holds it no more.*Buy new.*Batch: 0xb1b1/,
+      /^Stamp expired: Stage b1\nOn node-a label, batch 0xb1b1…b1b1\. It can't be topped up\.\nBuy a new one/,
     );
-    assert.equal(notifier.sent[0]!.title, 'Stamp auto top-up: a marked stamp expired');
+    assert.equal(notifier.sent[0]!.title, '[Funding] Stamp expired: Stage b1');
     await run(input({ [BATCH_1]: expired }, at(2 * DAY)));
     assert.equal(notifier.sent.length, 1);
     await run(input({ [BATCH_1]: operable(BATCH_1, 10 * DAY, RICH) }, at(3 * DAY)));
@@ -534,7 +541,7 @@ describe('the alert job keeps the warnings', () => {
     await run(input({ [BATCH_1]: unreadOf(BATCH_1) }, at(70 * 60)));
     assert.match(
       warningOf('topup_failed', BATCH_1)!.message,
-      /could not be topped up\. Its time left could not be read\. Its node could not be read\. It has been so for an hour or more\./,
+      /^Top-up failed: Stage b1\nTime left unread\. node-a label can't be read, for an hour or more\.\nCheck node-a label; top the stamp up on Funding → Stamps once it reads\.$/,
     );
     await run(input({ [BATCH_1]: operable(BATCH_1, 14 * DAY, RICH) }, at(80 * 60)));
     assert.equal(store.markRows.get(BATCH_1)!.unreadSince, null);
@@ -548,7 +555,7 @@ describe('the alert job keeps the warnings', () => {
     await run(input({ [BATCH_1]: operable(BATCH_1, 7 * DAY - 61 * 60, short) }, at(HOUR), { walletJobPaused: true }));
     assert.match(
       warningOf('topup_failed', BATCH_1)!.message,
-      /It has 6 days 22 hours left\. Its node is short of xBZZ for the top-up, and the wallet job is paused\. Fund the node/,
+      /^Top-up failed: Stage b1\n6 d 22 h left\. node-a label is short of xBZZ and the wallet job is paused\.\nFund node-a label on Funding → Balance, or resume the wallet job on Funding → Auto top-up\.$/,
     );
   });
 
@@ -624,11 +631,10 @@ describe("the alert job warns of a node's low chequebook", () => {
     );
     assert.equal(
       lowOf('node-a')!.message,
-      'The chequebook of node-a label holds 0.50 xBZZ it can pay out, under the 1.00 xBZZ of the chequebook warning. ' +
-        "It pays the node's peers for bandwidth. Deposit into it on the Chequebooks tab of the Funding page.",
+      'Chequebook low: node-a label\n0.50 xBZZ left (warning at 1.00). Deposit on Funding → Chequebooks.',
     );
     assert.equal(notifier.sent.length, 1);
-    assert.equal(notifier.sent[0]!.title, 'Stamp auto top-up: 2 new warnings');
+    assert.equal(notifier.sent[0]!.title, '[Funding] 2 new warnings');
     assert.deepEqual(notifier.sent[0]!.subjects, [
       'auto-top-up/warning/chequebook_low/node-a',
       'auto-top-up/warning/chequebook_low/catalogue',
@@ -639,7 +645,7 @@ describe("the alert job warns of a node's low chequebook", () => {
   it('works to the saved chequebook warning, and warns of none at zero', async () => {
     const settings = { ...AUTO_TOPUP_DEFAULTS, chequebookWarningPlur: (3n * XBZZ).toString() };
     await run(input({}, T0, { settings, chequebookNodes: [chequebookNode('node-a', 2n * XBZZ)] }));
-    assert.match(lowOf('node-a')!.message, /holds 2\.00 xBZZ it can pay out, under the 3\.00 xBZZ/);
+    assert.match(lowOf('node-a')!.message, /\n2\.00 xBZZ left \(warning at 3\.00\)\./);
     const none = { ...AUTO_TOPUP_DEFAULTS, chequebookWarningPlur: '0' };
     await run(input({}, at(600), { settings: none, chequebookNodes: [chequebookNode('node-a', 0n)] }));
     assert.equal(lowOf('node-a'), undefined);
@@ -669,7 +675,7 @@ describe("the alert job warns of a node's low chequebook", () => {
     await run(input({}, T0, { chequebookNodes: [chequebookNode('node-a', XBZZ / 2n)] }));
     await run(input({}, at(600), { chequebookNodes: [chequebookNode('node-a', XBZZ / 5n)] }));
     const warning = lowOf('node-a')!;
-    assert.match(warning.message, /holds 0\.20 xBZZ/);
+    assert.match(warning.message, /\n0\.20 xBZZ left/);
     assert.equal(warning.since, T0);
     assert.equal(warning.notifiedAt, T0);
     assert.equal(notifier.sent.length, 1);
@@ -677,8 +683,8 @@ describe("the alert job warns of a node's low chequebook", () => {
 
   it("tells of a gateway's without pointing to the Chequebooks tab", async () => {
     await run(input({}, T0, { chequebookNodes: [chequebookNode('gw', 0n, { gateway: true })] }));
-    assert.match(lowOf('gw')!.message, /The manager does not move a gateway's chequebook/);
-    assert.doesNotMatch(lowOf('gw')!.message, /Chequebooks tab/);
+    assert.match(lowOf('gw')!.message, /Deposit through the gateway's own Bee API; the admin can't move it\.$/);
+    assert.doesNotMatch(lowOf('gw')!.message, /Chequebooks/);
   });
 
   it('repeats a standing one daily beside a new one for another node', async () => {
@@ -688,9 +694,9 @@ describe("the alert job warns of a node's low chequebook", () => {
     assert.deepEqual(
       notifier.sent.map((notice) => notice.title),
       [
-        "Stamp auto top-up: a node's chequebook is low",
-        "Stamp auto top-up: a node's chequebook is low",
-        'Stamp auto top-up: 1 warning still standing',
+        '[Funding] Chequebook low: node-a label',
+        '[Funding] Chequebook low: node-b label',
+        '[Funding] 1 warning still open',
       ],
     );
     assert.deepEqual(notifier.sent[2]!.subjects, ['auto-top-up/warning/chequebook_low/node-a']);
@@ -725,7 +731,7 @@ describe("the alert job warns of a node's low chequebook", () => {
       store.warningRows.map((row) => row.nodeId),
       [NODE_A, NODE_CATALOGUE],
     );
-    assert.match(lowOf(NODE_CATALOGUE)!.message, /^The chequebook of Catalogue node holds 0\.10 xBZZ/);
+    assert.match(lowOf(NODE_CATALOGUE)!.message, /^Chequebook low: Catalogue node\n0\.10 xBZZ left/);
   });
 });
 
@@ -791,7 +797,7 @@ describe('a notice no channel took', () => {
     assert.equal(outcome.ok, false);
     assert.match(
       outcome.outcome,
-      /No channel took the notice "Stamp auto top-up: 1 top-up coming up": email: The email service answered 401/,
+      /No channel took the notice "\[Funding\] 1 stamp top-up coming up": email: The email service answered 401/,
     );
     assert.ok(alertOf(BATCH_1) !== null, 'the alert is recorded all the same');
     assert.equal(alertOf(BATCH_1)?.alertedAt, null);
@@ -814,7 +820,7 @@ describe('a notice no channel took', () => {
     notifier.failWith = null;
     await run(input({}, at(10 * 60), { brandWallet: dry }));
     assert.equal(warningOf('wallet_xdai')?.notifiedAt?.getTime(), at(10 * 60).getTime());
-    assert.equal(notifier.sent[0]!.title, 'Stamp auto top-up: the brand wallet is low on xDAI');
+    assert.equal(notifier.sent[0]!.title, '[Funding] Brand wallet low on xDAI');
   });
 });
 
@@ -895,7 +901,7 @@ describe('the waiting notices', () => {
 
     const dry = { address: BRAND, xbzzPlur: (100n * XBZZ).toString(), xdaiWei: (XDAI / 20n).toString() };
     await run(input({}, T0, { brandWallet: dry }));
-    assert.deepEqual(taken, ['Stamp auto top-up: the brand wallet is low on xDAI']);
+    assert.deepEqual(taken, ['[Funding] Brand wallet low on xDAI']);
     assert.equal(warningOf('wallet_xdai')?.notifiedAt, T0, 'notified once one channel took it');
     assert.equal(notices.waitingRows.length, 1);
     assert.deepEqual(notices.waitingRows[0]!.subjects, [
@@ -928,8 +934,8 @@ describe('the notices', () => {
     );
     assert.equal(notifier.sent.length, 2);
     const text = notifier.sent.map((sent) => `${sent.title}\n${sent.text}`).join('\n');
-    assert.match(text, /node-b label holds 0\.00 xBZZ and 0\.00 xDAI\./);
-    assert.match(text, /It does not cover them: send it the rest\./);
+    assert.match(text, /node-b label is short: the brand wallet sends it [\d.]+ xBZZ and 0\.01 xDAI for gas/);
+    assert.match(text, /Not enough: send it the rest, to 0x1234567890123456789012345678901234567890 on Gnosis Chain\./);
     const addresses = new Set(text.match(/0x[0-9a-f]{40}(?![0-9a-f])/g));
     assert.deepEqual([...addresses], [BRAND]);
     assert.doesNotMatch(text, /password|secret|stream key|token/i);
@@ -974,7 +980,7 @@ describe('the alert job in a tick', () => {
     const reading = alertReadingOf(tick, tick.stamps[0]!);
     assert.deepEqual(reading, {
       state: 'operable',
-      name: { batchId: BATCH_STAGE, title: 'The batch of stage "Main stage"', nodeLabel: 'Main stage uploader' },
+      name: { batchId: BATCH_STAGE, title: 'Stage "Main stage"', nodeLabel: 'Main stage uploader' },
       depth: 20,
       ttlSeconds: 7.5 * DAY,
       node: {
@@ -1009,16 +1015,13 @@ describe('the alert job in a tick', () => {
 
   it('reads an unread node or batch, or a chain view not known to be current, as unread', async () => {
     const cases: [FundingInventory, string][] = [
-      [withStageBatch({}, { readError: 'The node did not answer.' }), 'Its node could not be read.'],
+      [withStageBatch({}, { readError: 'The node did not answer.' }), "Main stage uploader can't be read"],
       [
         withStageBatch({ readError: 'No answer.', depth: null, ttlSeconds: null, usable: null }),
-        'Its node could not be read.',
+        "Main stage uploader can't be read",
       ],
-      [withStageBatch({}, { chainLagBlocks: 500 }), "Its node's view of the chain is behind."],
-      [
-        withStageBatch({}, { chainLagBlocks: null }),
-        "Whether its node's view of the chain is current could not be read.",
-      ],
+      [withStageBatch({}, { chainLagBlocks: 500 }), "Main stage uploader's view of the chain is behind"],
+      [withStageBatch({}, { chainLagBlocks: null }), "Main stage uploader's view of the chain is unknown"],
     ];
     for (const [inventory, reason] of cases) {
       const tick = await context(inventory);
@@ -1066,7 +1069,7 @@ describe('the alert job in a tick', () => {
     );
     const tick = await context(inventory);
     const titles = tick.stamps.map((stamp) => alertReadingOf(tick, stamp)?.name.title);
-    assert.deepEqual(titles, ['The batch of stage "Main stage"', 'The catalogue batch', 'Archive stamp "Keynotes"']);
+    assert.deepEqual(titles, ['Stage "Main stage"', 'Catalogue batch', 'Archive stamp "Keynotes"']);
   });
 
   it('runs on the tick context: records the alert and sends its notice, and reads the wallet job paused from the store', async () => {

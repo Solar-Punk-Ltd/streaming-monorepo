@@ -122,7 +122,7 @@ describe("stamp auto top-up's view", () => {
     await notifications.addWaiting([
       {
         channel: 'slack',
-        title: 'Stamp auto top-up',
+        title: '[Funding] Brand wallet low on xDAI',
         text: 'A warning.',
         subjects: [],
         raisedAt: new Date(NOW),

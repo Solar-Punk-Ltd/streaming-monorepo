@@ -154,7 +154,7 @@ describe('the view', () => {
     await store.addWaiting([
       {
         channel: 'telegram',
-        title: 'Stamp auto top-up: a warning',
+        title: '[Funding] Brand wallet low on xDAI',
         text: 'A warning stands.',
         subjects: ['warning:1'],
         raisedAt: new Date(START),
@@ -428,8 +428,8 @@ describe('a test notice', () => {
       {
         kind: 'telegram',
         notice: {
-          title: 'Test notice from the admin',
-          text: "bob sent this test notice from the Notifications page at 2026-11-25 14:10 UTC. The admin's notices will reach you here.",
+          title: '[Admin] Test notice',
+          text: 'Sent by bob from the Notifications page at 14:10 UTC. Notices will arrive here.',
         },
       },
     ]);

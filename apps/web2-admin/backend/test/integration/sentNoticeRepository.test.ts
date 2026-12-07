@@ -32,7 +32,7 @@ function minutesOn(minutes: number): Date {
 function tried(over: Partial<SentNoticeTry> = {}): SentNoticeTry {
   return {
     channel: 'telegram',
-    title: 'Stamp auto top-up: 2 new warnings',
+    title: '[Funding] 2 new warnings',
     text: 'The brand wallet holds 1 xBZZ.',
     subjects: SUBJECTS,
     raisedAt: T0,
@@ -74,7 +74,7 @@ describe('the record of sent notices, in Postgres: the merge rule', () => {
     assert.deepEqual(await rows(), [
       {
         channel: 'telegram',
-        title: 'Stamp auto top-up: 2 new warnings',
+        title: '[Funding] 2 new warnings',
         text: 'The brand wallet holds 1 xBZZ.',
         subjects: SUBJECTS,
         raisedAt: T0,
@@ -86,7 +86,7 @@ describe('the record of sent notices, in Postgres: the merge rule', () => {
       },
       {
         channel: 'email',
-        title: 'Stamp auto top-up: 2 new warnings',
+        title: '[Funding] 2 new warnings',
         text: 'The brand wallet holds 1 xBZZ.',
         subjects: SUBJECTS,
         raisedAt: T0,
@@ -103,7 +103,7 @@ describe('the record of sent notices, in Postgres: the merge rule', () => {
     await store.recordTry(tried({ error: DOWN }));
     await store.recordTry(
       tried({
-        title: 'Stamp auto top-up: 2 warnings',
+        title: '[Funding] 2 warnings',
         text: 'Raised then. The brand wallet holds 1 xBZZ.',
         subjects: [...SUBJECTS].reverse(),
         raisedAt: minutesOn(10),
@@ -114,7 +114,7 @@ describe('the record of sent notices, in Postgres: the merge rule', () => {
     assert.deepEqual(await rows(), [
       {
         channel: 'telegram',
-        title: 'Stamp auto top-up: 2 warnings',
+        title: '[Funding] 2 warnings',
         text: 'Raised then. The brand wallet holds 1 xBZZ.',
         subjects: SUBJECTS,
         raisedAt: minutesOn(10),

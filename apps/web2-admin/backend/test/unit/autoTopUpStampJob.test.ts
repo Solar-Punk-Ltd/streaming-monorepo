@@ -163,7 +163,7 @@ describe('the stamp job', () => {
     await stamps.idle();
 
     assert.equal(result.ok, true, result.outcome);
-    assert.match(result.outcome, /^Asked to top up 0xb1b1b1b1… by 8 days for [\d.,]+ xBZZ; 0xd3d3d3d3… by 7 days/);
+    assert.match(result.outcome, /^Asked to top up 0xb1b1…b1b1 by 8 days for [\d.,]+ xBZZ; 0xd3d3…d3d3 by 7 days/);
     const rows = [...journal.rows.values()].sort((a, b) => a.position - b.position);
     assert.deepEqual(
       rows.map((row) => [row.nodeId, row.batchId, row.kind, row.days, row.expectedDepth, row.bulkId]),
@@ -198,7 +198,7 @@ describe('the stamp job', () => {
       [...journal.rows.values()].map((row) => row.batchId),
       [BATCH_STAGE],
     );
-    assert.match(result.outcome, /Waiting for the wallet job's send, since their node is short: 0xd3d3d3d3…\./);
+    assert.match(result.outcome, /Waiting for the wallet job's send, since their node is short: 0xd3d3…d3d3\./);
     assert.equal(result.ok, true);
     assert.deepEqual(failures(), [], "a short node is the wallet job's to report");
   });
@@ -282,20 +282,23 @@ describe('the stamp job', () => {
     const result = await job.run(context(marks));
 
     assert.equal(journal.rows.size, 0);
-    assert.match(result.outcome, /0xb1b1b1b1… cannot be topped up: it expired, and takes a Buy new\./);
-    assert.match(result.outcome, /0xd3d3d3d3… cannot be topped up: its node holds it no more/);
+    assert.match(result.outcome, /0xb1b1…b1b1 cannot be topped up: it expired, and takes a Buy new\./);
+    assert.match(result.outcome, /0xd3d3…d3d3 cannot be topped up: its node holds it no more/);
     assert.match(
       result.outcome,
-      /0xa4a4a4a4… cannot be topped up: it is held by a node that is the catalogue node no longer/,
+      /0xa4a4…a4a4 cannot be topped up: it is held by a node that is the catalogue node no longer/,
     );
-    assert.doesNotMatch(result.outcome, /0xc2c2c2c2/, 'a batch not usable yet just waits');
+    assert.doesNotMatch(result.outcome, /0xc2c2/, 'a batch not usable yet just waits');
     assert.equal(result.ok, false);
     assert.deepEqual(
       failures().map(([batchId]) => batchId),
       [ARCHIVE],
       "an expired stamp is the alert job's to report",
     );
-    assert.match(failures()[0]![1], /^Archive stamp "Keynotes" \(batch 0xa4a4a4a4…, on Former catalogue node\)/);
+    assert.equal(
+      failures()[0]![1],
+      `Top-up failed: Archive stamp "Keynotes"\n1 d left. Former catalogue node is no longer the catalogue node, and the admin doesn't fund it.\nTop it up outside the admin, or unmark it.`,
+    );
   });
 
   it('raises the failure of a stamp operation refused when asked for', async () => {
@@ -312,7 +315,10 @@ describe('the stamp job', () => {
       failures().map(([batchId]) => batchId),
       [BATCH_STAGE],
     );
-    assert.match(failures()[0]![1], /The stamp operation was refused: The batch of Main stage uploader/);
+    assert.match(
+      failures()[0]![1],
+      /^Top-up failed: Stage "Main stage"\n6 d left\. The top-up on Main stage uploader was refused: The batch of Main stage uploader/,
+    );
   });
 
   it('raises the failure of an operation that failed at its next run, and clears it once a top-up is confirmed', async () => {
@@ -329,7 +335,10 @@ describe('the stamp job', () => {
       failures().map(([batchId]) => batchId),
       [BATCH_STAGE],
     );
-    assert.match(failures()[0]![1], /The top-up the stamp job asked for failed: The node refused it/);
+    assert.match(
+      failures()[0]![1],
+      /\. The top-up on Main stage uploader failed: The node refused it: its wallet holds too little xBZZ\.\nCheck it on Funding → Stamps, and top it up there if it needs it\.$/,
+    );
 
     // That run asked again, and the node made it: the run after finds it confirmed, with the stamp at the level.
     manager.inventoryAnswer = inventory({ batch: fundingBatch({ ttlSeconds: 14 * DAY }) });

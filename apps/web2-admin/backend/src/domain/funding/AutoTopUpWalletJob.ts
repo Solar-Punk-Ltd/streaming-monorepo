@@ -28,7 +28,7 @@ import {
   walletGroupsOf,
   type ReadyStamp,
 } from './autoTopUpReadings.js';
-import { topUpFailedWarningText, xbzzText, xdaiText } from './autoTopUpTexts.js';
+import { topUpFailedWarningText, xbzzAmount, xbzzText, xdaiText } from './autoTopUpTexts.js';
 import { nodeName, type FundingService } from './FundingService.js';
 import type { StampAutoTopUpStore } from './StampAutoTopUpStore.js';
 
@@ -78,7 +78,7 @@ export interface AutoTopUpWalletRun {
    */
   waiting: { batchId: string; why: 'notice' | 'alert' }[];
   /** The nodes that need gas and were sent some within the last day, so none goes now, with the stamps it was for. */
-  gasToday: { nodeId: string; batchIds: string[] }[];
+  gasToday: { nodeId: string; nodeLabel: string; batchIds: string[] }[];
 }
 
 export interface AutoTopUpWalletInput {
@@ -150,7 +150,7 @@ export function planWalletSends(input: AutoTopUpWalletInput): AutoTopUpWalletRun
     if (!target) continue;
     if (gas && input.gasNodeIds.includes(target.node.nodeId)) {
       gas = false;
-      run.gasToday.push({ nodeId: target.node.nodeId, batchIds: [...batchIds] });
+      run.gasToday.push({ nodeId: target.node.nodeId, nodeLabel: target.node.label, batchIds: [...batchIds] });
     }
     if (xbzz === 0n && !gas) continue;
     const send: AutoTopUpNodeSend = {
@@ -208,6 +208,15 @@ export function transfersOf(sends: readonly AutoTopUpNodeSend[]): FundingTransfe
 
 function nameOf(send: AutoTopUpNodeSend): string {
   return nodeName({ label: send.nodeLabel, nodeId: send.nodeId });
+}
+
+/** `0.36 xBZZ and 0.01 xDAI for gas`: what a node lacks, as a warning says it. */
+function lackText(send: AutoTopUpNodeSend): string {
+  const parts = [
+    ...(BigInt(send.xbzzPlur) > 0n ? [xbzzText(send.xbzzPlur)] : []),
+    ...(send.gas ? [`${xdaiText(NODE_GAS_FUND_WEI)} for gas`] : []),
+  ];
+  return parts.join(' and ');
 }
 
 /** What a send gives a node, in words. */
@@ -298,10 +307,10 @@ export class AutoTopUpWalletJob implements AutoTopUpJobRunner {
     ];
     const failures: AutoTopUpSendFailure[] = [
       ...plan.held.map((held) => ({ batchIds: held.send.batchIds, ...holdFailure(held, input) })),
-      ...plan.gasToday.map(({ nodeId, batchIds }) => ({
+      ...plan.gasToday.map(({ nodeLabel, batchIds }) => ({
         batchIds,
-        reason: `Its node, ${nodeId}, lacks the xDAI its top-ups' gas needs, and it was sent gas within the last day already.`,
-        action: 'Fund the node with xDAI by hand on the Balance tab.',
+        reason: `${nodeLabel} needs xDAI for gas, and was sent gas in the last day already.`,
+        action: `Fund ${nodeLabel} with xDAI on Funding → Balance.`,
       })),
     ];
     const ok = plan.held.length === 0;
@@ -321,11 +330,11 @@ export class AutoTopUpWalletJob implements AutoTopUpJobRunner {
         ...plan.sends.map((send) => ({
           batchIds: send.batchIds,
           reason: busy
-            ? `Its node, ${nameOf(send)}, is short, and an earlier send from the brand wallet is not settled yet, so nothing could be sent to it.`
-            : `Its node, ${nameOf(send)}, is short, and the send to it was refused: ${getErrorMessage(error)}`,
+            ? `${send.nodeLabel} is short; an earlier brand wallet send isn't settled yet.`
+            : `${send.nodeLabel} is short; the send was refused: ${getErrorMessage(error)}`,
           action: busy
-            ? 'Look at the open send on the Balance tab. The next run tries again.'
-            : 'Look at the Balance tab, and fund the node by hand there if it needs it.',
+            ? 'Check the open send on Funding → Balance. The next run tries again.'
+            : `Check Funding → Balance, and fund ${send.nodeLabel} there if it needs it.`,
         })),
       );
       await this.raise(context, due, failures);
@@ -346,8 +355,8 @@ export class AutoTopUpWalletJob implements AutoTopUpJobRunner {
       if (!send) continue;
       failures.push({
         batchIds: send.batchIds,
-        reason: `Its node, ${nameOf(send)}, is short, and the transfer to it failed: ${item.error ?? 'no reason was given.'}`,
-        action: 'Look at the Balance tab, and fund the node by hand there if it needs it.',
+        reason: `${send.nodeLabel} is short; the transfer failed: ${item.error ?? 'no reason given.'}`,
+        action: `Check Funding → Balance, and fund ${send.nodeLabel} there if it needs it.`,
       });
     }
     await this.raise(context, due, failures);
@@ -404,32 +413,33 @@ function holdFailure(
   { send, hold }: { send: AutoTopUpNodeSend; hold: AutoTopUpSendHold },
   input: Pick<AutoTopUpWalletInput, 'ceilingPlur' | 'sentTodayPlur' | 'funding'>,
 ): { reason: string; action: string } {
-  const who = `Its node, ${nameOf(send)}, is short`;
+  const label = send.nodeLabel;
+  const who = `${label} needs ${lackText(send)}`;
   switch (hold) {
     case 'unconfirmed':
       return {
-        reason: `${who}, and no operator has confirmed the node's wallet, so the brand wallet sends it nothing.`,
-        action: "Confirm the node's wallet on the Balance tab.",
+        reason: `${who}, and its address isn't confirmed.`,
+        action: `Confirm ${label}'s address on Funding → Balance.`,
       };
     case 'changed':
       return {
-        reason: `${who}, and it answers another wallet than the one an operator confirmed, so the brand wallet sends it nothing.`,
-        action: 'Check the node, and confirm its wallet again on the Balance tab.',
+        reason: `${who}, and its address changed since it was confirmed.`,
+        action: `Check ${label}, then confirm its address again on Funding → Balance.`,
       };
     case 'ceiling':
       return {
-        reason: `${who}, and the ${xbzzText(send.xbzzPlur)} it lacks would pass the daily ceiling of ${xbzzText(input.ceilingPlur)}, of which ${xbzzText(input.sentTodayPlur)} went in the last 24 hours.`,
-        action: 'Fund the node by hand on the Balance tab, or raise the daily ceiling on the Auto top-up tab.',
+        reason: `${who}, over the daily ceiling (${xbzzAmount(input.sentTodayPlur)} of ${xbzzText(input.ceilingPlur)} used).`,
+        action: `Fund ${label} on Funding → Balance, or raise the daily ceiling.`,
       };
     case 'brand_wallet':
       return {
-        reason: `${who}, and the brand wallet cannot cover the ${xbzzText(send.xbzzPlur)} it lacks in full, fees counted.`,
-        action: `Send xBZZ and xDAI to the brand wallet${input.funding.brandWallet ? `, ${input.funding.brandWallet.address},` : ''} on Gnosis Chain.`,
+        reason: `${who}; the brand wallet can't cover it, fees counted.`,
+        action: `Send xBZZ and xDAI to ${input.funding.brandWallet?.address ?? 'the brand wallet'} on Gnosis Chain.`,
       };
     case 'no_brand_wallet':
       return {
-        reason: `${who}, and there is no brand wallet to send from, since BRAND_WALLET_SECRET is unset.`,
-        action: 'Fund the node by hand, or give the admin its brand wallet.',
+        reason: `${who}; there is no brand wallet (BRAND_WALLET_SECRET is unset).`,
+        action: `Fund ${label} by hand, or give the admin a brand wallet.`,
       };
   }
 }

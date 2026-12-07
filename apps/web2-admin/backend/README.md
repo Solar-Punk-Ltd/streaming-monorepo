@@ -1911,7 +1911,8 @@ what a node's chequebook can pay out, 1 xBZZ (`10000000000000000`) by default. T
 `chequebook_low` for any node the manager lists whose chequebook is under it, marked stamps or none. A warning carries
 `batchId` for a stamp's, and `nodeId` with `nodeLabel` for a chequebook's: the node's label as the inventory read for
 the view lists it, or null when the manager could not be read or lists the node no more. Both are null for the brand
-wallet's.
+wallet's. A warning's `message` is its subject on the first line, then its numbers and what to do, a line each,
+as `docs/architecture/funding.md` lists them.
 
 The view's `notifications` are the channels of the Notifications page, in the order of `NOTIFICATION_CHANNEL_KINDS`,
 read from `NotificationRepository` (migration 035): whether each was saved and is on, when it last took a notice, why

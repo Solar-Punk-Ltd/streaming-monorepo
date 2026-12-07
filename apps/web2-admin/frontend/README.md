@@ -656,7 +656,8 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
   (Time Left (Current): the manager's reading of the batch, which the jobs work from, in the Stamps
   tab's format), each one's cost, the cost with the margin, what the brand wallet sends its node,
   and when the alert went out and the send may go; and the warnings
-  that stand, with since when and when a notice last told of each. A warning about a node's
+  that stand, each on its lines (its subject, its numbers, what to do), with since when and when a
+  notice last told of each. A warning about a node's
   chequebook names the node above its words: its label and id, or its id alone while the manager
   does not list it. A warning about a marked stamp,
   a top-up that failed or a stamp that expired, has Disable auto top-up for this stamp under its
