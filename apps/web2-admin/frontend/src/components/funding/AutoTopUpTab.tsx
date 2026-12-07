@@ -221,7 +221,9 @@ function Warnings({
           >
             <Stack spacing={0.25}>
               {node ? <Typography variant="subtitle2">{node}</Typography> : null}
-              <span>{warning.message}</span>
+              <Box component="span" sx={{ whiteSpace: 'pre-line' }}>
+                {warning.message}
+              </Box>
               <Typography variant="caption">
                 {`Since ${formatDateTime(warning.since)}, ${warning.notifiedAt ? `notified ${formatDateTime(warning.notifiedAt)}` : 'not notified yet'}.`}
               </Typography>

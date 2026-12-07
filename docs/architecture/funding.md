@@ -385,14 +385,25 @@ The alerts and warnings show on the Auto top-up tab and go out as notices on eve
 channel that is on: email, Slack and Telegram ([notifications.md](notifications.md)). With no
 channel on they show on the tab alone.
 
-| Notice                          | When it goes                                                                               | What it says                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| Top-ups coming up               | A marked stamp comes within a day of its top-up. Once for each top-up                      | Each stamp's node, time left, days to add, cost and cost plus the margin, and what each node will be sent |
-| The brand wallet is low on xBZZ | Its xBZZ is under the monthly estimate. Once, then daily                                   | The balance, the estimate, the gap, the days of top-ups it covers, and the address to send xBZZ to        |
-| The brand wallet is low on xDAI | Its xDAI is under 0.1. Once, then daily                                                    | The balance, the threshold and the address to send xDAI to                                                |
-| A top-up failed                 | A due marked stamp could not be topped up, or for an hour its node was unread or unfunded  | The stamp, the time it has left, the reason and what a person can do                                      |
-| A marked stamp expired          | Once                                                                                       | Which stamp, that it takes a Buy new, and to disable its auto top-up                                      |
-| A node's chequebook is low      | A node's chequebook can pay out less than the chequebook warning, 1 xBZZ. Once, then daily | The node, what its chequebook can pay out, the floor, and to deposit on the Chequebooks tab               |
+Every notice is short: its title says what is wrong and where, and starts with `[Funding]`; its
+text is a line of numbers and a line of what to do, with no explanation and no footer. A time left
+reads `7 d 20 h`, a moment `08 Dec 05:00 UTC`, a batch `0xefef…efef`, and the brand wallet's
+address is given whole.
+
+| Notice                                | When it goes                                                                               | What it says                                                                                                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[Funding] 2 stamp top-ups coming up` | A marked stamp comes within a day of its top-up. Once for each top-up                      | Each stamp with its node, time left, when it falls due, the days it gets and their cost; what a short node is sent and when; the brand wallet and if it is enough |
+| `[Funding] Brand wallet low on xBZZ`  | Its xBZZ is under the monthly estimate. Once, then daily                                   | The balance, a month of top-ups, how long the balance lasts, and how much xBZZ to send to the address                                                             |
+| `[Funding] Brand wallet low on xDAI`  | Its xDAI is under 0.1. Once, then daily                                                    | The balance, the warning, and the address to send xDAI to                                                                                                         |
+| `[Funding] Top-up failed: <stamp>`    | A due marked stamp could not be topped up, or for an hour its node was unread or unfunded  | The time left, the cause with the node it concerns, and what to do                                                                                                |
+| `[Funding] Stamp expired: <stamp>`    | Once                                                                                       | Its node and batch, and to buy a new one, mark it and unmark this one                                                                                             |
+| `[Funding] Chequebook low: <node>`    | A node's chequebook can pay out less than the chequebook warning, 1 xBZZ. Once, then daily | What it can pay out, the warning, and where to deposit: the Chequebooks tab, or a gateway's own Bee API                                                           |
+
+A warning keeps its subject, the notice title without `[Funding]`, on the first line of its
+message, and the Auto top-up tab shows the message as it is kept. Warnings raised by the same tick
+go together as `[Funding] 3 new warnings`, each with its subject and lines. The daily repeat,
+`[Funding] 2 warnings still open`, lists each by its subject and since when, and points to the Auto
+top-up tab.
 
 A warning is recorded by the job that sees its cause, at once and in the database, so it stands
 whichever backend runs the next tick. The alert job sends the notices of every warning that stands.
@@ -428,7 +439,7 @@ Chequebooks tab.
   those are announced by it. At most one such notice goes out a day, and each top-up is announced a
   day ahead or more.
 - A standing warning's first notice goes at once, together with the others raised by the same
-  tick. The daily repeats go as one notice that lists every warning still standing.
+  tick. The daily repeats go as one notice that lists every warning still open.
 - A notice is given once one channel took it. One that no channel took is sent again at the next
   tick. A channel that could not take a notice another channel took gets it again at each tick for
   a day, with the time it was raised, while something it tells of still stands. The tab says why a

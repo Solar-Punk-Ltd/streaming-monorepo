@@ -114,7 +114,7 @@ function notesOf(run: AutoTopUpStampRun): string[] {
 }
 
 /** What a person can do about a top-up the stamp job could not make. */
-const BY_HAND = 'Check it on the Stamps tab, and top it up by hand there if it needs it.';
+const BY_HAND = 'Check it on Funding → Stamps, and top it up there if it needs it.';
 
 /**
  * The stamp job of stamp auto top-up (docs/architecture/funding.md, "The three jobs"): it asks, as the system
@@ -152,8 +152,8 @@ export class AutoTopUpStampJob implements AutoTopUpJobRunner {
       await this.raise(
         context,
         byBatch.get(batchId),
-        "The node that holds it is the catalogue node no longer, and the admin does not fund that node's wallet, so it does not top it up.",
-        'Top it up from that node outside the admin, or take its mark off.',
+        (node) => `${node} is no longer the catalogue node, and the admin doesn't fund it.`,
+        'Top it up outside the admin, or unmark it.',
       );
     }
 
@@ -187,7 +187,7 @@ export class AutoTopUpStampJob implements AutoTopUpJobRunner {
         await this.raise(
           context,
           byBatch.get(item.batchId),
-          `The stamp operation was refused: ${getErrorMessage(error)}`,
+          (node) => `The top-up on ${node} was refused: ${getErrorMessage(error)}`,
         );
       }
       return { ok: false, outcome: [`Nothing was topped up: ${getErrorMessage(error)}`, ...notes].join(' ') };
@@ -222,9 +222,9 @@ export class AutoTopUpStampJob implements AutoTopUpJobRunner {
           await this.deps.store.clearWarning({ kind: 'topup_failed', batchId });
         } else if (item.state === 'failed') {
           ok = false;
-          const reason = `The top-up the stamp job asked for failed: ${item.error ?? 'no reason was given.'}`;
-          notes.push(`${shortBatchId(batchId)}: ${reason}`);
-          await this.raise(context, byBatch.get(batchId), reason);
+          const error = item.error ?? 'no reason given.';
+          notes.push(`${shortBatchId(batchId)}: the top-up the stamp job asked for failed: ${error}`);
+          await this.raise(context, byBatch.get(batchId), (node) => `The top-up on ${node} failed: ${error}`);
         }
       }
       if (items.some((item) => item.state !== 'confirmed' && item.state !== 'failed')) still.push(bulkId);
@@ -237,14 +237,15 @@ export class AutoTopUpStampJob implements AutoTopUpJobRunner {
   private async raise(
     context: AutoTopUpTickContext,
     stamp: AutoTopUpMarkedStamp | undefined,
-    reason: string,
+    reason: (nodeLabel: string) => string,
     action = BY_HAND,
   ): Promise<void> {
     if (!stamp) return;
+    const name = stampNameOf(context, stamp);
     const message = topUpFailedWarningText({
-      stamp: stampNameOf(context, stamp),
+      stamp: name,
       ttlSeconds: stamp.batch?.ttlSeconds ?? null,
-      reason,
+      reason: reason(name.nodeLabel),
       action,
     });
     await this.deps.store.raiseWarning({ kind: 'topup_failed', batchId: stamp.mark.batchId }, message, context.now);

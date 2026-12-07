@@ -410,8 +410,8 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
           const message = topUpFailedWarningText({
             stamp: reading.name,
             ttlSeconds: reading.ttlSeconds,
-            reason: `${reading.reason} It has been so for an hour or more.`,
-            action: 'Check the node, and top the stamp up by hand on the Stamps tab once its node reads again.',
+            reason: `${reading.reason}, for an hour or more.`,
+            action: `Check ${reading.name.nodeLabel}; top the stamp up on Funding → Stamps once it reads.`,
           });
           await this.store.raiseWarning(failedKey, message, now);
         }
@@ -430,8 +430,8 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
         const message = topUpFailedWarningText({
           stamp: stamp.reading.name,
           ttlSeconds: stamp.reading.ttlSeconds,
-          reason: 'Its node is short of xBZZ for the top-up, and the wallet job is paused.',
-          action: 'Fund the node on the Balance tab, or resume the wallet job on the Auto top-up tab.',
+          reason: `${stamp.reading.node.label} is short of xBZZ and the wallet job is paused.`,
+          action: `Fund ${stamp.reading.node.label} on Funding → Balance, or resume the wallet job on Funding → Auto top-up.`,
         });
         await this.store.raiseWarning(failedKey, message, now);
       }
@@ -530,12 +530,10 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
       due: stamp.plan.phase === 'due',
       days: stamp.plan.days,
       costPlur: stamp.plan.costPlur,
-      costWithMarginPlur: stamp.plan.costWithMarginPlur,
     }));
     const notice = comingNotice({
       topUps,
       nodes: comingNodes(input, ungiven, alerts, lacks),
-      marginPercent: settings.marginPercent,
       lookAheadDays: settings.lookAheadDays,
       brandWallet: input.brandWallet,
     });
@@ -644,9 +642,6 @@ function comingNodes(
               : { kind: 'at', at: new Date(now.getTime() + Math.max(settings.lookAheadDays * DAY_MS, firstDueMs)) };
     return {
       nodeLabel: node.label,
-      walletAddress: node.walletAddress,
-      xbzzPlur: node.xbzzPlur,
-      xdaiWei: node.xdaiWei,
       sendPlur,
       gasSendWei: lacks.get(walletKey(node))?.lacksGas === true ? NODE_GAS_FUND_WEI : null,
       when,
@@ -674,13 +669,13 @@ export function alertReadingOf(context: AutoTopUpTickContext, stamp: AutoTopUpMa
     return { state: 'expired', name };
   }
   if (node.readError !== null || batch.readError !== null || batch.depth === null || batch.ttlSeconds === null) {
-    return { state: 'unread', name, ttlSeconds: batch.ttlSeconds, reason: 'Its node could not be read.' };
+    return { state: 'unread', name, ttlSeconds: batch.ttlSeconds, reason: `${name.nodeLabel} can't be read` };
   }
   if (stamp.chainCurrent !== true) {
     const reason =
       stamp.chainCurrent === false
-        ? "Its node's view of the chain is behind."
-        : "Whether its node's view of the chain is current could not be read.";
+        ? `${name.nodeLabel}'s view of the chain is behind`
+        : `${name.nodeLabel}'s view of the chain is unknown`;
     return { state: 'unread', name, ttlSeconds: batch.ttlSeconds, reason };
   }
   if (batch.usable !== true) return { state: 'waiting', name };

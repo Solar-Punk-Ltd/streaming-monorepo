@@ -307,8 +307,8 @@ describe('the History tab', () => {
 
     const notice = await openDetail('notice');
     expect(notice.getByText('Channel').nextSibling).toHaveTextContent('Telegram');
-    expect(notice.getByText('Stamp auto top-up: a top-up failed')).toBeInTheDocument();
-    expect(notice.getByText(/It is tried again on the next tick\./)).toBeInTheDocument();
+    expect(notice.getByText('[Funding] Top-up failed: Catalogue batch')).toBeInTheDocument();
+    expect(notice.getByText(/Fund catalogue on Funding → Balance, or raise the daily ceiling\./)).toBeInTheDocument();
     expect(notice.getByText('Tries').nextSibling).toHaveTextContent(/^3, the first at /);
 
     const test = await openDetail('test_notice');

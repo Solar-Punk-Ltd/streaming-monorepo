@@ -55,7 +55,7 @@ function slack(secret: SealedSecret | null = sealed()): NotificationChannelSave 
 function delivery(over: Partial<NewWaitingDelivery> = {}): NewWaitingDelivery {
   return {
     channel: 'slack',
-    title: 'Stamp auto top-up: a top-up failed',
+    title: '[Funding] Top-up failed: Catalogue batch',
     text: 'The stamp could not be topped up.\nIt is tried again on the next tick.',
     subjects: ['auto-top-up/warning/topup_failed/0xabc', 'auto-top-up/coming/0xabc'],
     raisedAt: AT,
@@ -321,7 +321,7 @@ describe('waiting notices', () => {
       [
         {
           channel: 'slack',
-          title: 'Stamp auto top-up: a top-up failed',
+          title: '[Funding] Top-up failed: Catalogue batch',
           text: 'Line one.\nLine "two" & <three>.',
           subjects: ['auto-top-up/warning/topup_failed/0xabc', 'auto-top-up/coming/0xabc'],
           raisedAt: AT,
@@ -330,7 +330,7 @@ describe('waiting notices', () => {
         },
         {
           channel: 'telegram',
-          title: 'Stamp auto top-up: a top-up failed',
+          title: '[Funding] Top-up failed: Catalogue batch',
           text: 'The stamp could not be topped up.\nIt is tried again on the next tick.',
           subjects: [],
           raisedAt: LATER,

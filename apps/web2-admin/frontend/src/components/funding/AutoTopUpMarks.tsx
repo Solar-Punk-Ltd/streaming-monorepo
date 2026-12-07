@@ -113,7 +113,7 @@ export function AutoTopUpLine({ row, auto }: { row: BatchRow; auto: AutoControls
             </Typography>
           ) : null}
           {lines.problem ? (
-            <Typography variant="caption" sx={{ color: 'error.main' }}>
+            <Typography variant="caption" sx={{ color: 'error.main', whiteSpace: 'pre-line' }}>
               {lines.problem}
             </Typography>
           ) : null}

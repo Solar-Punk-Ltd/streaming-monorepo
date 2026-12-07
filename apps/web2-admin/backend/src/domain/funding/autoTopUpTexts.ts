@@ -10,67 +10,87 @@ import type { Notice } from '@streaming-monorepo/web2-admin-common';
 
 /**
  * The words of stamp auto top-up: the warnings as the Auto top-up tab and the notices show them, and the notices
- * themselves, one kind each, as docs/architecture/funding.md's "Notices and warnings" lists them. Every name and
- * amount comes from the funding view. Nothing here holds a secret, a stream key or a password: a notice names stamps,
- * nodes, public wallet addresses and amounts.
+ * themselves, one kind each, as docs/architecture/funding.md's "Notices and warnings" lists them. Each is short: a
+ * subject that says what is wrong and where, a line of numbers, and a line of what to do. Every name and amount comes
+ * from the funding view. Nothing here holds a secret, a stream key or a password: a notice names stamps, nodes, public
+ * wallet addresses and amounts.
  */
 
-/** What every notice's title starts with. */
-export const AUTO_TOPUP_NOTICE_TITLE_PREFIX = 'Stamp auto top-up';
+/** What every funding notice's title starts with. */
+export const AUTO_TOPUP_NOTICE_TITLE_PREFIX = '[Funding]';
+
+/** `1.50`, from PLUR: an amount as {@link xbzzText} writes it, without its unit. */
+export function xbzzAmount(plur: string | bigint): string {
+  return formatRoundedUnits(plur.toString(), XBZZ_DECIMALS, AUTO_TOPUP_AMOUNT_PLACES);
+}
+
+function xdaiAmount(wei: string | bigint): string {
+  return formatRoundedUnits(wei.toString(), XDAI_DECIMALS, AUTO_TOPUP_AMOUNT_PLACES);
+}
 
 /** `1.50 xBZZ`, from PLUR, rounded half up to two decimals: `<0.01 xBZZ` for less above zero. */
 export function xbzzText(plur: string | bigint): string {
-  return `${formatRoundedUnits(plur.toString(), XBZZ_DECIMALS, AUTO_TOPUP_AMOUNT_PLACES)} xBZZ`;
+  return `${xbzzAmount(plur)} xBZZ`;
 }
 
 /** `0.01 xDAI`, from wei, rounded as {@link xbzzText} is. */
 export function xdaiText(wei: string | bigint): string {
-  return `${formatRoundedUnits(wei.toString(), XDAI_DECIMALS, AUTO_TOPUP_AMOUNT_PLACES)} xDAI`;
+  return `${xdaiAmount(wei)} xDAI`;
 }
 
 function plural(count: number, one: string): string {
   return `${count} ${one}${count === 1 ? '' : 's'}`;
 }
 
-/** `6 days 22 hours`, `5 hours`, `under an hour`: a time left, to the hour, rounded down. */
+/** `7 d 20 h`, `5 h`, `3 d`, `under 1 h`: a time left, to the hour, rounded down. */
 export function timeLeftText(seconds: number): string {
-  if (seconds <= 0) return 'none';
+  if (seconds <= 0) return '0 h';
   const days = Math.floor(seconds / SECONDS_PER_DAY);
   const hours = Math.floor((seconds % SECONDS_PER_DAY) / 3600);
-  if (days === 0 && hours === 0) return 'under an hour';
-  if (days === 0) return plural(hours, 'hour');
-  return hours === 0 ? plural(days, 'day') : `${plural(days, 'day')} ${plural(hours, 'hour')}`;
+  if (days === 0) return hours === 0 ? 'under 1 h' : `${hours} h`;
+  return hours === 0 ? `${days} d` : `${days} d ${hours} h`;
 }
 
-/** `2026-11-25 14:10 UTC`: a moment as every notice writes it. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+/** `05:00 UTC`: the time of day of a moment. */
+export function clockText(at: Date): string {
+  return `${at.toISOString().slice(11, 16)} UTC`;
+}
+
+/** `08 Dec 05:00 UTC`: a moment as every notice writes it. */
 export function momentText(at: Date): string {
-  return `${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  return `${String(at.getUTCDate()).padStart(2, '0')} ${MONTHS[at.getUTCMonth()]} ${clockText(at)}`;
 }
 
-/** `0x1234abcd…`: a batch as a list names it. The notices about one stamp give the whole id as well. */
+/** `0xefef…efef`: a batch as the words name it. */
 export function shortBatchId(batchId: string): string {
-  return `${batchId.slice(0, 10)}…`;
+  return `${batchId.slice(0, 6)}…${batchId.slice(-4)}`;
 }
 
-/** A marked stamp as the words name it: where it is listed on the Stamps tab, and its batch. */
+/** A marked stamp as the words name it: what it is, its batch, and the node that holds it. */
 export interface StampName {
   /** `0x` and 64 hex digits. */
   batchId: string;
-  /** What the Stamps tab calls it: `the catalogue batch`, `Main stage, 720p`, `archive stamp "Keynotes"`. */
+  /** What it is: `Catalogue batch`, `Stage "Main stage"`, `Archive stamp "Keynotes"`. */
   title: string;
   /** The label of the node that holds it and pays for its top-ups. */
   nodeLabel: string;
 }
 
-function stampLine(stamp: StampName): string {
-  return `${stamp.title} (batch ${shortBatchId(stamp.batchId)}, on ${stamp.nodeLabel})`;
-}
-
 // --- The warnings ---------------------------------------------------------------------------------------------------
 
 /**
- * The brand wallet's xBZZ is under a month of top-ups for the marked stamps: the balance, the estimate, the gap, how
- * many days of top-ups the balance covers, and where to send xBZZ.
+ * A warning's message as it is kept: its subject on the first line, which a notice puts in its title or its list, then
+ * its numbers and what to do.
+ */
+function warningMessage(subject: string, ...lines: string[]): string {
+  return [subject, ...lines].join('\n');
+}
+
+/**
+ * The brand wallet's xBZZ is under a month of top-ups for the marked stamps: the balance, the month's estimate, how
+ * long the balance lasts, and how much to send where.
  */
 export function walletXbzzWarningText(input: {
   balancePlur: string;
@@ -81,31 +101,30 @@ export function walletXbzzWarningText(input: {
   const estimate = BigInt(input.monthlyEstimatePlur);
   const gap = estimate > balance ? estimate - balance : 0n;
   const days = estimate === 0n ? AUTO_TOPUP_MONTH_DAYS : Number((balance * BigInt(AUTO_TOPUP_MONTH_DAYS)) / estimate);
-  return (
-    `The brand wallet holds ${xbzzText(input.balancePlur)}, under the ${xbzzText(input.monthlyEstimatePlur)} that ` +
-    `${AUTO_TOPUP_MONTH_DAYS} days of top-ups for the marked stamps cost at today's price, ${xbzzText(gap.toString())} ` +
-    `short. It covers about ${plural(days, 'day')} of top-ups. Send xBZZ to the brand wallet, ${input.walletAddress}, ` +
-    'on Gnosis Chain.'
+  const lasts = days === 0 ? 'lasts under a day' : `lasts about ${plural(days, 'day')}`;
+  return warningMessage(
+    'Brand wallet low on xBZZ',
+    `${xbzzText(balance)} left; a month of top-ups needs ${xbzzAmount(estimate)} (${lasts}).`,
+    `Send at least ${xbzzText(gap)} to ${input.walletAddress} on Gnosis Chain.`,
   );
 }
 
-/** The brand wallet's xDAI is under the xDAI warning: the balance, the threshold and where to send xDAI. */
+/** The brand wallet's xDAI is under the xDAI warning: the balance, the warning, and where to send xDAI. */
 export function walletXdaiWarningText(input: {
   balanceWei: string;
   thresholdWei: string;
   walletAddress: string;
 }): string {
-  return (
-    `The brand wallet holds ${xdaiText(input.balanceWei)}, under the ${xdaiText(input.thresholdWei)} of the xDAI ` +
-    'warning. It pays the gas of every send to the nodes, and a send it cannot pay for is not made. Send xDAI to the ' +
-    `brand wallet, ${input.walletAddress}, on Gnosis Chain.`
+  return warningMessage(
+    'Brand wallet low on xDAI',
+    `${xdaiText(input.balanceWei)} left (warning at ${xdaiAmount(input.thresholdWei)}). Without it no node can be funded.`,
+    `Send xDAI to ${input.walletAddress} on Gnosis Chain.`,
   );
 }
 
 /**
- * A node's chequebook is under the chequebook warning: the node, what it can pay out, the floor, and where to deposit.
- * The Chequebooks tab of the Funding page lists every node with a chequebook, the catalogue node first, and deposits
- * into an uploader's or a rung's. The manager never moves a gateway's chequebook, so a gateway's is not sent there.
+ * A node's chequebook is under the chequebook warning: the node, what it can pay out, the warning, and where to
+ * deposit. The Chequebooks tab deposits into an uploader's or a rung's; the manager never moves a gateway's.
  */
 export function chequebookLowWarningText(input: {
   nodeLabel: string;
@@ -115,38 +134,37 @@ export function chequebookLowWarningText(input: {
   thresholdPlur: string;
 }): string {
   const where = input.gateway
-    ? "The manager does not move a gateway's chequebook, so deposit into it through the node's own Bee API."
-    : 'Deposit into it on the Chequebooks tab of the Funding page.';
-  return (
-    `The chequebook of ${input.nodeLabel} holds ${xbzzText(input.availablePlur)} it can pay out, under the ` +
-    `${xbzzText(input.thresholdPlur)} of the chequebook warning. It pays the node's peers for bandwidth. ${where}`
+    ? "Deposit through the gateway's own Bee API; the admin can't move it."
+    : 'Deposit on Funding → Chequebooks.';
+  return warningMessage(
+    `Chequebook low: ${input.nodeLabel}`,
+    `${xbzzText(input.availablePlur)} left (warning at ${xbzzAmount(input.thresholdPlur)}). ${where}`,
   );
 }
 
-/** A due marked stamp could not be topped up: the stamp, its time left, the reason, and what a person can do. */
+/** A due marked stamp could not be topped up: the stamp, its time left and why, and what a person can do. */
 export function topUpFailedWarningText(input: {
   stamp: StampName;
   /** Null when its node could not be read. */
   ttlSeconds: number | null;
-  /** Why, in a sentence. */
+  /** Why, in a short sentence that names the node. */
   reason: string;
-  /** What a person can do, in a sentence. */
+  /** What a person can do, in a short sentence. */
   action: string;
 }): string {
-  const left =
-    input.ttlSeconds === null ? 'Its time left could not be read' : `It has ${timeLeftText(input.ttlSeconds)} left`;
-  return `${stampLine(input.stamp)} could not be topped up. ${left}. ${input.reason} ${input.action}`;
+  const left = input.ttlSeconds === null ? 'Time left unread.' : `${timeLeftText(input.ttlSeconds)} left.`;
+  return warningMessage(`Top-up failed: ${input.stamp.title}`, `${left} ${input.reason}`, input.action);
 }
 
 /**
- * A marked stamp expired, or its node holds it no more: which one, that it takes a Buy new, and that its own auto top-up
- * is disabled on the Auto top-up tab, since the Stamps tab lists it no more once a new batch takes its place.
+ * A marked stamp expired, or its node holds it no more: which one, and that it takes a new batch, marked, with this one
+ * unmarked, since the Stamps tab lists it no more once a new batch takes its place.
  */
 export function stampExpiredWarningText(stamp: StampName): string {
-  return (
-    `${stampLine(stamp)} expired, or its node holds it no more, and an expired batch cannot be topped up. Buy a new ` +
-    'batch with Buy new on its row of the Stamps tab, mark the new one, then disable auto top-up for this batch on ' +
-    `the Auto top-up tab. Batch: ${stamp.batchId}.`
+  return warningMessage(
+    `Stamp expired: ${stamp.title}`,
+    `On ${stamp.nodeLabel}, batch ${shortBatchId(stamp.batchId)}. It can't be topped up.`,
+    'Buy a new one (Funding → Stamps → Buy new), mark it, and unmark this one.',
   );
 }
 
@@ -161,15 +179,11 @@ export interface ComingTopUpText {
   due: boolean;
   days: number;
   costPlur: string;
-  costWithMarginPlur: string;
 }
 
 /** What the brand wallet will send a node for its coming top-ups, and when. */
 export interface ComingNodeText {
   nodeLabel: string;
-  walletAddress: string | null;
-  xbzzPlur: string | null;
-  xdaiWei: string | null;
   /** The xBZZ the brand wallet sends it: `0` when it holds enough. */
   sendPlur: string;
   /** The xDAI the brand wallet sends it for gas, or null when it holds enough. */
@@ -186,98 +200,103 @@ export interface ComingNodeText {
     | { kind: 'not_sendable' };
 }
 
-function nodeHoldsText(node: ComingNodeText): string {
-  const xbzz = node.xbzzPlur === null ? 'an unread amount of xBZZ' : xbzzText(node.xbzzPlur);
-  const xdai = node.xdaiWei === null ? 'an unread amount of xDAI' : xdaiText(node.xdaiWei);
-  return `${xbzz} and ${xdai}`;
-}
-
-function nodeSendText(node: ComingNodeText, lookAheadDays: number): string {
+/** `0.36 xBZZ and 0.01 xDAI for gas`: what a node lacks, or null when it holds enough. */
+function lackText(node: ComingNodeText): string | null {
   const parts = [
     ...(BigInt(node.sendPlur) > 0n ? [xbzzText(node.sendPlur)] : []),
     ...(node.gasSendWei !== null ? [`${xdaiText(node.gasSendWei)} for gas`] : []),
   ];
-  if (parts.length === 0) return 'It holds enough: the brand wallet sends it nothing.';
-  const what = parts.join(' and ');
-  switch (node.when.kind) {
-    case 'at':
-      return `The brand wallet sends it ${what} at ${momentText(node.when.at)} at the earliest.`;
-    case 'now':
-      return (
-        `The brand wallet sends it ${what} without waiting ${plural(lookAheadDays, 'day')} after this notice, since a ` +
-        `stamp of it has under ${plural(lookAheadDays * 2, 'day')} left.`
-      );
-    case 'paused':
-      return `It lacks ${what}, and the wallet job is paused: fund it on the Balance tab, or resume the wallet job.`;
-    case 'unconfirmed':
-      return (
-        `It lacks ${what}, and the brand wallet sends nothing to it until a person confirms its address on the ` +
-        'Balance tab.'
-      );
-    case 'not_sendable':
-      return `It lacks ${what}, and the brand wallet does not send to it: fund it by hand.`;
-  }
+  return parts.length === 0 ? null : parts.join(' and ');
 }
 
 /**
- * "Top-ups coming up": each stamp's node, time left, days to add, cost and cost plus the margin; what each node holds
- * and what the brand wallet will send it, and when; the brand wallet's balance and whether it covers the sends.
+ * What a short node is sent and when, or why nothing goes to it by itself. With no brand wallet nothing is sent, so a
+ * node that would be sent its lack is to be funded by hand.
+ */
+function nodeSendText(node: ComingNodeText, lack: string, lookAheadDays: number, brandWallet: boolean): string {
+  const label = node.nodeLabel;
+  const sent = node.when.kind === 'at' || node.when.kind === 'now';
+  if (sent && !brandWallet) return `${label} is short ${lack}: fund it by hand.`;
+  switch (node.when.kind) {
+    case 'at':
+      return `${label} is short: the brand wallet sends it ${lack} from ${momentText(node.when.at)}.`;
+    case 'now':
+      return `${label} is short: the brand wallet sends it ${lack} without waiting, as a stamp has under ${lookAheadDays * 2} d left.`;
+    case 'paused':
+      return `${label} is short ${lack}, and the wallet job is paused: fund it on Funding → Balance, or resume the job.`;
+    case 'unconfirmed':
+      return `${label} is short ${lack}, and its address isn't confirmed: confirm it on Funding → Balance.`;
+    case 'not_sendable':
+      return `${label} is short ${lack}, and the brand wallet doesn't send to it: fund it by hand.`;
+  }
+}
+
+function brandWalletLine(
+  wallet: { address: string; xbzzPlur: string | null; xdaiWei: string | null } | null,
+  nodes: readonly ComingNodeText[],
+): string {
+  if (wallet === null) return 'No brand wallet: fund the nodes by hand.';
+  if (wallet.xbzzPlur === null || wallet.xdaiWei === null) return `Brand wallet ${wallet.address}: could not be read.`;
+  const sendTotal = nodes.reduce((sum, node) => sum + BigInt(node.sendPlur), 0n);
+  const gasTotal = nodes.reduce((sum, node) => sum + BigInt(node.gasSendWei ?? '0'), 0n);
+  const holds = `Brand wallet: ${xbzzText(wallet.xbzzPlur)}, ${xdaiText(wallet.xdaiWei)}`;
+  if (BigInt(wallet.xbzzPlur) >= sendTotal && BigInt(wallet.xdaiWei) >= gasTotal) return `${holds}. Enough.`;
+  const need = gasTotal > 0n ? `${xbzzText(sendTotal)} and ${xdaiText(gasTotal)}` : xbzzText(sendTotal);
+  return `${holds}; the sends need ${need}. Not enough: send it the rest, to ${wallet.address} on Gnosis Chain.`;
+}
+
+/**
+ * "Top-ups coming up": each stamp's node, time left, when it falls due, the days it gets and their cost; under the
+ * first stamp of a short node, what the brand wallet sends it and when; the brand wallet's balance, and whether it
+ * covers the sends.
  */
 export function comingNotice(input: {
   topUps: readonly ComingTopUpText[];
   nodes: readonly ComingNodeText[];
-  marginPercent: number;
   lookAheadDays: number;
   brandWallet: { address: string; xbzzPlur: string | null; xdaiWei: string | null } | null;
 }): Notice {
-  const count = input.topUps.length;
-  const lines: string[] = [
-    `${plural(count, 'top-up')} of marked stamps ${count === 1 ? 'is' : 'are'} coming up. Each is paid by the node ` +
-      'that holds the stamp. A person can unmark a stamp, pause a job or fund a node by hand on the Funding page before ' +
-      'then.',
-    '',
-    'The top-ups:',
-  ];
+  const lines: string[] = [];
+  const told = new Set<string>();
   for (const topUp of input.topUps) {
     const due = topUp.due ? 'due now' : `due ${momentText(topUp.dueAt)}`;
-    lines.push(
-      `- ${stampLine(topUp.stamp)}: ${timeLeftText(topUp.ttlSeconds)} left, ${due}. Adds ${plural(topUp.days, 'day')} ` +
-        `for ${xbzzText(topUp.costPlur)}, ${xbzzText(topUp.costWithMarginPlur)} with the ${input.marginPercent}% margin.`,
-    );
+    const head =
+      `- ${topUp.stamp.title} (${topUp.stamp.nodeLabel}): ${timeLeftText(topUp.ttlSeconds)} left, ${due}. ` +
+      `+${plural(topUp.days, 'day')} for ${xbzzText(topUp.costPlur)}.`;
+    const node = input.nodes.find((candidate) => candidate.nodeLabel === topUp.stamp.nodeLabel);
+    const lack = node ? lackText(node) : null;
+    if (node && lack === null) {
+      lines.push(`${head} Node has enough.`);
+      continue;
+    }
+    lines.push(head);
+    if (node && lack !== null && !told.has(node.nodeLabel)) {
+      told.add(node.nodeLabel);
+      lines.push(`  ${nodeSendText(node, lack, input.lookAheadDays, input.brandWallet !== null)}`);
+    }
   }
-  lines.push('', 'The nodes:');
   for (const node of input.nodes) {
-    lines.push(`- ${node.nodeLabel} holds ${nodeHoldsText(node)}. ${nodeSendText(node, input.lookAheadDays)}`);
+    const lack = lackText(node);
+    const listed = input.topUps.some((topUp) => topUp.stamp.nodeLabel === node.nodeLabel);
+    if (lack !== null && !listed) {
+      lines.push(`- ${nodeSendText(node, lack, input.lookAheadDays, input.brandWallet !== null)}`);
+    }
   }
-  const sendTotal = input.nodes.reduce((sum, node) => sum + BigInt(node.sendPlur), 0n);
-  const gasTotal = input.nodes.reduce((sum, node) => sum + BigInt(node.gasSendWei ?? '0'), 0n);
-  lines.push('');
-  if (input.brandWallet === null) {
-    lines.push('There is no brand wallet: the nodes must be funded by hand.');
-  } else if (input.brandWallet.xbzzPlur === null || input.brandWallet.xdaiWei === null) {
-    lines.push(`The brand wallet, ${input.brandWallet.address}, could not be read.`);
-  } else {
-    const covers = BigInt(input.brandWallet.xbzzPlur) >= sendTotal && BigInt(input.brandWallet.xdaiWei) >= gasTotal;
-    lines.push(
-      `The brand wallet, ${input.brandWallet.address}, holds ${xbzzText(input.brandWallet.xbzzPlur)} and ` +
-        `${xdaiText(input.brandWallet.xdaiWei)}. The sends above come to ${xbzzText(sendTotal.toString())} and ` +
-        `${xdaiText(gasTotal.toString())}, besides the gas of the send. ` +
-        (covers ? 'It covers them.' : 'It does not cover them: send it the rest.'),
-    );
-  }
+  lines.push(brandWalletLine(input.brandWallet, input.nodes));
+  lines.push('To stop a top-up, unmark its stamp on Funding → Auto top-up.');
   return {
-    title: `${AUTO_TOPUP_NOTICE_TITLE_PREFIX}: ${plural(count, 'top-up')} coming up`,
+    title: `${AUTO_TOPUP_NOTICE_TITLE_PREFIX} ${plural(input.topUps.length, 'stamp top-up')} coming up`,
     text: `${lines.join('\n')}\n`,
   };
 }
 
-/** The title words of each warning kind, as one warning's first notice names it. */
+/** The subject of each warning kind, for a message kept before warnings had their subject on their first line. */
 const WARNING_TITLES = {
-  wallet_xbzz: 'the brand wallet is low on xBZZ',
-  wallet_xdai: 'the brand wallet is low on xDAI',
-  topup_failed: 'a top-up failed',
-  stamp_expired: 'a marked stamp expired',
-  chequebook_low: "a node's chequebook is low",
+  wallet_xbzz: 'Brand wallet low on xBZZ',
+  wallet_xdai: 'Brand wallet low on xDAI',
+  topup_failed: 'Top-up failed',
+  stamp_expired: 'Stamp expired',
+  chequebook_low: 'Chequebook low',
 } as const;
 
 /** A warning as a notice carries it. */
@@ -287,26 +306,38 @@ export interface WarningNoticeItem {
   since: Date;
 }
 
+/** A warning's subject, its first line, and the lines under it. A one-line message is named by its kind. */
+function warningParts(warning: WarningNoticeItem): { subject: string; lines: string[] } {
+  const [first, ...rest] = warning.message.split('\n');
+  return rest.length > 0 && first
+    ? { subject: first, lines: rest }
+    : { subject: WARNING_TITLES[warning.kind], lines: [warning.message] };
+}
+
 /**
- * The first notice of warnings raised since the last run: one warning's own title, or a count when several were raised
- * at once.
+ * The first notice of warnings raised since the last run: one warning's subject as the title and its lines as the
+ * text, or a count as the title and each warning's subject and lines when several were raised at once.
  */
 export function newWarningsNotice(warnings: readonly WarningNoticeItem[]): Notice {
-  const title = warnings.length === 1 ? WARNING_TITLES[warnings[0]!.kind] : `${warnings.length} new warnings`;
-  const lines = warnings.map((warning) => `- ${warning.message}`);
+  if (warnings.length === 1) {
+    const { subject, lines } = warningParts(warnings[0]!);
+    return { title: `${AUTO_TOPUP_NOTICE_TITLE_PREFIX} ${subject}`, text: `${lines.join('\n')}\n` };
+  }
+  const lines = warnings.flatMap((warning) => {
+    const parts = warningParts(warning);
+    return [`- ${parts.subject}`, ...parts.lines.map((line) => `  ${line}`)];
+  });
   return {
-    title: `${AUTO_TOPUP_NOTICE_TITLE_PREFIX}: ${title}`,
-    text: `${lines.join('\n\n')}\n\nThe Auto top-up tab of the Funding page shows every warning that stands.\n`,
+    title: `${AUTO_TOPUP_NOTICE_TITLE_PREFIX} ${warnings.length} new warnings`,
+    text: `${lines.join('\n')}\n`,
   };
 }
 
-/** The daily notice of the warnings still standing, each with the moment it was first seen. */
+/** The daily notice of the warnings still open, each by its subject with the moment it was first seen. */
 export function standingWarningsNotice(warnings: readonly WarningNoticeItem[]): Notice {
-  const lines = warnings.map((warning) => `- Since ${momentText(warning.since)}: ${warning.message}`);
+  const lines = warnings.map((warning) => `- ${warningParts(warning).subject}, since ${momentText(warning.since)}`);
   return {
-    title: `${AUTO_TOPUP_NOTICE_TITLE_PREFIX}: ${plural(warnings.length, 'warning')} still standing`,
-    text:
-      `${warnings.length === 1 ? 'This warning still stands' : 'These warnings still stand'}. This notice goes once a ` +
-      `day while one does.\n\n${lines.join('\n\n')}\n`,
+    title: `${AUTO_TOPUP_NOTICE_TITLE_PREFIX} ${plural(warnings.length, 'warning')} still open`,
+    text: `${lines.join('\n')}\nDetails on Funding → Auto top-up.\n`,
   };
 }

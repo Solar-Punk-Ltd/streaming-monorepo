@@ -3536,8 +3536,8 @@ const historyLines = (() => {
       actor: system,
       detail: {
         channel: 'telegram',
-        title: 'Stamp auto top-up: a top-up failed',
-        text: 'The catalogue batch could not be topped up.\nIt is tried again on the next tick.',
+        title: '[Funding] Top-up failed: Catalogue batch',
+        text: '6 d 22 h left. catalogue needs 0.36 xBZZ, over the daily ceiling (0.12 of 0.30 xBZZ used).\nFund catalogue on Funding → Balance, or raise the daily ceiling.',
         raisedAt: historyMoment(145),
         attempts: 3,
         firstAt: historyMoment(135),

@@ -284,7 +284,7 @@ export interface AutoTopUpWarning {
   nodeLabel: string | null;
   /** Since when it stands. */
   since: string;
-  /** What it says, in a sentence or two. */
+  /** What it says: its subject on the first line, then its numbers and what to do, a line each. */
   message: string;
   /** When a notice last told of it, or null. */
   notifiedAt: string | null;

@@ -96,7 +96,8 @@ describe('the Auto top-up tab', () => {
             nodeId: null,
             nodeLabel: null,
             since: '2026-10-05T07:00:00.000Z',
-            message: 'The brand wallet holds 0.05 xDAI, under the 0.1 xDAI warning.',
+            message:
+              'Brand wallet low on xDAI\n0.05 xDAI left (warning at 0.10). Without it no node can be funded.\nSend xDAI to 0x1111111111111111111111111111111111111111 on Gnosis Chain.',
             notifiedAt: null,
           },
         ],
@@ -116,7 +117,11 @@ describe('the Auto top-up tab', () => {
     expect(row.getByText('0.20 xBZZ and gas')).toBeInTheDocument();
     expect(row.getByText(`Alerted ${formatDateTime('2026-10-05T08:00:00.000Z')}`)).toBeInTheDocument();
     expect(row.getByText(`Sent from ${formatDateTime('2026-10-06T09:00:00.000Z')}`)).toBeInTheDocument();
-    expect(screen.getByText('The brand wallet holds 0.05 xDAI, under the 0.1 xDAI warning.')).toBeInTheDocument();
+    const message = screen.getByText(/^Brand wallet low on xDAI 0\.05 xDAI left \(warning at 0\.10\)\./);
+    expect(message.textContent).toBe(
+      'Brand wallet low on xDAI\n0.05 xDAI left (warning at 0.10). Without it no node can be funded.\nSend xDAI to 0x1111111111111111111111111111111111111111 on Gnosis Chain.',
+    );
+    expect(message).toHaveStyle({ whiteSpace: 'pre-line' });
     expect(
       screen.getByText(`Since ${formatDateTime('2026-10-05T07:00:00.000Z')}, not notified yet.`),
     ).toBeInTheDocument();
