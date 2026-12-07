@@ -684,34 +684,37 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
 (`docs/architecture/funding-history.md`). It reads `GET /api/funding/history` a page at a time
 (`components/funding/HistoryTab.tsx`), the newest first.
 
-- A line per action, in the columns Date, Action, Target, Amount, Executing user, Result and
-  Transaction, each cell on one line, so a narrow screen scrolls the table. The lines scroll in the
-  table's own frame (`TableContainer`), as tall as the screen leaves below the page's tabs and
-  320 px at least, under the column names, which stay at its top (`stickyHeader`). The target is the node
-  and, centred under it, the stamp's batch id or a send's wallet in short, which a click copies
-  whole with a snackbar to say so (`clipboard.ts`); a chequebook move names its node alone. Amounts
-  are rounded to two decimals, `<0.01` for under a hundredth, with the exact amount on hover. The
-  result is one word: Success, Pending, Failure or Unknown. A line with a transaction links to it on
-  the block explorer the Balance tab links to; one without shows no link.
-- Each column but Transaction sorts by its name (`sortHistoryLines` in `history.ts`). Date reads
-  the history again in its order, the newest or the oldest first; another column sorts the lines
-  read so far, and a line above the table says so while more are left to read.
-- Details, a column that stays in view at the table's right edge (`position: sticky`), opens a modal
-  (`components/ModalDialog.tsx`) with the line in full, why a failed one failed, and what its kind
-  adds: a send's address, state and block; a purchase's terms and its steps; a top-up's days, a
-  dilution's depths and a chequebook move's target balance; the numbers a settings save changed,
-  before and after; the stamps a mark was put on or taken off; a job paused or resumed; how Run jobs
-  now went; a notice's channel, title, text and tries; a test notice's channel. Its For debugging
-  part holds the line's id, its node's id, its moment in UTC and the line whole as JSON, with Copy as
-  JSON; it is open from the start for a line that failed or whose result is unknown. The addresses,
-  batch ids and transaction hash in the modal copy too.
-- Filters: an icon in front of each column's name but Amount's opens its filter in a popover, and
-  is filled while the filter is on. Date takes From and To as whole days in the browser's time zone;
-  Action's groups and Result's results are boxes to tick, none meaning all; Target, Executing user
-  and Transaction take a text the backend searches for, asked for once the typing has stopped for
-  a second. Clear empties one column's filter. A change reads the first page again, with the query the
-  common `fundingHistorySearch` writes (the filters are `HistoryFilters` in `history.ts`); To before
-  From reads nothing and says so in the table, whose headers stay.
+- A line per action, in the columns Date, Action, Target, Amount, Executing user, Result and Tx. The
+  cells wrap at their spaces, while an amount, a result and an id or a hash in short stay on one
+  line, so the table fits its frame with no sideways scroll on a screen 1024 px wide or wider; a
+  narrower one, such as a phone's, scrolls it sideways (`overflowX: 'auto'`). The lines scroll in the table's own frame
+  (`TableContainer`), as tall as the screen leaves below the page's tabs and 320 px at least, under
+  the column names, which stay at its top (`stickyHeader`). The target is the node and, centred
+  under it, the stamp's batch id or a send's wallet in short, which a click copies whole with a
+  snackbar to say so (`clipboard.ts`); a chequebook move names its node alone. Amounts are rounded
+  to two decimals, `<0.01` for under a hundredth, with the exact amount on hover. The result is one
+  word: Success, Pending, Failure or Unknown. A line with a transaction links to it on the block
+  explorer the Balance tab links to, its hash short; one without shows no link.
+- Each column but Tx sorts by its name (`sortHistoryLines` in `history.ts`). Date reads the
+  history again in its order, the newest or the oldest first; another column sorts the lines read
+  so far, and a line above the table says so while more are left to read.
+- A line's Action name and its Result word are buttons, in the colour they had as text, with a hand
+  cursor on hover, and either opens a modal (`components/ModalDialog.tsx`) with the line in full,
+  why a failed one failed, and what its kind adds: a send's address, state and block; a purchase's
+  terms and its steps; a top-up's days, a dilution's depths and a chequebook move's target balance;
+  the numbers a settings save changed, before and after; the stamps a mark was put on or taken off;
+  a job paused or resumed; how Run jobs now went; a notice's channel, title, text and tries; a test
+  notice's channel. Its For debugging part holds the line's id, its node's id, its moment in UTC and
+  the line whole as JSON, with Copy as JSON; it is open from the start for a line that failed or
+  whose result is unknown. The addresses, batch ids and transaction hash in the modal copy too.
+- Filters: an icon in front of each column's name but Amount's opens its filter in a popover, and is
+  filled while the filter is on. Date takes From and To as whole days in the browser's time zone;
+  Action's groups, among them Chequebook deposit and Chequebook withdrawal, and Result's results are
+  boxes to tick, none meaning all; Target, Executing user and Tx take a text the backend searches
+  for, asked for once the typing has stopped for a second. Clear empties one column's filter. A
+  change reads the first page again, with the query the common `fundingHistorySearch` writes (the
+  filters are `HistoryFilters` in `history.ts`); To before From reads nothing and says so in the
+  table, whose headers stay.
 - Pages: the page after the last one is read with its `nextCursor` as the end of the list comes
   within 400 px of the bottom of the table's frame, watched by an `IntersectionObserver` rooted on
   the frame; a page that could not be read says so with Retry, and No more lines ends the list.

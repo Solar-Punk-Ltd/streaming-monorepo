@@ -3355,8 +3355,8 @@ const HISTORY_GROUP_OF = {
   stamp_buy: 'buy',
   stamp_topup: 'topup',
   stamp_dilute: 'dilute',
-  chequebook_deposit: 'chequebook',
-  chequebook_withdraw: 'chequebook',
+  chequebook_deposit: 'chequebook_deposit',
+  chequebook_withdraw: 'chequebook_withdraw',
   auto_topup_settings: 'auto_topup',
   auto_topup_mark: 'auto_topup',
   auto_topup_unmark: 'auto_topup',
@@ -3573,7 +3573,16 @@ function fundingHistoryAnswer(params) {
     for (const value of values) if (!known.includes(value)) errors.push(`${name} is one of: ${known.join(', ')}`);
     return values;
   };
-  const groups = listOf('group', ['wallet', 'buy', 'topup', 'dilute', 'chequebook', 'auto_topup', 'notification']);
+  const groups = listOf('group', [
+    'wallet',
+    'buy',
+    'topup',
+    'dilute',
+    'chequebook_deposit',
+    'chequebook_withdraw',
+    'auto_topup',
+    'notification',
+  ]);
   const results = listOf('result', ['pending', 'done', 'failed', 'unknown']);
   const from = params.get('from');
   const to = params.get('to');
