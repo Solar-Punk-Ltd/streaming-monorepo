@@ -187,15 +187,15 @@ function BuyDialogBody({
 }
 
 /**
- * The one buy dialog for an archive stamp, on the Stamps tab and in the archive panel: `archiveSeams.ts` says what it
- * takes. A row per depth, each with what it holds and costs for the days typed: with a recording's `chunkCount`, from
- * the smallest that holds it with the 5% margin, which it starts on, to the deepest; without one, every depth, starting
- * on the shallowest. The days start at the default and are 2 or more. It is the shared `StampBuyForm`: Start Wizard
- * starts a funding run, "Buy an archive stamp", for the archive `jobId` when the archive panel names one, and closes the
- * dialog once the run's wizard is open. The run funds the catalogue node when its wallet, short of the stamp, is all
- * that keeps it from being bought, and otherwise starts at Run: a confirm step that names the depth and the exact cost
- * at the price read afresh, the purchase, whose choice carries that cost so the API can refuse it when the price moved,
- * and its progress. The dialog sends nothing to the manager itself.
+ * The one buy dialog for an archive stamp, on the Stamps tab, in the archive panel and in the upload panel:
+ * `archiveSeams.ts` says what it takes. A row per depth, each with what it holds and costs for the days typed: with a
+ * recording's `chunkCount`, from the smallest that holds it with the 5% margin, which it starts on, to the deepest;
+ * without one, every depth, starting on the shallowest. The days start at the default and are 2 or more. It is the
+ * shared `StampBuyForm`: Start Wizard starts a funding run, "Buy an archive stamp", for the archive `jobId` when the
+ * archive panel names one, and closes the dialog once the run's wizard is open. The run funds the catalogue node when
+ * its wallet, short of the stamp, is all that keeps it from being bought, and otherwise starts at Run: a confirm step
+ * that names the depth and the exact cost at the price read afresh, the purchase, whose choice carries that cost so the
+ * API can refuse it when the price moved, and its progress. The dialog sends nothing to the manager itself.
  */
 export function BuyStampDialog({ open, ...rest }: BuyStampDialogProps) {
   return open ? <BuyDialogBody {...rest} /> : null;

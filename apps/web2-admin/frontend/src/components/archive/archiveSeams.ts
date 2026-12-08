@@ -12,11 +12,12 @@ import type {
  * `docs/architecture/web2-admin.md`, "Archiving a recording". The API's own shapes are in
  * `@streaming-monorepo/web2-admin-common` (`archive.ts`).
  *
- * - The buy dialog, `BuyStampDialog.tsx`, is one component for two places: the Stamps tab's "Buy archive stamp" and
- *   the archive panel's "Buy a new archive stamp". It takes {@link BuyStampDialogProps} and buys nothing itself: Start
- *   Wizard starts a funding run with the stamp chosen, `docs/architecture/funding-runs.md`, whose wizard buys it. On
- *   the Stamps tab the run's operation is the stamp's purchase, and the run holds nothing; in the archive panel it is
- *   the confirm of the purchase that the archive it was opened for waits for, and the run holds that archive.
+ * - The buy dialog, `BuyStampDialog.tsx`, is one component for three places: the Stamps tab's "Buy archive stamp",
+ *   the archive panel's "Buy a new archive stamp" and the upload panel's "Buy an archive stamp". It takes
+ *   {@link BuyStampDialogProps} and buys nothing itself: Start Wizard starts a funding run with the stamp chosen,
+ *   `docs/architecture/funding-runs.md`, whose wizard buys it. On the Stamps tab and in the upload panel the run's
+ *   operation is the stamp's purchase, and the run holds nothing; in the archive panel it is the confirm of the
+ *   purchase that the archive it was opened for waits for, and the run holds that archive.
  * - The badge, `ArchiveBadge.tsx`, takes {@link ArchiveBadgeProps}. The stream list, the Archive page and the stream
  *   page show it.
  * - The provider, `ArchiveProvider.tsx`, offers {@link ArchiveContextValue} through `useArchive()` to every page, as
@@ -37,9 +38,10 @@ export interface BuyStampDialogProps {
   /** The price, the paying wallet and the bounds, from `ArchiveStampsResponse.buy` or the job's `proposal.terms`. */
   terms: ArchiveBuyTerms;
   /**
-   * A recording's measured chunk count, as the archive panel gives it. The dialog then starts on the smallest depth
-   * that holds it with the margin, offers that depth and every deeper one, and no shallower. Left out, as on the
-   * Stamps tab, every depth of the capacity table is offered, starting on the shallowest.
+   * A recording's measured chunk count, as the archive panel gives it, or the upload panel's estimate of the file and
+   * its qualities. The dialog then starts on the smallest depth that holds it with the margin, offers that depth and
+   * every deeper one, and no shallower. Left out, as on the Stamps tab, every depth of the capacity table is offered,
+   * starting on the shallowest.
    */
   chunkCount?: number;
   /** The X at the top right, and Esc: the dialog has no Cancel of its own. Called too once Start Wizard opened a run. */
@@ -52,9 +54,9 @@ export interface BuyStampDialogProps {
   /**
    * The archive the stamp is for, as the archive panel opens the dialog for the archive that waits to buy one: Start
    * Wizard starts that archive's run, `archive_job`, which holds it, so a second Start Wizard for it opens that run.
-   * Left out, as on the Stamps tab, the run buys a stamp of its own, `archive_stamp`, and holds nothing. An API refusal
-   * of the purchase, such as `ARCHIVE_PURCHASES_NOT_OFFERED` or the new cost when the price moved, is said in the run's
-   * wizard.
+   * Left out, as on the Stamps tab and in the upload panel, the run buys a stamp of its own, `archive_stamp`, and
+   * holds nothing. An API refusal of the purchase, such as `ARCHIVE_PURCHASES_NOT_OFFERED` or the new cost when the
+   * price moved, is said in the run's wizard.
    */
   jobId?: string;
 }

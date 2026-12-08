@@ -1,7 +1,9 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  archiveBuyQuote,
   IMPORT_PART_MAX_BYTES,
+  type ArchiveStampsResponse,
   type ExportSummary,
   type ImportActionRequest,
   type ImportOptionsResponse,
@@ -11,8 +13,12 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import { ImportOffsetError } from '../api';
+import { ArchiveProvider } from '../components/archive/ArchiveProvider';
+import { BUY_ARCHIVE_STAMP } from '../components/archive/BuyStampDialog';
+import { ExportProvider } from '../components/export/ExportProvider';
+import { START_WIZARD } from '../components/funding/StampBuyForm';
 import { JobIndicators, JobProviders } from '../components/Jobs';
-import { useImport } from '../components/upload/ImportProvider';
+import { ImportProvider, useImport } from '../components/upload/ImportProvider';
 import { PART_MIN_BYTES, RateMeter, sendFile } from '../components/upload/sender';
 import { UploadPanel } from '../components/upload/UploadPanel';
 import {
@@ -24,7 +30,8 @@ import {
   waitingFor,
 } from '../components/upload/uploadText';
 import { ApiError } from '../http';
-import { makeArchiveStamp, makeArchiveStamps } from './fundingFixtures';
+import { ARCHIVE, makeArchiveStamp, makeArchiveStamps, makeView, POSTAGE } from './fundingFixtures';
+import { fakeFundingRuns, renderWithRuns, startedWith, type FakeFundingRuns } from './fundingRunsFake';
 import { jsonError, jsonOk, makeStream, renderWithProviders, waitForPageHandedBack } from './helpers';
 
 const STREAM_ID = '3c2b1a09-8f7e-4d6c-9b5a-0f1e2d3c4b5a';
@@ -151,6 +158,9 @@ interface FakeApi {
   actions: ImportActionRequest[];
   /** An answer for the next part in place of the server's own, as the real routes give. */
   partAnswer: (() => Response) | null;
+  /** The archive stamps as the admin answers them, and how many times they were read. */
+  archiveStamps: ArchiveStampsResponse;
+  stampReads: number;
 }
 
 function installApi(overrides: Partial<FakeApi> = {}): FakeApi {
@@ -166,6 +176,8 @@ function installApi(overrides: Partial<FakeApi> = {}): FakeApi {
     aborted: 0,
     actions: [],
     partAnswer: null,
+    archiveStamps: makeArchiveStamps({ stamps: [STAMP] }),
+    stampReads: 0,
     ...overrides,
   };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -177,7 +189,11 @@ function installApi(overrides: Partial<FakeApi> = {}): FakeApi {
     if (path === '/api/import' && method === 'GET') return jsonOk({ import: api.current });
     if (path === '/api/export' && method === 'GET') return jsonOk({ export: api.exported });
     if (path === '/api/archive' && method === 'GET') return jsonOk({ archive: null });
-    if (path === '/api/archive/stamps' && method === 'GET') return jsonOk(makeArchiveStamps({ stamps: [STAMP] }));
+    if (path === '/api/archive/stamps' && method === 'GET') {
+      api.stampReads += 1;
+      return jsonOk(api.archiveStamps);
+    }
+    if (path === '/api/funding' && method === 'GET') return jsonOk(makeView());
     if (path === '/api/streams/upload' && method === 'POST') {
       api.created.push(body());
       return jsonOk(makeStream({ id: STREAM_ID, title: 'Workshop recording' }), 201);
@@ -263,6 +279,31 @@ function renderConsole() {
       <UploadPanel />
     </JobProviders>,
   );
+}
+
+/**
+ * The console's jobs as `renderConsole` draws them, under the funding runs `runs` (`fakeFundingRuns`) in place of their
+ * provider, with `moveOn` to tell the panel that a run moved on.
+ */
+function renderConsoleWithRuns(runs: FakeFundingRuns) {
+  return renderWithRuns(
+    <ExportProvider>
+      <ArchiveProvider>
+        <ImportProvider>
+          <Openers />
+          <UploadPanel />
+        </ImportProvider>
+      </ArchiveProvider>
+    </ExportProvider>,
+    runs,
+  );
+}
+
+/** A video file of `size` bytes, without holding them: the start view reads only its name and size. */
+function largeVideoFile(size: number): File {
+  const file = videoFile();
+  Object.defineProperty(file, 'size', { value: size });
+  return file;
 }
 
 /** Opens the panel for the upload stream, picks the file and waits until Start can be pressed. */
@@ -775,5 +816,136 @@ describe('the upload panel', () => {
     expect(within(steps).getByText(/re-encoded, writing to Swarm, 150 of 300 segments/)).toBeVisible();
     expect(within(steps).getByText('360p')).toBeVisible();
     expect(within(panel).getByText(/re-encoded: its video is HEVC/)).toBeVisible();
+  });
+});
+
+describe('buying an archive stamp from the upload panel', () => {
+  const NEW_STAMP = makeArchiveStamp({ batchId: ARCHIVE.old.slice(2), label: 'Bought now', roomChunks: 4_000_000 });
+
+  /** The paused step of a 600 MiB import of two qualities whose stamp ran out of room, as the server answers it. */
+  const PAUSED_FOR_STAMP = makeImport({
+    file: { fileName: 'talk.mp4', sizeBytes: 600 * MIB, lastModified: LAST_MODIFIED },
+    qualities: [quality({ name: 'source', state: 'done' }), quality({ name: '720p', state: 'writing' })],
+    state: 'paused',
+    pauseReason: 'batch',
+    pauseMessage: 'The stamp has no room left for the next quality.',
+    pausedAt: '2026-11-20T10:00:00.000Z',
+    pausedIn: 'writing',
+    bytesReceived: 600 * MIB,
+    actions: ['use_stamp', 'cancel'],
+  });
+
+  it('offers to buy one beside the stamp picker when the admin offers a purchase, and not when it offers none', async () => {
+    installApi();
+    const { unmount } = renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'open the stream upload' }));
+    let panel = await screen.findByRole('dialog', { name: 'Upload into “Workshop recording”' });
+    expect(await within(panel).findByRole('button', { name: BUY_ARCHIVE_STAMP })).toBeEnabled();
+    unmount();
+
+    installApi({ archiveStamps: makeArchiveStamps({ stamps: [STAMP], buy: null }) });
+    renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'open the stream upload' }));
+    panel = await screen.findByRole('dialog', { name: 'Upload into “Workshop recording”' });
+    await waitFor(() =>
+      expect(within(panel).getByRole('combobox', { name: 'Archive stamp' })).toHaveValue(STAMP.batchId),
+    );
+    expect(within(panel).queryByRole('button', { name: BUY_ARCHIVE_STAMP })).toBeNull();
+  });
+
+  it('says no stamp can be written and offers to buy one, with no link to the Stamps tab', async () => {
+    installApi({ archiveStamps: makeArchiveStamps() });
+    renderConsole();
+    fireEvent.click(screen.getByRole('button', { name: 'open the stream upload' }));
+    const panel = await screen.findByRole('dialog', { name: 'Upload into “Workshop recording”' });
+    expect(
+      await within(panel).findByText('No archive stamp can be written, and the video is written onto one.'),
+    ).toBeVisible();
+    expect(within(panel).getByRole('button', { name: BUY_ARCHIVE_STAMP })).toBeEnabled();
+    expect(within(panel).queryByRole('link', { name: /Stamps tab/ })).toBeNull();
+  });
+
+  it('opens the buy dialog on the smallest depth that holds the file in the qualities ticked', async () => {
+    installApi();
+    renderConsoleWithRuns(fakeFundingRuns());
+    const size = 600 * MIB;
+    const panel = await startIntoStream(largeVideoFile(size));
+    for (const name of ['720p', '480p', '360p']) fireEvent.click(within(panel).getByRole('checkbox', { name }));
+    const depth = archiveBuyQuote({
+      chunks: chunksEstimate(size, ['source']),
+      days: 30,
+      postage: POSTAGE,
+    }).defaultDepth;
+    // A depth deeper than the shallowest, so the estimate is what the dialog starts on.
+    expect(depth).toBeGreaterThan(17);
+
+    fireEvent.click(within(panel).getByRole('button', { name: BUY_ARCHIVE_STAMP }));
+    const dialog = await screen.findByRole('dialog', { name: BUY_ARCHIVE_STAMP });
+    expect(within(dialog).getByRole('radio', { name: `Depth ${depth}` })).toBeChecked();
+    expect(within(dialog).queryByRole('radio', { name: `Depth ${depth! - 1}` })).toBeNull();
+    expect(within(dialog).getByText(/This recording needs/)).toBeVisible();
+  });
+
+  it('starts a funding run that buys a stamp of its own and holds nothing', async () => {
+    installApi();
+    const runs = fakeFundingRuns();
+    renderConsoleWithRuns(runs);
+    const panel = await startIntoStream();
+    fireEvent.click(within(panel).getByRole('button', { name: BUY_ARCHIVE_STAMP }));
+    const dialog = await screen.findByRole('dialog', { name: BUY_ARCHIVE_STAMP });
+    const depth = archiveBuyQuote({
+      chunks: chunksEstimate(9 * MIB, ['source', '720p', '480p', '360p']),
+      days: 30,
+      postage: POSTAGE,
+    }).defaultDepth;
+
+    fireEvent.click(within(dialog).getByRole('button', { name: START_WIZARD }));
+    await waitFor(() => expect(runs.start).toHaveBeenCalledTimes(1));
+    expect(startedWith(runs)).toEqual({
+      choice: { kind: 'archive_stamp', depth, days: 30, label: null },
+      title: BUY_ARCHIVE_STAMP,
+      needs: [],
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: BUY_ARCHIVE_STAMP })).toBeNull());
+  });
+
+  it('reads the stamps again when a run moves on, keeps what it shows meanwhile, and picks the new stamp', async () => {
+    const api = installApi({ archiveStamps: makeArchiveStamps() });
+    const { moveOn } = renderConsoleWithRuns(fakeFundingRuns());
+    fireEvent.click(screen.getByRole('button', { name: 'open the stream upload' }));
+    const panel = await screen.findByRole('dialog', { name: 'Upload into “Workshop recording”' });
+    await within(panel).findByText(/No archive stamp can be written/);
+    const reads = api.stampReads;
+
+    api.archiveStamps = makeArchiveStamps({ stamps: [NEW_STAMP] });
+    moveOn();
+    // Until the answer comes, the panel shows what it showed, and no spinner.
+    expect(within(panel).queryByRole('progressbar', { name: 'reading the archive stamps' })).toBeNull();
+    expect(within(panel).getByText(/No archive stamp can be written/)).toBeVisible();
+
+    await waitFor(() =>
+      expect(within(panel).getByRole('combobox', { name: 'Archive stamp' })).toHaveValue(NEW_STAMP.batchId),
+    );
+    expect(api.stampReads).toBe(reads + 1);
+  });
+
+  it('offers to buy one at a paused upload’s stamp step, on the depth that holds the whole recording', async () => {
+    installApi({ current: PAUSED_FOR_STAMP });
+    renderConsoleWithRuns(fakeFundingRuns());
+    const depth = archiveBuyQuote({
+      chunks: chunksEstimate(600 * MIB, ['source', '720p']),
+      days: 30,
+      postage: POSTAGE,
+    }).defaultDepth!;
+    // Deeper than the shallowest, so the estimate is what the dialog starts on.
+    expect(depth).toBeGreaterThan(17);
+
+    fireEvent.click(screen.getByRole('button', { name: 'open the stream upload' }));
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    fireEvent.click(await within(panel).findByRole('button', { name: BUY_ARCHIVE_STAMP }));
+    const dialog = await screen.findByRole('dialog', { name: BUY_ARCHIVE_STAMP });
+    expect(within(dialog).getByRole('radio', { name: `Depth ${depth}` })).toBeChecked();
+    expect(within(dialog).queryByRole('radio', { name: `Depth ${depth - 1}` })).toBeNull();
+    expect(within(dialog).getByText(/This recording needs/)).toBeVisible();
   });
 });

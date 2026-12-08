@@ -249,8 +249,14 @@ user decides. The panel comes to front once per pause for the user who started i
 
 - **Postage.** The recording takes room on the archive stamp: about a quarter more chunks than its
   segments' bytes divided by 4096, parity and the tree included. The panel shows the estimate
-  against each stamp's room before a start, from the file's size and the qualities picked, and the
-  stamps are bought on the Stamps tab.
+  against each stamp's room before a start, from the file's size and the qualities picked. "Buy an
+  archive stamp", under the stamp picker and at the `batch` pause's stamp step, opens the Stamps
+  tab's buy dialog, and its Start Wizard starts a funding run ([funding-runs.md](funding-runs.md))
+  that buys a stamp of its own and holds nothing. The dialog starts on the smallest depth that
+  holds the estimate: before a start, of the file and the qualities picked; at the pause, of the
+  whole recording, since another stamp takes every quality from its first segment. The panel
+  reads the stamps again each time a run moves on, and picks the new one when the stamp picked
+  lacks the room or none is picked.
 - **Bandwidth.** The catalogue node pays its peers from its chequebook to push, about 388,000
   accounting units a chunk, as an archive's push does. Under `ARCHIVE_CHEQUEBOOK_FLOOR_BZZ` the
   import pauses as `funds`.

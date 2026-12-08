@@ -21,8 +21,8 @@ import { createContext, useContext } from 'react';
  *   the list, `FundingRunsList.tsx`, which shows each run with where it stands, and a run in the list opens its wizard.
  * - The wizard, `FundingRunWizard.tsx`, takes {@link FundingRunWizardProps}: it draws a run as it is read, and every
  *   step it takes goes through the context, so a reload, another page or another user's console shows the same run.
- * - Start Wizard, on the Stamps tab, the Chequebooks tab, Buy new, Buy archive stamp and the archive panel's new
- *   stamp, calls {@link FundingRunsContextValue.start} with what was chosen.
+ * - Start Wizard, on the Stamps tab, the Chequebooks tab, Buy new, Buy archive stamp, the archive panel's new stamp
+ *   and the upload panel's "Buy an archive stamp", calls {@link FundingRunsContextValue.start} with what was chosen.
  *
  * The mock API, `scripts/mock-api.mjs`, seeds the runs under {@link MOCK_FUNDING_RUNS_SEEDS}.
  */
