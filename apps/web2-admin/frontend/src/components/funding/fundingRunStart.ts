@@ -18,9 +18,10 @@ import { useFundingRuns } from './fundingRunSeams';
 import { batchCount, readDays, stampFundNeeds, type StampCheck, type StampSelection } from './stamps';
 
 /**
- * Start Wizard, on the Stamps tab, the Chequebooks tab, Buy new, Buy archive stamp and the archive panel's new stamp:
- * what was chosen there, turned into the start of a funding run on the admin server, and the start itself through
- * `FundingRunsContext`. `docs/architecture/funding-runs.md`, "Starting a run", is the design.
+ * Start Wizard, on the Stamps tab, the Chequebooks tab, Buy new, Buy archive stamp, the archive panel's new stamp and
+ * the upload panel's "Buy an archive stamp": what was chosen there, turned into the start of a funding run on the admin
+ * server, and the start itself through `FundingRunsContext`. `docs/architecture/funding-runs.md`, "Starting a run", is
+ * the design.
  *
  * - The choice is what the run's operation acts on, fixed when it starts: the ticked batches with the days or the
  *   steps, the ticked chequebooks with their target, Buy new's node, depth, kind and days, or an archive stamp's
@@ -124,8 +125,8 @@ export type ArchiveStampPick = Omit<ArchiveBuyChoice, 'costPlur'>;
 
 /**
  * An archive stamp's start, titled as its dialog, "Buy an archive stamp", with what the catalogue node, which pays,
- * needs for it. Bought on the Stamps tab, `jobId` is null and the run holds nothing; bought in the archive panel for
- * the archive `jobId`, the run holds that archive.
+ * needs for it. Bought on the Stamps tab or in the upload panel, `jobId` is null and the run holds nothing; bought in
+ * the archive panel for the archive `jobId`, the run holds that archive.
  */
 export function archiveStampRunStart(
   title: string,

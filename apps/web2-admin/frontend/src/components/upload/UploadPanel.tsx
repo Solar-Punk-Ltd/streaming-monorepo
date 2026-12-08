@@ -1,6 +1,7 @@
 import {
   importHoldsPlace,
   STREAM_LIMITS,
+  type ArchiveBuyTerms,
   type ArchiveStamp,
   type ImportOptionsResponse,
   type ImportQualityOption,
@@ -24,13 +25,12 @@ import {
   FormLabel,
   IconButton,
   LinearProgress,
-  Link,
   Stack,
   TextField,
   Tooltip,
   Typography,
 } from '@mui/material';
-import { type ChangeEvent, type MouseEvent, useEffect, useState } from 'react';
+import { type ChangeEvent, type MouseEvent, useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import { fetchArchiveStamps, fetchImportOptions } from '../../api';
@@ -40,9 +40,11 @@ import { useArchive } from '../archive/ArchiveProvider';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { formatBytes, formatUtc, isPlainClick, STREAM_PAGE_LINK_LABEL } from '../export/exportText';
 import { useExport } from '../export/ExportProvider';
+import { useRunChanges } from '../funding/fundingRunStart';
 import { ModalDialog } from '../ModalDialog';
 import { useSnackbar } from '../Snackbar';
 import { useImport } from './ImportProvider';
+import { BuyArchiveStampButton } from './UploadStampBuy';
 import {
   chunksEstimate,
   DEFAULT_IMPORT_QUALITIES,
@@ -122,28 +124,55 @@ function FilePicker({
   );
 }
 
-/** The archive stamps that can be written, read when a view needs them. Null while loading. */
-function useWritableStamps(needed: boolean): { stamps: ArchiveStamp[] | null; error: string | null } {
-  const [stamps, setStamps] = useState<ArchiveStamp[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** The archive stamps that can be written, and the terms a new one is bought on, as one read answered them. */
+interface WritableStamps {
+  stamps: ArchiveStamp[];
+  /** Null when the admin offers no purchase, as `ArchiveStampsResponse.buy` is. */
+  buy: ArchiveBuyTerms | null;
+}
+
+/**
+ * The archive stamps that can be written, read when a view needs them, and read again each time a funding run moves
+ * on, so a stamp bought in the funding wizard shows. Null while the first read is on its way; a read again keeps what
+ * is shown until it answers, and keeps it too when it fails.
+ */
+function useWritableStamps(needed: boolean): {
+  stamps: ArchiveStamp[] | null;
+  buy: ArchiveBuyTerms | null;
+  error: string | null;
+} {
+  const [read, setRead] = useState<{ answer: WritableStamps | null; error: string | null }>({
+    answer: null,
+    error: null,
+  });
+  const [reads, setReads] = useState(0);
+  const readAgain = useCallback(() => setReads((count) => count + 1), []);
+  useRunChanges(readAgain);
+
+  useEffect(() => {
+    if (needed) setRead({ answer: null, error: null });
+  }, [needed]);
+
   useEffect(() => {
     if (!needed) return;
     let stale = false;
-    setStamps(null);
-    setError(null);
     fetchArchiveStamps().then(
       (answer) => {
-        if (!stale) setStamps(answer.stamps.filter((stamp) => stamp.writable));
+        if (stale) return;
+        setRead({ answer: { stamps: answer.stamps.filter((stamp) => stamp.writable), buy: answer.buy }, error: null });
       },
       (failure: unknown) => {
-        if (!stale) setError(errorMessage(failure, 'The archive stamps could not be read.'));
+        if (stale) return;
+        const error = errorMessage(failure, 'The archive stamps could not be read.');
+        setRead((was) => (was.answer ? was : { answer: null, error }));
       },
     );
     return () => {
       stale = true;
     };
-  }, [needed]);
-  return { stamps, error };
+  }, [needed, reads]);
+
+  return { stamps: read.answer?.stamps ?? null, buy: read.answer?.buy ?? null, error: read.error };
 }
 
 /**
@@ -169,15 +198,7 @@ function StampField({
   if (error) return <Alert severity="error">{error}</Alert>;
   if (stamps === null) return <CircularProgress size={20} aria-label="reading the archive stamps" />;
   if (stamps.length === 0) {
-    return (
-      <Alert severity="warning">
-        No archive stamp can be written, and the video is written onto one.{' '}
-        <Link component={RouterLink} to="/funding">
-          Buy one on the Stamps tab
-        </Link>
-        .
-      </Alert>
-    );
+    return <Alert severity="warning">No archive stamp can be written, and the video is written onto one.</Alert>;
   }
   return (
     <TextField
@@ -224,7 +245,7 @@ function StartView({ streamId }: { streamId: string | null }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
-  const { stamps, error: stampsError } = useWritableStamps(true);
+  const { stamps, buy, error: stampsError } = useWritableStamps(true);
 
   useEffect(() => {
     setOptions(null);
@@ -394,6 +415,7 @@ function StartView({ streamId }: { streamId: string | null }) {
             needed={needed}
             disabled={held !== null}
           />
+          <BuyArchiveStampButton terms={buy} chunkCount={needed} disabled={held !== null} />
           {replacesExport && held === null ? (
             <Alert severity="info">Starting deletes the exported file kept on the server.</Alert>
           ) : null}
@@ -484,7 +506,7 @@ function FollowView({ openedForStart, onClose }: { openedForStart: boolean; onCl
   const [pickError, setPickError] = useState<string | null>(null);
   const [stamp, setStamp] = useState('');
   const wantsStamp = current?.state === 'paused' && current.actions.includes('use_stamp');
-  const { stamps, error: stampsError } = useWritableStamps(wantsStamp);
+  const { stamps, buy, error: stampsError } = useWritableStamps(wantsStamp);
 
   useEffect(() => setPickError(null), [current?.id]);
 
@@ -644,6 +666,17 @@ function FollowView({ openedForStart, onClose }: { openedForStart: boolean; onCl
                 Use this stamp
               </Button>
             </Stack>
+          ) : null}
+          {wantsStamp ? (
+            // Another stamp takes the whole recording, every quality from its first segment.
+            <BuyArchiveStampButton
+              terms={buy}
+              chunkCount={chunksEstimate(
+                current.file.sizeBytes,
+                current.qualities.map((quality) => quality.name),
+              )}
+              disabled={busy}
+            />
           ) : null}
         </Stack>
       </DialogContent>

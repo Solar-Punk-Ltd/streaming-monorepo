@@ -931,7 +931,12 @@ export and the archive, and every signed-in user sees it (`docs/architecture/vod
   made depends on the file's picture size, as the check drops a quality above the file's. The stamp
   picker shows each writable stamp's room, and a stamp without the room the file and the qualities
   are estimated to take cannot be picked; the estimate says it is one, and the import checks the
-  room again before it writes each quality. While an
+  room again before it writes each quality. Buy an archive stamp, under the picker, opens the
+  Stamps tab's buy dialog on the smallest depth that holds the estimate once a file is picked, and
+  its Start Wizard starts a funding run that buys a stamp of its own. The panel reads the stamps
+  again each time a run moves on, keeping the list shown meanwhile, and picks the new stamp when
+  the one picked lacks the room or none is picked. With no stamp to write, the panel says so above
+  the button. While an
   export or an archive holds the place, the panel names it, and Start upload stays disabled. When
   an exported file is kept on the server, the panel says a start deletes it, and the start asks
   first.
@@ -953,8 +958,9 @@ export and the archive, and every signed-in user sees it (`docs/architecture/vod
   quality is re-encoded when it is, and each quality: copied or re-encoded, and how far it is
   prepared, written and synced. A pause that needs a decision comes to front for the user who
   started it, once per pause: Replace file after a file the admin cannot take, another stamp after
-  a stamp without the room, Try again after the rest. Cancel upload asks first, and says how many
-  chunks already posted stay on the stamp.
+  a stamp without the room, with Buy an archive stamp on the smallest depth that holds the whole
+  recording, Try again after the rest. Cancel upload asks first, and says how many chunks already
+  posted stay on the stamp.
 - **The indicator.** It shows in the header of every page for every signed-in user, as the
   export's does: the stream and the file, the share uploaded or how far the processing is, how long
   it has waited for a part once one is late, and once done, a close button for each user.
