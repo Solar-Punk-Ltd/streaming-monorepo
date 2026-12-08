@@ -141,36 +141,30 @@ function CopyOnClick({ value, label, whole = false }: { value: string; label: st
   );
 }
 
-/** Text kept on one line, so a narrow screen scrolls the table rather than breaking its cells. */
+/** Text kept on one line: a short value that reads worse broken, such as an amount, a result, or an id in short. */
 const ONE_LINE = { whiteSpace: 'nowrap' } as const;
 
 /**
- * The Details column, kept in view at the table's right edge while a narrow screen scrolls the rest, on a background
- * of its own so the cells it covers do not show through.
+ * A column name, on the table's own background while the lines scroll under it. Like the Date, the Action, the
+ * Target's name and the Executing user, it wraps at its spaces when the table needs the room.
  */
-const DETAILS_CELL = {
-  ...ONE_LINE,
-  position: 'sticky',
-  right: 0,
-  zIndex: 1,
-  bgcolor: 'background.paper',
-  borderLeft: 1,
-  borderLeftColor: 'divider',
+const HEAD_CELL = { bgcolor: 'background.paper' } as const;
+
+/**
+ * The table itself: 8 px either side of a cell rather than 16, and 16 at the table's outer edges, so that its lines
+ * keep each cell on one line on a screen 1280 px wide and wrap less on one 1024 px wide.
+ */
+const TABLE = {
+  '& .MuiTableCell-root': { px: 1 },
+  '& .MuiTableCell-root:first-of-type': { pl: 2 },
+  '& .MuiTableCell-root:last-of-type': { pr: 2 },
 } as const;
 
 /**
- * Details' header cell, in the corner where the header row and the Details column meet: above both, since the other
- * column names slide under it sideways and the lines' Details cells slide under it as the lines scroll.
- */
-const DETAILS_HEAD_CELL = { ...DETAILS_CELL, zIndex: 3 } as const;
-
-/** A column name, on the table's own background while the lines scroll under it. */
-const HEAD_CELL = { ...ONE_LINE, bgcolor: 'background.paper' } as const;
-
-/**
  * The table's frame, in which the lines scroll under the column names: as tall as the screen leaves below the page's
- * heading and tabs, and 320 px at least, so the column names stay in view and so does the scrollbar a narrow screen
- * scrolls the table sideways with.
+ * heading and tabs, and 320 px at least, so the column names stay in view. The cells wrap, so the table fits the
+ * frame's width on a screen 1024 px wide or wider; on a narrower one, such as a phone's, the frame scrolls it sideways
+ * rather than cut it off.
  */
 const TABLE_FRAME = {
   overflowX: 'auto',
@@ -187,21 +181,13 @@ function Target({ line }: { line: FundingHistoryLine }) {
   if (target.name === null && target.address === null && target.note === null) return <>—</>;
   return (
     <Stack sx={{ alignItems: 'center' }}>
-      {target.name ? (
-        <Typography variant="body2" sx={ONE_LINE}>
-          {target.name}
-        </Typography>
-      ) : null}
+      {target.name ? <Typography variant="body2">{target.name}</Typography> : null}
       {target.address && target.addressLabel ? (
         <Typography variant="caption" sx={{ ...ONE_LINE, color: 'text.secondary' }}>
           (<CopyOnClick value={target.address} label={target.addressLabel} />)
         </Typography>
       ) : null}
-      {target.note ? (
-        <Typography variant="caption" sx={ONE_LINE}>
-          {target.note}
-        </Typography>
-      ) : null}
+      {target.note ? <Typography variant="caption">{target.note}</Typography> : null}
     </Stack>
   );
 }
@@ -450,12 +436,40 @@ function DebugDetails({ line }: { line: FundingHistoryLine }) {
   );
 }
 
-/** One action on one line, and Details, which opens all that is known of it. */
+/**
+ * A word of a line that opens the line's details when it is clicked, or reached with Tab and pressed: the Action's
+ * name and the Result's word. It keeps the colour it has in the table, with a hand cursor and an underline on hover.
+ */
+function OpensDetails({ text, color, onDetails }: { text: string; color: string | undefined; onDetails: () => void }) {
+  return (
+    <Link
+      component="button"
+      type="button"
+      underline="hover"
+      aria-haspopup="dialog"
+      aria-label={`${text}: open the line's details`}
+      onClick={onDetails}
+      sx={{
+        color: color ?? 'inherit',
+        cursor: 'pointer',
+        font: 'inherit',
+        verticalAlign: 'baseline',
+        textAlign: 'left',
+      }}
+    >
+      {text}
+    </Link>
+  );
+}
+
+/** One action on one line. Its Action and its Result open all that is known of it. */
 function Line({ line, onDetails }: { line: FundingHistoryLine; onDetails: () => void }) {
   return (
     <TableRow data-line={line.id}>
-      <TableCell sx={ONE_LINE}>{formatDateTime(line.at)}</TableCell>
-      <TableCell sx={ONE_LINE}>{FUNDING_HISTORY_KIND_NAMES[line.kind]}</TableCell>
+      <TableCell>{formatDateTime(line.at)}</TableCell>
+      <TableCell>
+        <OpensDetails text={FUNDING_HISTORY_KIND_NAMES[line.kind]} color={undefined} onDetails={onDetails} />
+      </TableCell>
       <TableCell align="center">
         <Target line={line} />
       </TableCell>
@@ -466,9 +480,13 @@ function Line({ line, onDetails }: { line: FundingHistoryLine; onDetails: () => 
       >
         {line.amount ? historyAmountShort(line.amount) : '—'}
       </TableCell>
-      <TableCell sx={ONE_LINE}>{line.actor.name}</TableCell>
-      <TableCell sx={{ ...ONE_LINE, color: RESULT_COLORS[line.result] }}>
-        {FUNDING_HISTORY_RESULT_NAMES[line.result]}
+      <TableCell>{line.actor.name}</TableCell>
+      <TableCell sx={ONE_LINE}>
+        <OpensDetails
+          text={FUNDING_HISTORY_RESULT_NAMES[line.result]}
+          color={RESULT_COLORS[line.result]}
+          onDetails={onDetails}
+        />
       </TableCell>
       <TableCell sx={ONE_LINE}>
         {line.txHash ? (
@@ -476,11 +494,6 @@ function Line({ line, onDetails }: { line: FundingHistoryLine; onDetails: () => 
             {shortHex(line.txHash)}
           </Link>
         ) : null}
-      </TableCell>
-      <TableCell align="right" sx={DETAILS_CELL}>
-        <Button size="small" onClick={onDetails} aria-haspopup="dialog">
-          Details
-        </Button>
       </TableCell>
     </TableRow>
   );
@@ -547,8 +560,8 @@ function LineDetails({ line, onClose }: { line: FundingHistoryLine; onClose: () 
 }
 
 /**
- * The table's columns: the key each sorts by and the filter its header opens, null where it has none. Transaction
- * does not sort, and Amount does not filter.
+ * The table's columns: the key each sorts by and the filter its header opens, null where it has none. Tx, the
+ * transaction, does not sort, and Amount does not filter.
  */
 const COLUMNS: readonly {
   label: string;
@@ -562,7 +575,7 @@ const COLUMNS: readonly {
   { label: 'Amount', sort: 'amount', filter: null, align: 'right' },
   { label: 'Executing user', sort: 'user', filter: 'user' },
   { label: 'Result', sort: 'result', filter: 'result' },
-  { label: 'Transaction', sort: null, filter: 'tx' },
+  { label: 'Tx', sort: null, filter: 'tx' },
 ];
 
 /** The name of the column each filter is in. */
@@ -572,7 +585,7 @@ const FILTER_COLUMN_NAMES: Readonly<Record<HistoryFilterColumn, string>> = {
   target: 'Target',
   user: 'Executing user',
   result: 'Result',
-  tx: 'Transaction',
+  tx: 'Tx',
 };
 
 type Sort = { key: HistorySortKey; direction: HistorySortDirection };
@@ -645,7 +658,7 @@ function HeaderCell({
 
 /**
  * A column's filter, popped up from the icon in its header: the From and To days for Date, the groups for Action and
- * the results for Result as boxes to tick, and a text for Target, Executing user and Transaction. Each change reads the
+ * the results for Result as boxes to tick, and a text for Target, Executing user and Tx. Each change reads the
  * history again; Clear empties this column's filter alone.
  */
 function FilterPopover({
@@ -792,7 +805,7 @@ function FilterPopover({
 function StatusRow({ children }: { children: ReactNode }) {
   return (
     <TableRow>
-      <TableCell colSpan={COLUMNS.length + 1} sx={{ color: 'text.secondary' }}>
+      <TableCell colSpan={COLUMNS.length} sx={{ color: 'text.secondary' }}>
         {children}
       </TableCell>
     </TableRow>
@@ -817,13 +830,14 @@ function useSettled<T>(value: T, wait: number): T {
  * admin, a page at a time, from `GET /api/funding/history`.
  *
  * - **Filters** open from the icon in front of a column's name: Date's From and To, Action's groups and Result's
- *   results to tick, and a text Target, Executing user and Transaction hold. Amount has none. A change reads the first
+ *   results to tick, and a text Target, Executing user and Tx hold. Amount has none. A change reads the first
  *   page again, a text once its typing stops; the server filters, so every page holds only matching lines.
  * - **Pages** follow on as the end of the list scrolls into view, read with the last page's `nextCursor`.
- * - **Sorting**: each column but Transaction sorts by its name. Date reads the lines again in its order, the newest
+ * - **Sorting**: each column but Tx sorts by its name. Date reads the lines again in its order, the newest
  *   first as the tab opens or the oldest first, and another column sorts the lines read so far, which the tab says
  *   while more are left.
- * - **Details**, kept in view at the right however wide the table, opens all that is known of a line in a modal.
+ * - **Details**: a line's Action or its Result, clicked, opens all that is known of the line in a modal.
+ * - **Width**: the cells wrap, so the table fits its frame on a screen 1024 px wide or wider, with no sideways scroll.
  *
  * The range is of whole days in the browser's own time zone: From is the start of its day, and To the end of its day,
  * which the query takes as the start of the day after it.
@@ -960,7 +974,7 @@ export function HistoryTab() {
       ) : null}
 
       <TableContainer component={Paper} variant="outlined" ref={frame} sx={TABLE_FRAME}>
-        <Table size="small" stickyHeader aria-label="Funding history">
+        <Table size="small" stickyHeader aria-label="Funding history" sx={TABLE}>
           <TableHead>
             <TableRow>
               {COLUMNS.map((column) => (
@@ -973,7 +987,6 @@ export function HistoryTab() {
                   onFilter={openFilter}
                 />
               ))}
-              <TableCell sx={DETAILS_HEAD_CELL} />
             </TableRow>
           </TableHead>
           <TableBody>

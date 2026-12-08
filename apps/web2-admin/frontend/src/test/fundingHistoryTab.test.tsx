@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FUNDING_HISTORY_KIND_NAMES,
+  FUNDING_HISTORY_RESULT_NAMES,
   fundingHistorySearch,
   type FundingHistoryKind,
   type FundingHistoryView,
@@ -121,14 +122,25 @@ async function openLines() {
   await waitFor(() => expect(lineCount()).toBeGreaterThan(0));
 }
 
-/** Opens a line's details in their modal, after closing one already open, and answers what the modal shows. */
-async function openDetail(kind: FundingHistoryKind) {
+/** The button a line's Action name or Result word is, which opens the line's details. */
+const opener = (id: string, text: string) => row(id).getByRole('button', { name: `${text}: open the line's details` });
+
+/** Closes the details open, if any, and waits for the modal to hand the page back. */
+async function closeDetail() {
   const shown = screen.queryByRole('dialog');
   if (shown) {
     fireEvent.click(within(shown).getByRole('button', { name: 'close the dialog' }));
     await waitForPageHandedBack();
   }
-  fireEvent.click(row(historyLine(kind).id).getByRole('button', { name: 'Details' }));
+}
+
+/**
+ * Opens a line's details in their modal from its Action name, after closing one already open, and answers what the
+ * modal shows.
+ */
+async function openDetail(kind: FundingHistoryKind) {
+  await closeDetail();
+  fireEvent.click(opener(historyLine(kind).id, FUNDING_HISTORY_KIND_NAMES[kind]));
   return within(await screen.findByRole('dialog', { name: FUNDING_HISTORY_KIND_NAMES[kind] }));
 }
 
@@ -169,7 +181,7 @@ describe('the History tab', () => {
     expect(screen.queryByRole('button', { name: 'Oldest first' })).not.toBeInTheDocument();
   });
 
-  it('names its columns Date, Action, Target, Amount, Executing user, Result and Transaction', async () => {
+  it('names its columns Date, Action, Target, Amount, Executing user, Result and Tx, with no Details column', async () => {
     serve(() => makeHistoryView());
     await openLines();
 
@@ -180,9 +192,44 @@ describe('the History tab', () => {
       'Amount',
       'Executing user',
       'Result',
-      'Transaction',
-      '',
+      'Tx',
     ]);
+    expect(screen.queryByRole('button', { name: 'Details' })).not.toBeInTheDocument();
+    for (const line of HISTORY_LINES) expect(row(line.id).getAllByRole('cell')).toHaveLength(7);
+  });
+
+  it("opens a line's details from its Action name and from its Result word, whatever the result", async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    for (const line of HISTORY_LINES) {
+      for (const text of [FUNDING_HISTORY_KIND_NAMES[line.kind], FUNDING_HISTORY_RESULT_NAMES[line.result]]) {
+        const button = opener(line.id, text);
+        // A real button, reached with Tab and pressed with Enter or Space, with a hand cursor on hover.
+        expect(button.tagName).toBe('BUTTON');
+        expect(button).toHaveAttribute('type', 'button');
+        expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+        expect(button).toHaveTextContent(text);
+        expect(getComputedStyle(button).cursor).toBe('pointer');
+        fireEvent.click(button);
+        const dialog = await screen.findByRole('dialog', { name: FUNDING_HISTORY_KIND_NAMES[line.kind] });
+        expect(within(dialog).getByText('Date').nextSibling).toHaveTextContent(formatDateTime(line.at));
+        await closeDetail();
+      }
+    }
+  });
+
+  it('says each result in its colour, and the Action in the text colour', async () => {
+    serve(() => makeHistoryView());
+    await openLines();
+
+    const colour = (id: string, text: string) => getComputedStyle(opener(id, text)).color;
+    const success = colour('transfer:t1', 'Success');
+    const failure = colour('purchase:p1', 'Failure');
+    const unknown = colour('chequebook:c1', 'Unknown');
+    expect(new Set([success, failure, unknown]).size).toBe(3);
+    expect(colour('stamp:s1', 'Pending')).toBe(colour('stamp:s1', FUNDING_HISTORY_KIND_NAMES.stamp_topup));
+    expect(colour('purchase:p1', FUNDING_HISTORY_KIND_NAMES.stamp_buy)).toBe(colour('stamp:s1', 'Pending'));
   });
 
   it('shows a line of each kind with its date, action, target, amount, executing user and result', async () => {
@@ -360,6 +407,9 @@ describe('the History tab', () => {
     expect(await screen.findByText('Wallet address copied to your clipboard.')).toBeInTheDocument();
     expect(writeText).toHaveBeenLastCalledWith(NODE_ADDRESS);
 
+    // A copy is a copy alone: it opens no details.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
     // A chequebook move names its node alone: there is no address of it to copy.
     expect(row('chequebook:c1').queryByRole('button', { name: /^Copy/ })).not.toBeInTheDocument();
 
@@ -442,30 +492,33 @@ describe('the History tab', () => {
     expect(screen.queryByText(/Sorted among the/)).not.toBeInTheDocument();
   });
 
-  it('keeps each cell on one line, the column names at the top of the table and Details at its right', async () => {
+  it('wraps its cells to fit its frame, keeps short ids and hashes whole, and keeps the column names at the top', async () => {
     serve(() => makeHistoryView());
     await openLines();
 
-    const date = row('purchase:p1').getByText(formatDateTime(historyLine('stamp_buy').at));
-    expect(getComputedStyle(date).whiteSpace).toBe('nowrap');
-    expect(getComputedStyle(row('purchase:p1').getByText('Failure')).whiteSpace).toBe('nowrap');
-    expect(getComputedStyle(row('purchase:p1').getByText('Catalogue node')).whiteSpace).toBe('nowrap');
+    /** Whether an element, or a parent of it within its row, keeps its text on one line. */
+    const oneLine = (element: HTMLElement) => {
+      for (let at: HTMLElement | null = element; at && at.tagName !== 'TR'; at = at.parentElement) {
+        if (getComputedStyle(at).whiteSpace === 'nowrap') return true;
+      }
+      return false;
+    };
+    // The Date, the Action, the Target, the Executing user and the column names wrap at their spaces.
+    expect(oneLine(row('purchase:p1').getByText(formatDateTime(historyLine('stamp_buy').at)))).toBe(false);
+    expect(oneLine(opener('audit:1', FUNDING_HISTORY_KIND_NAMES.auto_topup_settings))).toBe(false);
+    expect(oneLine(row('purchase:p1').getByText('Catalogue node'))).toBe(false);
+    expect(oneLine(row('stamp:s1').getByText('Auto top-up'))).toBe(false);
+    for (const head of screen.getAllByRole('columnheader')) expect(oneLine(head)).toBe(false);
+    // An id or a hash in short stays whole, as an amount and a result do: broken, it reads worse.
+    const batch = historyLine('stamp_topup').stamp?.batchId ?? '';
+    expect(oneLine(row('stamp:s1').getByRole('button', { name: `Copy batch id ${shortHex(batch)}` }))).toBe(true);
+    expect(oneLine(row('transfer:t1').getByRole('link', { name: shortHex(TX_SEND) }))).toBe(true);
+    // A phone's screen, narrower than the cells can wrap to, scrolls the table sideways rather than cut it off.
     const container = screen.getByRole('table', { name: 'Funding history' }).parentElement as HTMLElement;
     expect(getComputedStyle(container).overflowX).toBe('auto');
-    // Details stays at the right edge however far the table scrolls.
-    for (const id of ['purchase:p1', 'audit:6']) {
-      const details = row(id).getByRole('button', { name: 'Details' }).closest('td') as HTMLElement;
-      expect(getComputedStyle(details).position).toBe('sticky');
-    }
     // The lines scroll in the table's own frame, under the column names, which stay at its top.
     expect(getComputedStyle(container).overflowY).toBe('auto');
-    const heads = screen.getAllByRole('columnheader');
-    for (const head of heads) expect(getComputedStyle(head).position).toBe('sticky');
-    // Details' header cell sits above the other names, which slide under it sideways.
-    const detailsHead = heads[heads.length - 1] as HTMLElement;
-    expect(Number(getComputedStyle(detailsHead).zIndex)).toBeGreaterThan(
-      Number(getComputedStyle(heads[0] as HTMLElement).zIndex),
-    );
+    for (const head of screen.getAllByRole('columnheader')) expect(getComputedStyle(head).position).toBe('sticky');
   });
 
   it('shows a filter icon in front of each column name but Amount, marks the ones on, and clears one alone', async () => {
@@ -480,7 +533,7 @@ describe('the History tab', () => {
       'Filter by Target',
       'Filter by Executing user',
       'Filter by Result',
-      'Filter by Transaction',
+      'Filter by Tx',
     ]);
     const dateHeader = within(screen.getByRole('columnheader', { name: 'Date' }));
     expect(
@@ -521,8 +574,19 @@ describe('the History tab', () => {
     await openLines();
 
     const action = await openFilter('Action');
+    expect(action.getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual([
+      'Wallet',
+      'Buy stamps',
+      'Top-up',
+      'Dilute',
+      'Chequebook deposit',
+      'Chequebook withdrawal',
+      'Auto top-up settings',
+      'Notifications',
+    ]);
     fireEvent.click(action.getByRole('checkbox', { name: 'Wallet' }));
-    fireEvent.click(action.getByRole('checkbox', { name: 'Chequebook' }));
+    fireEvent.click(action.getByRole('checkbox', { name: 'Chequebook deposit' }));
+    fireEvent.click(action.getByRole('checkbox', { name: 'Chequebook withdrawal' }));
     await closeFilter();
     const result = await openFilter('Result');
     fireEvent.click(result.getByRole('checkbox', { name: 'Failure' }));
@@ -534,7 +598,7 @@ describe('the History tab', () => {
     for (const [column, text] of [
       ['Target', '  Stage one '],
       ['Executing user', 'operator'],
-      ['Transaction', '0xab'],
+      ['Tx', '0xab'],
     ] as const) {
       const filter = await openFilter(column);
       fireEvent.change(filter.getByLabelText(`${column} contains`), { target: { value: text } });
@@ -544,7 +608,7 @@ describe('the History tab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Date' }));
 
     const expected = `${HISTORY}${fundingHistorySearch({
-      groups: ['wallet', 'chequebook'],
+      groups: ['wallet', 'chequebook_deposit', 'chequebook_withdraw'],
       results: ['failed'],
       from: historyFrom('2026-11-01'),
       to: historyTo('2026-11-29'),
@@ -554,7 +618,7 @@ describe('the History tab', () => {
       order: 'oldest',
     })}`;
     await waitFor(() => expect(asked(fetchMock).at(-1)).toBe(expected));
-    expect(expected).toContain('group=wallet%2Cchequebook');
+    expect(expected).toContain('group=wallet%2Cchequebook_deposit%2Cchequebook_withdraw');
     expect(expected).toContain('result=failed');
     expect(expected).toContain('target=Stage+one&user=operator&tx=0xab');
     expect(expected).toContain('order=oldest');

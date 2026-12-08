@@ -76,7 +76,8 @@ export const FUNDING_HISTORY_GROUPS = [
   'buy',
   'topup',
   'dilute',
-  'chequebook',
+  'chequebook_deposit',
+  'chequebook_withdraw',
   'auto_topup',
   'notification',
 ] as const;
@@ -92,7 +93,8 @@ export const FUNDING_HISTORY_GROUP_NAMES: Readonly<Record<FundingHistoryGroup, s
   buy: 'Buy stamps',
   topup: 'Top-up',
   dilute: 'Dilute',
-  chequebook: 'Chequebook',
+  chequebook_deposit: 'Chequebook deposit',
+  chequebook_withdraw: 'Chequebook withdrawal',
   auto_topup: 'Auto top-up settings',
   notification: 'Notifications',
 };
@@ -103,8 +105,8 @@ export const FUNDING_HISTORY_KIND_GROUP: Readonly<Record<FundingHistoryKind, Fun
   stamp_buy: 'buy',
   stamp_topup: 'topup',
   stamp_dilute: 'dilute',
-  chequebook_deposit: 'chequebook',
-  chequebook_withdraw: 'chequebook',
+  chequebook_deposit: 'chequebook_deposit',
+  chequebook_withdraw: 'chequebook_withdraw',
   auto_topup_settings: 'auto_topup',
   auto_topup_mark: 'auto_topup',
   auto_topup_unmark: 'auto_topup',
@@ -181,7 +183,7 @@ export const FUNDING_HISTORY_SEARCH_MAX = 100;
 /**
  * `GET /api/funding/history`, as its query string:
  *
- * - `group`: the groups to show, their names joined by commas, such as `group=wallet,chequebook`. Left out, every
+ * - `group`: the groups to show, their names joined by commas, such as `group=wallet,chequebook_deposit`. Left out, every
  *   group shows.
  * - `result`: the results to show, joined the same way. Left out, every result shows.
  * - `from`, `to`: the range of moments, ISO 8601: a line shows when its moment is at `from` or after it, and before
