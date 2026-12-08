@@ -1892,7 +1892,7 @@ batch replaced and the price of postage it was worked out at),
 The settings of stamp auto top-up and where it stands, under `/api/funding/auto-top-up` (`autoTopUp.ts` in common
 names the paths and the shapes). Each route needs a session, and each write answers the whole view and is audited with
 the user's name: `funding.auto_topup.settings`, `.mark`, `.unmark`, `.job` and `.run`. The store is
-`StampAutoTopUpRepository`, migrations 034 and 035. `docs/architecture/funding.md`, "Auto top-up", is the design.
+`StampAutoTopUpRepository`, migrations 034, 035 and 041. `docs/architecture/funding.md`, "Auto top-up", is the design.
 
 | Method | Path                                 | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1907,6 +1907,14 @@ postage: the figures are the alert's, which the alert job records again within a
 confirmed or the numbers are saved, and when it falls due is the plan's now, as is `ttlSeconds`, the stamp's time left
 in the inventory read for the view. `sendAt` is the end of the alert's wait, while something is sent for it and the
 alert was given.
+
+The settings carry two floors in base units: `xdaiWarningWei`, the brand wallet's xDAI, and `chequebookWarningPlur`,
+what a node's chequebook can pay out, 1 xBZZ (`10000000000000000`) by default. The alert job raises a warning of kind
+`chequebook_low` for any node the manager lists whose chequebook is under it, marked stamps or none. A warning carries
+`batchId` for a stamp's, and `nodeId` with `nodeLabel` for a chequebook's: the node's label as the inventory read for
+the view lists it, or null when the manager could not be read or lists the node no more. Both are null for the brand
+wallet's. A warning's `message` is its subject on the first line, then its numbers and what to do, a line each,
+as `docs/architecture/funding.md` lists them.
 
 The view's `notifications` are the channels of the Notifications page, in the order of `NOTIFICATION_CHANNEL_KINDS`,
 read from `NotificationRepository` (migration 035): whether each was saved and is on, when it last took a notice, why
@@ -2515,6 +2523,7 @@ is harmless. `pnpm build` copies the folder into `dist`.
 | `031_recording_checks.sql`              | the checks of the recordings, the streams each listed with their readings and verdicts, and `streams.recording_verdict` and `recording_checked_at` ([Lost recordings](#lost-recordings))                  |
 | `039_stream_links.sql`                  | `streams.links`, the other places a stream can be watched, a JSON array of `{ label, href }` that starts empty on every row                                                                               |
 | `040_stream_imports.sql`                | `streams.upload` and its check `streams_upload_no_stage`, and `stream_imports`, the one upload on the server, with its qualities, segments and dismissals ([Uploading a video](#uploading-a-video))       |
+| `041_chequebook_low_warning.sql`        | `stamp_auto_topup_settings.chequebook_warning_plur`, 1 xBZZ on a saved row, and the `chequebook_low` warning, which names a node by `node_id`, one per node ([Stamp auto top-up](#stamp-auto-top-up))     |
 
 ## Audit log
 

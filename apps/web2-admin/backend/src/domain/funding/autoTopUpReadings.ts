@@ -161,12 +161,12 @@ export function stampNameOf(context: AutoTopUpTickContext, stamp: AutoTopUpMarke
   const title = stamp.archive
     ? archived?.label
       ? `Archive stamp "${archived.label}"`
-      : 'An archive stamp'
+      : 'Archive stamp'
     : inventory.catalogue?.nodeId === mark.nodeId
-      ? 'The catalogue batch'
+      ? 'Catalogue batch'
       : stage
-        ? `The batch of stage "${stage.name}"`
-        : 'A marked batch';
+        ? `Stage "${stage.name}"`
+        : 'Marked batch';
   return { batchId: mark.batchId, title, nodeLabel: stamp.node?.label ?? archived?.nodeLabel ?? mark.nodeLabel };
 }
 

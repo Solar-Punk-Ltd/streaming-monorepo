@@ -116,7 +116,7 @@ function setUp(options: { key?: Buffer | null; sent?: SentNoticeStore; now?: () 
 
 function notice(overrides: Partial<OutgoingNotice> = {}): OutgoingNotice {
   return {
-    title: 'Stamp auto top-up: a top-up failed',
+    title: '[Funding] Top-up failed: Catalogue batch',
     text: 'The catalogue batch could not be topped up.',
     raisedAt: NOW,
     subjects: ['auto-top-up/warning/topup_failed/0x01'],
@@ -168,7 +168,7 @@ describe('NotificationDispatcher.notify', () => {
     );
     for (const sent of channels.sent) {
       assert.deepEqual(sent.notice, {
-        title: 'Stamp auto top-up: a top-up failed',
+        title: '[Funding] Top-up failed: Catalogue batch',
         text: 'The catalogue batch could not be topped up.',
       });
     }
@@ -221,7 +221,7 @@ describe('NotificationDispatcher.notify', () => {
       [
         {
           channel: 'slack',
-          title: 'Stamp auto top-up: a top-up failed',
+          title: '[Funding] Top-up failed: Catalogue batch',
           text: 'The catalogue batch could not be topped up.',
           subjects,
           raisedAt,
@@ -314,7 +314,7 @@ describe('NotificationDispatcher.retryWaiting', () => {
       {
         kind: 'telegram',
         notice: {
-          title: 'Stamp auto top-up: a top-up failed',
+          title: '[Funding] Top-up failed: Catalogue batch',
           text:
             'Raised 2026-11-25 10:00 UTC. This channel could not take it then.\n\n' +
             'The catalogue batch could not be topped up.',
@@ -422,7 +422,7 @@ describe('the record of sent notices', () => {
     await dispatcher.notify(notice({ raisedAt, subjects: SUBJECTS }));
 
     const row = {
-      title: 'Stamp auto top-up: a top-up failed',
+      title: '[Funding] Top-up failed: Catalogue batch',
       text: 'The catalogue batch could not be topped up.',
       subjects: SUBJECTS,
       raisedAt,
@@ -563,8 +563,8 @@ describe('the record of sent notices', () => {
   });
 
   it('keeps one row for each of two notices waiting for a channel, retried in either order, and turns each sent when the channel takes it', async () => {
-    const coming = { title: 'Stamp auto top-up: 1 top-up coming up', subjects: ['auto-top-up/coming/0x01'] };
-    const warnings = { title: 'Stamp auto top-up: 2 new warnings', subjects: SUBJECTS };
+    const coming = { title: '[Funding] 1 stamp top-up coming up', subjects: ['auto-top-up/coming/0x01'] };
+    const warnings = { title: '[Funding] 2 new warnings', subjects: SUBJECTS };
     // A channel's waiting notices are tried the earliest raised first: here in the order they were sent, then the
     // other way round. A try that fails ends the channel's retry for the tick, so the second waits a tick more.
     for (const firstRaisedFirst of [true, false]) {
@@ -595,8 +595,8 @@ describe('the record of sent notices', () => {
     await save(store, 'email', 'telegram');
     channels.behaviour.email = 'fail';
     channels.behaviour.telegram = 'fail';
-    const coming = { title: 'Stamp auto top-up: 1 top-up coming up', subjects: ['auto-top-up/coming/0x01'] };
-    const warnings = { title: 'Stamp auto top-up: 2 new warnings', subjects: SUBJECTS };
+    const coming = { title: '[Funding] 1 stamp top-up coming up', subjects: ['auto-top-up/coming/0x01'] };
+    const warnings = { title: '[Funding] 2 new warnings', subjects: SUBJECTS };
     await dispatcher.notify(notice(coming));
     await dispatcher.notify(notice(warnings));
     at(minutesOn(10));
@@ -639,11 +639,11 @@ describe('the record of sent notices', () => {
     const { store, channels, sent, dispatcher, at } = recording();
     await save(store, 'email', 'telegram');
     channels.behaviour.telegram = 'fail';
-    await dispatcher.notify(notice({ title: 'Stamp auto top-up: 2 new warnings', text: 'Fresh.', subjects: SUBJECTS }));
+    await dispatcher.notify(notice({ title: '[Funding] 2 new warnings', text: 'Fresh.', subjects: SUBJECTS }));
     const repeatAt = minutesOn(20 * 60);
     at(repeatAt);
     channels.behaviour.telegram = 'take';
-    const repeat = { title: 'Stamp auto top-up: 2 warnings still standing', text: 'Still standing.' };
+    const repeat = { title: '[Funding] 2 warnings still open', text: 'Still standing.' };
     await dispatcher.notify(notice({ ...repeat, raisedAt: repeatAt, subjects: [...SUBJECTS].reverse() }));
 
     const shared = sent.rows.filter((row) => row.channel === 'telegram');

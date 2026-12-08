@@ -37,6 +37,7 @@ const settingsSchema = object({
     lookAheadDays: number().required(),
     marginPercent: number().required(),
     xdaiWarningWei: amount().required(),
+    chequebookWarningPlur: amount().required(),
     dailyCeilingPlur: amount().nullable(),
   })
     .required()

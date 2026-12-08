@@ -35,8 +35,16 @@ describe('the history kinds and groups', () => {
     assert.equal(isFundingHistoryKind('topup'), false);
   });
 
-  it('filter chequebook moves as a group of their own, deposits and withdrawals', () => {
-    assert.deepEqual(fundingHistoryKindsOf(['chequebook']), ['chequebook_deposit', 'chequebook_withdraw']);
+  it('filter chequebook deposits and chequebook withdrawals as a group each', () => {
+    assert.deepEqual(fundingHistoryKindsOf(['chequebook_deposit']), ['chequebook_deposit']);
+    assert.deepEqual(fundingHistoryKindsOf(['chequebook_withdraw']), ['chequebook_withdraw']);
+    assert.deepEqual(fundingHistoryKindsOf(['chequebook_deposit', 'chequebook_withdraw']), [
+      'chequebook_deposit',
+      'chequebook_withdraw',
+    ]);
+    assert.equal(FUNDING_HISTORY_GROUP_NAMES.chequebook_deposit, FUNDING_HISTORY_KIND_NAMES.chequebook_deposit);
+    assert.equal(FUNDING_HISTORY_GROUP_NAMES.chequebook_withdraw, FUNDING_HISTORY_KIND_NAMES.chequebook_withdraw);
+    assert.equal(isFundingHistoryGroup('chequebook'), false);
     assert.deepEqual(fundingHistoryKindsOf(['topup', 'dilute']), ['stamp_topup', 'stamp_dilute']);
     assert.deepEqual(fundingHistoryKindsOf(['notification']), ['notice', 'test_notice']);
   });
@@ -74,7 +82,7 @@ describe('the history query', () => {
   it('joins the groups and the results by commas, and names what differs from the first page', () => {
     assert.equal(
       fundingHistorySearch({
-        groups: ['wallet', 'chequebook'],
+        groups: ['wallet', 'chequebook_deposit'],
         results: ['failed'],
         from: '2026-11-01T00:00:00.000Z',
         to: '2026-12-01T00:00:00.000Z',
@@ -82,7 +90,7 @@ describe('the history query', () => {
         limit: FUNDING_HISTORY_PAGE_MAX,
         cursor: 'abc',
       }),
-      '?group=wallet%2Cchequebook&result=failed&from=2026-11-01T00%3A00%3A00.000Z&to=2026-12-01T00%3A00%3A00.000Z&order=oldest&limit=200&cursor=abc',
+      '?group=wallet%2Cchequebook_deposit&result=failed&from=2026-11-01T00%3A00%3A00.000Z&to=2026-12-01T00%3A00%3A00.000Z&order=oldest&limit=200&cursor=abc',
     );
   });
 

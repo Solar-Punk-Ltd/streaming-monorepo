@@ -110,8 +110,9 @@ confirm step without the password.
 The settings of [auto top-up](#auto-top-up), and what its three jobs are doing.
 
 - **The numbers:** Top up when under (7 days), Top up to (14 days), Look ahead (1 day), Margin
-  (10%), the xDAI warning (0.1 xDAI) and the daily ceiling, which is half the monthly estimate
-  while the field is empty. Saving them asks for the password.
+  (10%), the xDAI warning (0.1 xDAI), the chequebook warning (1 xBZZ), under which any node's
+  chequebook is warned about, and the daily ceiling, which is half the monthly estimate while the
+  field is empty. Saving them asks for the password.
 - **A pause switch for each job**, with the job's last run and its outcome, and **Run jobs now**
   under them, which runs the jobs that are not paused at once.
 - **Where things stand:** the monthly estimate for the marked stamps beside the brand wallet's
@@ -329,7 +330,8 @@ backend holds the lock it is refused, and that backend's run shows on the tab on
 1. **The alert job** moves no money. For a marked stamp within a day of the threshold it works out
    the days the top-up adds, its cost, the cost plus the margin, and what the brand wallet will
    send the stamp's node. It records that alert, shows it on the Auto top-up tab and sends it as a
-   notice. It also sends the notices of every warning that stands.
+   notice. It checks every node's chequebook against the chequebook warning, marked stamps or
+   none, and sends the notices of every warning that stands.
 2. **The wallet job** sends from the brand wallet, signed with no password. For a due top-up whose
    node holds less xBZZ than it costs, it sends the node what it lacks for the cost plus the
    margin. A node that holds less than 0.001 xDAI for each of its due top-ups is sent 0.01 xDAI.
@@ -383,13 +385,25 @@ The alerts and warnings show on the Auto top-up tab and go out as notices on eve
 channel that is on: email, Slack and Telegram ([notifications.md](notifications.md)). With no
 channel on they show on the tab alone.
 
-| Notice                          | When it goes                                                                              | What it says                                                                                              |
-| ------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Top-ups coming up               | A marked stamp comes within a day of its top-up. Once for each top-up                     | Each stamp's node, time left, days to add, cost and cost plus the margin, and what each node will be sent |
-| The brand wallet is low on xBZZ | Its xBZZ is under the monthly estimate. Once, then daily                                  | The balance, the estimate, the gap, the days of top-ups it covers, and the address to send xBZZ to        |
-| The brand wallet is low on xDAI | Its xDAI is under 0.1. Once, then daily                                                   | The balance, the threshold and the address to send xDAI to                                                |
-| A top-up failed                 | A due marked stamp could not be topped up, or for an hour its node was unread or unfunded | The stamp, the time it has left, the reason and what a person can do                                      |
-| A marked stamp expired          | Once                                                                                      | Which stamp, that it takes a Buy new, and to disable its auto top-up                                      |
+Every notice is short: its title says what is wrong and where, and starts with `[Funding]`; its
+text is a line of numbers and a line of what to do, with no explanation and no footer. A time left
+reads `7 d 20 h`, a moment `08 Dec 05:00 UTC`, a batch `0xefef…efef`, and the brand wallet's
+address is given whole.
+
+| Notice                                | When it goes                                                                               | What it says                                                                                                                                                      |
+| ------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[Funding] 2 stamp top-ups coming up` | A marked stamp comes within a day of its top-up. Once for each top-up                      | Each stamp with its node, time left, when it falls due, the days it gets and their cost; what a short node is sent and when; the brand wallet and if it is enough |
+| `[Funding] Brand wallet low on xBZZ`  | Its xBZZ is under the monthly estimate. Once, then daily                                   | The balance, a month of top-ups, how long the balance lasts, and how much xBZZ to send to the address                                                             |
+| `[Funding] Brand wallet low on xDAI`  | Its xDAI is under 0.1. Once, then daily                                                    | The balance, the warning, and the address to send xDAI to                                                                                                         |
+| `[Funding] Top-up failed: <stamp>`    | A due marked stamp could not be topped up, or for an hour its node was unread or unfunded  | The time left, the cause with the node it concerns, and what to do                                                                                                |
+| `[Funding] Stamp expired: <stamp>`    | Once                                                                                       | Its node and batch, and to buy a new one, mark it and unmark this one                                                                                             |
+| `[Funding] Chequebook low: <node>`    | A node's chequebook can pay out less than the chequebook warning, 1 xBZZ. Once, then daily | What it can pay out, the warning, and where to deposit: the Chequebooks tab, or a gateway's own Bee API                                                           |
+
+A warning keeps its subject, the notice title without `[Funding]`, on the first line of its
+message, and the Auto top-up tab shows the message as it is kept. Warnings raised by the same tick
+go together as `[Funding] 3 new warnings`, each with its subject and lines. The daily repeat,
+`[Funding] 2 warnings still open`, lists each by its subject and since when, and points to the Auto
+top-up tab.
 
 A warning is recorded by the job that sees its cause, at once and in the database, so it stands
 whichever backend runs the next tick. The alert job sends the notices of every warning that stands.
@@ -401,12 +415,20 @@ whichever backend runs the next tick. The alert job sends the notices of every w
 | A top-up failed                     | the alert job  | A node unread or behind for an hour, and a node short for an hour while the wallet job is paused                                               |
 | The brand wallet is low, both kinds | the alert job  | The brand wallet's xBZZ under the monthly estimate, its xDAI under the threshold                                                               |
 | A marked stamp expired              | the alert job  | A marked stamp that ran out                                                                                                                    |
+| A node's chequebook is low          | the alert job  | A node's chequebook under the chequebook warning, for every node the manager lists, each once, marked stamps or none                           |
 
 The stamp job clears "a top-up failed" after a top-up, and the alert job clears it once the stamp
 is due no longer. The alert job also keeps, for every marked stamp, since when its node is unread
 or behind; a node whose view of the chain the manager does not report counts as behind. For an
 unread node it raises "a top-up failed" only for a stamp whose top-up was coming at its last
 reading.
+
+The alert job clears "a node's chequebook is low" once the chequebook holds the chequebook warning
+or more, when the node answers that it has no chequebook, and when the manager lists the node no
+more. It leaves the warning as it stands while the chequebook cannot be read, and while a tick
+reads no inventory, since then no job runs. A gateway's chequebook is warned about too; the manager
+does not move it, so its warning says to deposit through the node's own Bee API instead of the
+Chequebooks tab.
 
 - The monthly estimate is 30 days of top-ups for every marked stamp that can be topped up, at
   today's price, with no margin.
@@ -417,7 +439,7 @@ reading.
   those are announced by it. At most one such notice goes out a day, and each top-up is announced a
   day ahead or more.
 - A standing warning's first notice goes at once, together with the others raised by the same
-  tick. The daily repeats go as one notice that lists every warning still standing.
+  tick. The daily repeats go as one notice that lists every warning still open.
 - A notice is given once one channel took it. One that no channel took is sent again at the next
   tick. A channel that could not take a notice another channel took gets it again at each tick for
   a day, with the time it was raised, while something it tells of still stands. The tab says why a

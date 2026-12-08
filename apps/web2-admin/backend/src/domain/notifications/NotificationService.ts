@@ -76,16 +76,16 @@ const OWN_ERROR = 'The test notice could not be sent: the admin met an error of 
 /** The sentence of a Find chat id that met an error of the admin's own. */
 const CHATS_OWN_ERROR = "The bot's chats could not be read: the admin met an error of its own. Its log has more.";
 
-/** `2026-11-25 14:10 UTC`: a moment as a notice writes it. */
-function momentText(at: Date): string {
-  return `${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+/** `14:10 UTC`: the time of day a test notice was sent, which is the time it arrives. */
+function clockText(at: Date): string {
+  return `${at.toISOString().slice(11, 16)} UTC`;
 }
 
 /** The test notice: who asked for it, and when. */
 export function testNotice(actor: OperatorActor, at: Date): Notice {
   return {
-    title: 'Test notice from the admin',
-    text: `${actor.username} sent this test notice from the Notifications page at ${momentText(at)}. The admin's notices will reach you here.`,
+    title: '[Admin] Test notice',
+    text: `Sent by ${actor.username} from the Notifications page at ${clockText(at)}. Notices will arrive here.`,
   };
 }
 

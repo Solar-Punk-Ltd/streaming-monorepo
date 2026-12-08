@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { AutoTopUpView } from '@streaming-monorepo/web2-admin-common';
 
-import { XDAI_WARNING_EMPTY } from '../components/funding/autoTopUp';
+import { CHEQUEBOOK_WARNING_EMPTY, XDAI_WARNING_EMPTY } from '../components/funding/autoTopUp';
 import { formatAgo, formatDateTime } from '../dateUtil';
 import { FundingPage } from '../pages/FundingPage';
 import { BATCH, makeAutoTopUpView, makeChannelStatus, makeMark, makeView, xbzz } from './fundingFixtures';
@@ -93,8 +93,11 @@ describe('the Auto top-up tab', () => {
           {
             kind: 'wallet_xdai',
             batchId: null,
+            nodeId: null,
+            nodeLabel: null,
             since: '2026-10-05T07:00:00.000Z',
-            message: 'The brand wallet holds 0.05 xDAI, under the 0.1 xDAI warning.',
+            message:
+              'Brand wallet low on xDAI\n0.05 xDAI left (warning at 0.10). Without it no node can be funded.\nSend xDAI to 0x1111111111111111111111111111111111111111 on Gnosis Chain.',
             notifiedAt: null,
           },
         ],
@@ -114,9 +117,52 @@ describe('the Auto top-up tab', () => {
     expect(row.getByText('0.20 xBZZ and gas')).toBeInTheDocument();
     expect(row.getByText(`Alerted ${formatDateTime('2026-10-05T08:00:00.000Z')}`)).toBeInTheDocument();
     expect(row.getByText(`Sent from ${formatDateTime('2026-10-06T09:00:00.000Z')}`)).toBeInTheDocument();
-    expect(screen.getByText('The brand wallet holds 0.05 xDAI, under the 0.1 xDAI warning.')).toBeInTheDocument();
+    const message = screen.getByText(/^Brand wallet low on xDAI 0\.05 xDAI left \(warning at 0\.10\)\./);
+    expect(message.textContent).toBe(
+      'Brand wallet low on xDAI\n0.05 xDAI left (warning at 0.10). Without it no node can be funded.\nSend xDAI to 0x1111111111111111111111111111111111111111 on Gnosis Chain.',
+    );
+    expect(message).toHaveStyle({ whiteSpace: 'pre-line' });
     expect(
       screen.getByText(`Since ${formatDateTime('2026-10-05T07:00:00.000Z')}, not notified yet.`),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a low chequebook's warning with its node, and no Disable button", async () => {
+    serve(() =>
+      makeAutoTopUpView({
+        warnings: [
+          {
+            kind: 'chequebook_low',
+            batchId: null,
+            nodeId: 'catalogue:bee',
+            nodeLabel: 'Catalogue node',
+            since: '2026-10-05T07:00:00.000Z',
+            message: 'The chequebook of Catalogue node holds 0.40 xBZZ it can pay out.',
+            notifiedAt: '2026-10-05T07:00:00.000Z',
+          },
+          {
+            kind: 'chequebook_low',
+            batchId: null,
+            nodeId: 'stage-9:gone',
+            nodeLabel: null,
+            since: '2026-10-05T07:10:00.000Z',
+            message: 'The chequebook of an old node holds 0.10 xBZZ it can pay out.',
+            notifiedAt: null,
+          },
+        ],
+      }),
+    );
+    await openTab();
+
+    const warningOf = (message: string) => within(screen.getByText(message).closest('[role="alert"]') as HTMLElement);
+    await screen.findByText('The chequebook of Catalogue node holds 0.40 xBZZ it can pay out.');
+    const listed = warningOf('The chequebook of Catalogue node holds 0.40 xBZZ it can pay out.');
+    expect(listed.getByText('Node Catalogue node (catalogue:bee)')).toBeInTheDocument();
+    expect(listed.queryByRole('button')).toBeNull();
+    const gone = warningOf('The chequebook of an old node holds 0.10 xBZZ it can pay out.');
+    expect(gone.getByText('Node stage-9:gone')).toBeInTheDocument();
+    expect(
+      gone.getByText(`Since ${formatDateTime('2026-10-05T07:10:00.000Z')}, not notified yet.`),
     ).toBeInTheDocument();
   });
 
@@ -136,6 +182,8 @@ describe('the Auto top-up tab', () => {
         {
           kind: 'stamp_expired',
           batchId: BATCH.catalogue,
+          nodeId: null,
+          nodeLabel: null,
           since: '2026-10-05T07:00:00.000Z',
           message: 'The catalogue batch expired.',
           notifiedAt: '2026-10-05T07:00:00.000Z',
@@ -143,6 +191,8 @@ describe('the Auto top-up tab', () => {
         {
           kind: 'topup_failed',
           batchId: BATCH.rung,
+          nodeId: null,
+          nodeLabel: null,
           since: '2026-10-05T07:10:00.000Z',
           message: 'The 360p batch could not be topped up.',
           notifiedAt: null,
@@ -150,6 +200,8 @@ describe('the Auto top-up tab', () => {
         {
           kind: 'wallet_xdai',
           batchId: null,
+          nodeId: null,
+          nodeLabel: null,
           since: '2026-10-05T07:20:00.000Z',
           message: 'The brand wallet holds 0.05 xDAI.',
           notifiedAt: null,
@@ -202,6 +254,8 @@ describe('the Auto top-up tab', () => {
             {
               kind: 'stamp_expired',
               batchId: BATCH.catalogue,
+              nodeId: null,
+              nodeLabel: null,
               since: '2026-10-05T07:00:00.000Z',
               message: 'The catalogue batch expired.',
               notifiedAt: null,
@@ -419,9 +473,45 @@ describe('the numbers', () => {
     expect(field('Look ahead (days)')).toHaveValue('1');
     expect(field('Margin (%)')).toHaveValue('10');
     expect(field('xDAI warning (xDAI)')).toHaveValue('0.1');
+    expect(field('Chequebook warning (xBZZ)')).toHaveValue('1');
+    expect(screen.getByText("A node's chequebook holding less is warned about.")).toBeInTheDocument();
     expect(field('Daily ceiling (xBZZ)')).toHaveValue('');
     expect(screen.getByText('Empty, it follows half the monthly estimate.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save numbers' })).toBeDisabled();
+  });
+
+  it('puts the chequebook warning beside the xDAI warning, and the daily ceiling on the next row', async () => {
+    serve(() => makeAutoTopUpView());
+    await openTab();
+    await screen.findByRole('textbox', { name: 'Chequebook warning (xBZZ)' });
+
+    const numbers = section('Numbers');
+    expect(numbers.getAllByRole('textbox').map((box) => box.id)).toEqual([
+      'auto-top-up-topUpUnderDays',
+      'auto-top-up-topUpToDays',
+      'auto-top-up-lookAheadDays',
+      'auto-top-up-marginPercent',
+      'auto-top-up-xdaiWarning',
+      'auto-top-up-chequebookWarning',
+      'auto-top-up-dailyCeiling',
+    ]);
+  });
+
+  it('refuses a chequebook warning left empty or that is no amount, and counts a change of it', async () => {
+    serve(() => makeAutoTopUpView());
+    await openTab();
+    await screen.findByRole('textbox', { name: 'Chequebook warning (xBZZ)' });
+
+    type('Chequebook warning (xBZZ)', '');
+    expect(screen.getByText(CHEQUEBOOK_WARNING_EMPTY)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save numbers' })).toBeDisabled();
+    type('Chequebook warning (xBZZ)', 'one');
+    expect(screen.getByText(/^The chequebook warning: /)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save numbers' })).toBeDisabled();
+    type('Chequebook warning (xBZZ)', '1.0');
+    expect(screen.getByRole('button', { name: 'Save numbers' }), 'the same amount is no change').toBeDisabled();
+    type('Chequebook warning (xBZZ)', '0.5');
+    expect(screen.getByRole('button', { name: 'Save numbers' })).toBeEnabled();
   });
 
   it('shows why the numbers cannot be saved before a save', async () => {
@@ -471,6 +561,7 @@ describe('the numbers', () => {
 
     type('Top up when under (days)', '10');
     type('Top up to (days)', '21');
+    type('Chequebook warning (xBZZ)', '0.5');
     type('Daily ceiling (xBZZ)', '2.5');
     fireEvent.click(screen.getByRole('button', { name: 'Save numbers' }));
 
@@ -489,6 +580,7 @@ describe('the numbers', () => {
       lookAheadDays: 1,
       marginPercent: 10,
       xdaiWarningWei: '100000000000000000',
+      chequebookWarningPlur: xbzz('0.5'),
       dailyCeilingPlur: xbzz('2.5'),
     };
     expect(bodiesOf(fetchMock, SETTINGS)).toEqual([
@@ -499,6 +591,7 @@ describe('the numbers', () => {
     // that runs after the unmount, so the form is found once it is accessible again.
     expect(await screen.findByRole('textbox', { name: 'Top up to (days)' })).toHaveValue('21');
     expect(field('Daily ceiling (xBZZ)')).toHaveValue('2.5');
+    expect(field('Chequebook warning (xBZZ)')).toHaveValue('0.5');
     expect(screen.getByRole('button', { name: 'Save numbers' })).toBeDisabled();
     expect(screen.getByText('Saved by operator, less than a minute ago.')).toBeInTheDocument();
   });
