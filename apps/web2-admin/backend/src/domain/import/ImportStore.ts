@@ -1,5 +1,5 @@
 /**
- * What an import keeps in Postgres (migration 040): the one row of `stream_imports`, its qualities, the ledger of
+ * What an import keeps in Postgres (migrations 040 and 042): the one row of `stream_imports`, its qualities, the ledger of
  * segments posted, and the step that gives the stream its recording. `docs/architecture/vod-upload.md` is the design.
  */
 
@@ -10,6 +10,7 @@ import type {
   ImportQualityBy,
   ImportQualityState,
   ImportState,
+  StreamStatus,
 } from '@streaming-monorepo/web2-admin-common';
 
 /** A state an import works in, which is what a pause returns to. */
@@ -39,6 +40,8 @@ export interface ImportRow {
   started_at: Date;
   updated_at: Date;
   finished_at: Date | null;
+  /** Whether the import publishes the stream once it is done, as the start chose. */
+  publish_when_done: boolean;
 }
 
 /** A row of `stream_import_qualities`. */
@@ -84,9 +87,13 @@ export interface ImportSegmentRow {
   duration_seconds: number;
 }
 
-/** The import as a user sees it: the row, its stream's title, its qualities in order, and that user's dismissal. */
+/**
+ * The import as a user sees it: the row, its stream's title and status, its qualities in order, and that user's
+ * dismissal.
+ */
 export interface ImportView extends ImportRow {
   stream_title: string;
+  stream_status: StreamStatus;
   qualities: ImportQualityRow[];
   /** Whether the user asking closed the widget; false for no user. */
   dismissed: boolean;
@@ -102,6 +109,8 @@ export interface NewImport {
   anchor: Date;
   /** The qualities named, the file's own first. */
   qualities: readonly string[];
+  /** Whether the import publishes the stream once it is done. */
+  publishWhenDone: boolean;
   startedByUserId: string | null;
   startedBy: string;
 }

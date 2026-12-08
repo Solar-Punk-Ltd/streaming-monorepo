@@ -25,6 +25,7 @@ import {
   FormLabel,
   IconButton,
   LinearProgress,
+  Link,
   Stack,
   TextField,
   Tooltip,
@@ -54,9 +55,13 @@ import {
   importNeedsDecision,
   importStatusLine,
   isProcessing,
+  NOT_PUBLISHED,
   percentReceived,
   placeHolder,
   processingPercent,
+  PUBLISH_WHEN_DONE_HELP,
+  PUBLISH_WHEN_DONE_LABEL,
+  publishLine,
   qualityLine,
   qualityName,
   receivedLine,
@@ -243,6 +248,7 @@ function StartView({ streamId }: { streamId: string | null }) {
   const [batchId, setBatchId] = useState('');
   const [chosen, setChosen] = useState<string[]>(DEFAULT_IMPORT_QUALITIES.map((quality) => quality.name));
   const [file, setFile] = useState<File | null>(null);
+  const [publishWhenDone, setPublishWhenDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmReplace, setConfirmReplace] = useState(false);
   const { stamps, buy, error: stampsError } = useWritableStamps(true);
@@ -303,7 +309,7 @@ function StartView({ streamId }: { streamId: string | null }) {
     if (!file) return;
     setConfirmReplace(false);
     setBusy(true);
-    const choice = { file, batchId, qualities: ordered };
+    const choice = { file, batchId, qualities: ordered, publishWhenDone };
     try {
       if (streamId === null) {
         const scheduledStartTime = videoDateToIso(videoDate)!;
@@ -416,6 +422,27 @@ function StartView({ streamId }: { streamId: string | null }) {
             disabled={held !== null}
           />
           <BuyArchiveStampButton terms={buy} chunkCount={needed} disabled={held !== null} />
+          <Box>
+            <FormControlLabel
+              label={PUBLISH_WHEN_DONE_LABEL}
+              control={
+                <Checkbox
+                  checked={publishWhenDone}
+                  disabled={held !== null}
+                  onChange={(event) => setPublishWhenDone(event.target.checked)}
+                  slotProps={{ input: { 'aria-describedby': 'upload-publish-when-done-help' } }}
+                />
+              }
+            />
+            <Typography
+              id="upload-publish-when-done-help"
+              variant="caption"
+              component="p"
+              sx={{ color: 'text.secondary' }}
+            >
+              {PUBLISH_WHEN_DONE_HELP}
+            </Typography>
+          </Box>
           {replacesExport && held === null ? (
             <Alert severity="info">Starting deletes the exported file kept on the server.</Alert>
           ) : null}
@@ -553,6 +580,7 @@ function FollowView({ openedForStart, onClose }: { openedForStart: boolean; onCl
     if (mismatch === null) void run(() => resume(picked), 'The upload could not go on.');
   };
   const processing = processingPercent(current);
+  const publish = publishLine(current);
 
   return (
     <>
@@ -621,6 +649,25 @@ function FollowView({ openedForStart, onClose }: { openedForStart: boolean; onCl
                 </Typography>
               ) : null}
             </>
+          ) : null}
+          {publish === NOT_PUBLISHED ? (
+            <Alert severity="warning">
+              Not published: publish it on{' '}
+              <Link
+                component={RouterLink}
+                to={`/streams/${current.streamId}`}
+                onClick={(event: MouseEvent) => {
+                  if (isPlainClick(event)) onClose();
+                }}
+              >
+                its page
+              </Link>
+              .
+            </Alert>
+          ) : publish ? (
+            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+              {publish}
+            </Typography>
           ) : null}
           {sendError && !mine ? <Alert severity="error">{sendError}</Alert> : null}
           {needsFile ? (

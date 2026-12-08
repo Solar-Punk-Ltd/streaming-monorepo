@@ -30,7 +30,7 @@ import type { StreamService } from '../../src/domain/StreamService.js';
 import { userRow } from './support/authFixtures.js';
 import { FakeStreams } from './support/exportFakes.js';
 import { InMemoryAuditLog, streamRow, TEST_OPERATOR } from './support/fakes.js';
-import { FakeMedia, FakeNode, FakeTargets, InMemoryImportStore } from './support/importJobFakes.js';
+import { FakeMedia, FakeNode, FakePublisher, FakeTargets, InMemoryImportStore } from './support/importJobFakes.js';
 
 /**
  * The import routes as the console calls them, over HTTP: the options under the stream, the import on the server, and
@@ -91,6 +91,7 @@ before(async () => {
         keptExport: async () => false,
       },
       audit: new InMemoryAuditLog(),
+      publisher: new FakePublisher(streams),
     },
     { dir, pushWindowChunks: 2000 },
   );

@@ -162,6 +162,7 @@ export class ImportReceiving implements ImportReceiver {
 
     const stream = await this.ports.streams.findById(streamId);
     const startedAt = this.now();
+    const publishWhenDone = request.publishWhenDone === true;
     const created = await this.ports.store.create({
       id: randomUUID(),
       streamId,
@@ -170,6 +171,7 @@ export class ImportReceiving implements ImportReceiver {
       feedOwner: this.ports.feedOwner().replace(/^0x/i, '').toLowerCase(),
       anchor: stream?.scheduled_start_time ?? startedAt,
       qualities,
+      publishWhenDone,
       startedByUserId: actor.userId,
       startedBy: describeActor(actor),
     });
@@ -191,7 +193,7 @@ export class ImportReceiving implements ImportReceiver {
     logger.info(
       `[Import] ${describeActor(actor)} started uploading ${formatBytes(request.file.sizeBytes)} into "${options.title}"${
         created.replacedExport ? ', deleting the kept export' : ''
-      }`,
+      }${publishWhenDone ? ', to be published when done' : ''}`,
     );
     await recordAudit(this.ports.audit, {
       actor,
@@ -203,6 +205,7 @@ export class ImportReceiving implements ImportReceiver {
         sizeBytes: request.file.sizeBytes,
         batchId,
         qualities,
+        publishWhenDone,
         ...(created.replacedExport ? { replacedExport: created.replacedExport } : {}),
       },
     });

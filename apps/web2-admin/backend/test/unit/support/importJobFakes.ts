@@ -20,7 +20,9 @@ import type {
   VideoProbe,
 } from '../../../src/domain/import/ImportMedia.js';
 import type { ImportFeedSlot, ImportNode } from '../../../src/domain/import/ImportNode.js';
-import type { ImportStamp, ImportTargets } from '../../../src/domain/import/ImportService.js';
+import type { Actor } from '../../../src/domain/actor.js';
+import type { ImportPublisher, ImportStamp, ImportTargets } from '../../../src/domain/import/ImportService.js';
+import type { PublishOutcome } from '../../../src/domain/PublishService.js';
 import type {
   ImportCreated,
   ImportFinish,
@@ -125,6 +127,8 @@ export class InMemoryImportStore implements ImportStore {
     qualities: readonly string[];
     state?: ImportState;
     received?: number;
+    /** Whether the start chose to publish the stream once the import is done; false unless given. */
+    publishWhenDone?: boolean;
   }): ImportRow {
     const file = input.file ?? { fileName: 'talk.mp4', sizeBytes: 4000, lastModified: 1_760_000_000_000 };
     const now = new Date('2026-11-30T12:00:00.000Z');
@@ -151,6 +155,7 @@ export class InMemoryImportStore implements ImportStore {
       started_at: now,
       updated_at: now,
       finished_at: null,
+      publish_when_done: input.publishWhenDone ?? false,
     };
     this.qualityRows = input.qualities.map((name, position) => emptyQuality(input.id, name, position));
     this.ledger = [];
@@ -168,6 +173,7 @@ export class InMemoryImportStore implements ImportStore {
     return {
       ...this.row,
       stream_title: stream.title,
+      stream_status: stream.status,
       qualities: (await this.qualities(this.row.id)).map((quality) => ({ ...quality })),
       dismissed: userId !== null && this.dismissals.has(`${this.row.id}:${userId}`),
     };
@@ -643,5 +649,27 @@ export class FakeTargets implements ImportTargets {
 
   async writableStamps(): Promise<number> {
     return [...this.stamps.values()].filter((stamp) => stamp.problem === null).length;
+  }
+}
+
+/**
+ * The publish the import calls once it is done, when the start chose to: each call is kept, and the stream turns
+ * `vod` in `streams`, as a publish of a stream that holds its recording leaves it. With `failure` set, it throws that
+ * and changes nothing.
+ */
+export class FakePublisher implements ImportPublisher {
+  readonly calls: Array<{ actor: Actor; id: string }> = [];
+  failure: Error | null = null;
+
+  constructor(private readonly streams: FakeStreams) {}
+
+  async publish(actor: Actor, id: string): Promise<PublishOutcome> {
+    this.calls.push({ actor, id });
+    if (this.failure) throw this.failure;
+    const row = this.streams.rows.get(id)!;
+    const stream = { ...row, status: 'vod' as const };
+    this.streams.rows.set(id, stream);
+    // The import reads nothing of the answer.
+    return { stream } as unknown as PublishOutcome;
   }
 }

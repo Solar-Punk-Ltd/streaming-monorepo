@@ -5,6 +5,7 @@ import {
   importChunksEstimate,
   importPauseNeedsDecision,
   importRungsUnder,
+  importStreamListed,
   sameImportFile,
   type ArchiveJobSummary,
   type ExportSummary,
@@ -174,6 +175,36 @@ export function importStatusLine(current: ImportSummary): string {
     case 'done':
       return `The video is in “${current.streamTitle}”.`;
   }
+}
+
+/** The start view's box: the stream is published once the import is done. */
+export const PUBLISH_WHEN_DONE_LABEL = 'Publish when done';
+
+/** Said under the box. */
+export const PUBLISH_WHEN_DONE_HELP =
+  'Lists it in the catalogue as soon as the video is on Swarm. Left unticked, it waits as a draft for Publish on its page.';
+
+/** Said while an import whose start chose to publish when done runs. */
+export const PUBLISHED_WHEN_DONE = 'Published when done';
+
+/** Said once done, while the stream is on the catalogue. */
+export const PUBLISHED = 'Published';
+
+/** Said once done, while the publish is on its way. */
+export const PUBLISHING = 'Publishing';
+
+/** Said once done when the stream is not on the catalogue: the publish failed, or a restart came before it. */
+export const NOT_PUBLISHED = 'Not published: publish it on its page';
+
+/**
+ * What the panel and the widget say of the choice to publish when done: while the import runs, that it will be; once
+ * done, whether the stream is on the catalogue, by its status. Null when the start left the choice out.
+ */
+export function publishLine(current: ImportSummary): string | null {
+  if (!current.publishWhenDone) return null;
+  if (current.state !== 'done') return PUBLISHED_WHEN_DONE;
+  if (importStreamListed(current.streamStatus)) return PUBLISHED;
+  return current.streamStatus === 'publishing' ? PUBLISHING : NOT_PUBLISHED;
 }
 
 /** A short line for the widget. A file that stopped arriving says how long it has waited. */

@@ -47,6 +47,8 @@ export interface UploadChoice {
   file: File;
   batchId: string;
   qualities: string[];
+  /** Whether the import publishes the stream once it is done. */
+  publishWhenDone: boolean;
 }
 
 export interface ImportContextValue {
@@ -252,6 +254,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         file: fileOf(choice.file),
         batchId: choice.batchId,
         qualities: offered.filter((name) => choice.qualities.includes(name)),
+        publishWhenDone: choice.publishWhenDone,
       });
       setCurrent(started);
       setPanel({ open: true, view: 'follow', streamId: null });

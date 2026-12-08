@@ -20,7 +20,8 @@ An uploaded video is a stream of its own, an upload stream.
   a publish under way or a recording, with no stage.
 - **Its life.** It is a draft from its creation. An import gives it its recording, and from then on
   it is published, edited, unpublished and deleted as any recorded stream is: a publish lists it as a
-  recording, with its image, title and tags.
+  recording, with its image, title and tags. A person publishes it on its page, unless the start
+  ticked "Publish when done", which has the import publish it once it is done.
 - **One video.** An upload stream takes an import while it holds no recording. Another video is
   another stream.
 - **What it refuses**, each with 409 `upload_stream`: a stage, Rotate key and Finish, and a publish
@@ -180,6 +181,15 @@ video has no gap entries, no seams and no time markers: those belong to a live b
 a ladder's qualities become its renditions, each quality gets a complete archive row on the stamp,
 and the import is done. The stream is a draft that holds a recording then, and a publish lists it.
 
+**Publish when done.** A start that ticked it has the import publish the stream itself once it is
+done, after `import.done`, as the system actor `import`, through the same publish as Publish on the
+stream's page. Left unticked, the default, the stream waits as a draft. A publish that fails leaves
+the import done and the stream a draft that holds its recording: nothing pauses or tries again, the
+failure is logged at warn, and a person publishes it on its page. A restart between the last step
+and the publish leaves the same. The panel and the widget say "Published when done" while the
+import runs, and once it is done "Published", or "Not published: publish it on its page" with a
+link to the page, by the stream's status, which the import's summary carries.
+
 **An uploaded video is archived from the start.** Its qualities sit on an archive stamp, so the
 stream shows "Archived", the Archive page lists it with the stamp's time left, a publish stamps its
 image under that stamp, and "Copy onto another stamp" carries it to a further stamp before the first
@@ -276,17 +286,19 @@ user decides. The panel comes to front once per pause for the user who started i
 - **Test streams.** A test stream is broadcast on a stage, so the two marks never meet on one row.
 - **The audit log.** `stream.create` carries `upload: true`, and the import records `import.start`,
   `import.pause`, `import.resume`, `import.replace_file`, `import.use_stamp`, `import.cancel` and
-  `import.done`, each with the stream, the file's name and size, and the stamp.
+  `import.done`, each with the stream, the file's name and size, and the stamp. `import.start`
+  carries `publishWhenDone`, and a publish when done is a `stream.publish` by the system actor
+  `import`.
 
 ## What it keeps
 
-| Table                      | Holds                                                                                                      |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `streams.upload`           | the mark of an upload stream                                                                               |
-| `stream_imports`           | at most one row: the stream, the file, the bytes received, the stamp, the state, the pause, who started it |
-| `stream_import_qualities`  | one per quality: how it is made, its state, its counters, its tag and its playlist's slot                  |
-| `stream_import_segments`   | the segments posted, with their references: the resume ledger and what a playlist is built from            |
-| `stream_import_dismissals` | who closed the widget of a finished import                                                                 |
+| Table                      | Holds                                                                                                                                                                                          |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `streams.upload`           | the mark of an upload stream                                                                                                                                                                   |
+| `stream_imports`           | at most one row: the stream, the file, the bytes received, the stamp, the state, the pause, who started it, and whether it publishes the stream when done (`publish_when_done`, migration 042) |
+| `stream_import_qualities`  | one per quality: how it is made, its state, its counters, its tag and its playlist's slot                                                                                                      |
+| `stream_import_segments`   | the segments posted, with their references: the resume ledger and what a playlist is built from                                                                                                |
+| `stream_import_dismissals` | who closed the widget of a finished import                                                                                                                                                     |
 
 Its settings are `EXPORT_DIR`, the buffer it shares with the export, `IMPORT_MAX_BYTES`, unset
 unless a host limits the file's size, and `IMPORT_FFMPEG_THREADS`. It reads the archive's
@@ -294,14 +306,14 @@ unless a host limits the file's size, and `IMPORT_FFMPEG_THREADS`. It reads the 
 
 ## The API
 
-| Route                              | What it does                                                                      |
-| ---------------------------------- | --------------------------------------------------------------------------------- |
-| `POST /api/streams/upload`         | creates an upload stream                                                          |
-| `GET /api/streams/:id/import`      | what the panel offers: the largest file, the qualities, why none can start        |
-| `POST /api/streams/:id/import`     | starts an import: the file's name, size and last change, the stamp, the qualities |
-| `GET /api/import`                  | the import on the server, or none                                                 |
-| `PUT /api/import/:id/file?offset=` | one part of the file                                                              |
-| `POST /api/import/:id/actions`     | pause, resume, replace the file, use another stamp, cancel, dismiss               |
+| Route                              | What it does                                                                                                                  |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/streams/upload`         | creates an upload stream                                                                                                      |
+| `GET /api/streams/:id/import`      | what the panel offers: the largest file, the qualities, why none can start                                                    |
+| `POST /api/streams/:id/import`     | starts an import: the file's name, size and last change, the stamp, the qualities, and `publishWhenDone`, false when left out |
+| `GET /api/import`                  | the import on the server, or none                                                                                             |
+| `PUT /api/import/:id/file?offset=` | one part of the file                                                                                                          |
+| `POST /api/import/:id/actions`     | pause, resume, replace the file, use another stamp, cancel, dismiss                                                           |
 
 Every route needs a session, and every signed-in user may use each. A start or an action that cannot
 be done now answers 409 `import_refused` with the problem and the sentence the console shows.

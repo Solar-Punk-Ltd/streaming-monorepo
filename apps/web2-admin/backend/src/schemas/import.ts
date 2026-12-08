@@ -1,5 +1,5 @@
 import { IMPORT_ACTIONS } from '@streaming-monorepo/web2-admin-common';
-import { array, number, object, string } from 'yup';
+import { array, boolean, number, object, string } from 'yup';
 
 import { UUID_RE } from './stream.js';
 
@@ -39,7 +39,10 @@ export const importActionSchema = object({
   }),
 }).strict();
 
-/** A start: the file, the archive stamp to write onto, and the qualities, the file's own among them. */
+/**
+ * A start: the file, the archive stamp to write onto, the qualities, the file's own among them, and whether the stream
+ * is published once the import is done, false when left out.
+ */
 export const importStartSchema = object({
   file: importFileSchema.required('file is required'),
   batchId: string()
@@ -49,6 +52,7 @@ export const importStartSchema = object({
     .of(string().required().max(32, 'a quality is named in at most 32 characters'))
     .required('qualities is required')
     .min(1, 'qualities must name the file’s own quality'),
+  publishWhenDone: boolean().optional().strict(),
 }).strict();
 
 /** `?offset=`: the bytes of the file the server holds, as a whole number. */

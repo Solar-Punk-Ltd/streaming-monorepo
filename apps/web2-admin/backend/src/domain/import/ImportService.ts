@@ -32,6 +32,7 @@ import { withoutCatalogueNode } from '../catalogueNodeText.js';
 import { ImportNotFoundError, ImportRefusedError, StreamNotFoundError } from '../errors/index.js';
 import { formatBytes, statfsSpace, type DiskSpace } from '../export/ExportService.js';
 import { Logger } from '../Logger.js';
+import type { PublishService } from '../PublishService.js';
 import {
   IMPORT_SEGMENT_SETTINGS,
   MediaDiskFullError,
@@ -122,6 +123,12 @@ export interface ImportReceiver {
   maxBytes(): Promise<number | null>;
 }
 
+/**
+ * The publish a person does with Publish on the stream's page, which the import does itself, as a system actor, once
+ * it gave the stream its recording, when the start chose to.
+ */
+export type ImportPublisher = Pick<PublishService, 'publish'>;
+
 /** The export and the archive, which share the one place, and the export's kept file, which a start deletes. */
 export interface ImportJobs {
   exportHoldingPlace(): Promise<string | null>;
@@ -139,6 +146,7 @@ export interface ImportPorts {
   receiver: ImportReceiver;
   jobs: ImportJobs;
   audit: AuditLog;
+  publisher: ImportPublisher;
 }
 
 export interface ImportServiceOptions {
@@ -1069,6 +1077,19 @@ export class ImportService {
         chunks,
       },
     });
+    if (row.publish_when_done) await this.publishDone(stream);
+  }
+
+  /**
+   * Publishes the stream the import gave its recording to, as the start chose. A publish that fails leaves the import
+   * done and the stream a draft that holds its recording, for Publish on its page: there is no pause and no retry.
+   */
+  private async publishDone(stream: StreamRow): Promise<void> {
+    try {
+      await this.ports.publisher.publish(SYSTEM_IMPORT, stream.id);
+    } catch (error) {
+      logger.warn(`[Import] "${stream.title}" holds its recording, but its publish failed: ${getErrorMessage(error)}`);
+    }
   }
 
   /** Pauses the import on a problem and audits it; an import already moved on is left as it is. */
@@ -1401,5 +1422,7 @@ function summaryOf(
     finishedAt: view.finished_at?.toISOString() ?? null,
     dismissed: view.dismissed,
     actions: importActionsFor(view, view.dismissed),
+    publishWhenDone: view.publish_when_done,
+    streamStatus: view.stream_status,
   };
 }

@@ -96,6 +96,8 @@ function installApi({ refuseStart }: { refuseStart: boolean }) {
           finishedAt: null,
           dismissed: false,
           actions: ['pause', 'cancel'],
+          publishWhenDone: start.publishWhenDone ?? false,
+          streamStatus: 'draft',
         };
         return jsonOk(current, 201);
       }

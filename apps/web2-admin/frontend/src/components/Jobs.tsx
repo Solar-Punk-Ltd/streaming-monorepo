@@ -28,8 +28,10 @@ import {
   importNeedsDecision,
   importWidgetLine,
   isProcessing,
+  NOT_PUBLISHED,
   percentReceived,
   processingPercent,
+  publishLine,
   waitingFor,
 } from './upload/uploadText';
 
@@ -173,6 +175,8 @@ function UploadIndicator({ narrow }: { narrow: boolean }) {
   const mine = sending !== null && sending.importId === current.id ? sending : null;
   const received = mine ? Math.max(mine.bytesReceived, current.bytesReceived) : current.bytesReceived;
   const waiting = mine ? null : waitingFor(current, Date.now());
+  const line = importWidgetLine(current, received, waiting);
+  const publish = publishLine(current);
 
   return (
     <JobIndicator
@@ -180,8 +184,8 @@ function UploadIndicator({ narrow }: { narrow: boolean }) {
       Icon={UploadIcon}
       tone={importNeedsDecision(current) ? 'warning' : done ? 'success' : 'primary'}
       name={`${current.streamTitle} · ${current.file.fileName}`}
-      line={importWidgetLine(current, received, waiting)}
-      lineWarning={waiting !== null}
+      line={publish ? `${line} · ${publish}` : line}
+      lineWarning={waiting !== null || publish === NOT_PUBLISHED}
       progress={
         current.state === 'receiving'
           ? percentReceived(current.file.sizeBytes, received)

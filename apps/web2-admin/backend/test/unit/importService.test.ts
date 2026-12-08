@@ -2,17 +2,26 @@ import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 
 import { ArchiveNodeError } from '../../src/domain/archive/ArchiveNode.js';
 import { MediaDiskFullError } from '../../src/domain/import/ImportMedia.js';
+import { Logger } from '../../src/domain/Logger.js';
 import { ImportService, importActionsFor, type ImportServiceOptions } from '../../src/domain/import/ImportService.js';
 import { rungTopicFor } from '../../src/domain/import/recordingLayout.js';
 import { RecordingWriter } from '../../src/domain/import/RecordingWriter.js';
 import type { StreamRow } from '../../src/types/index.js';
 import { FakeStreams } from './support/exportFakes.js';
 import { InMemoryAuditLog, streamRow, TEST_OPERATOR } from './support/fakes.js';
-import { FakeMedia, FakeNode, FakeTargets, Gate, InMemoryImportStore, videoProbe } from './support/importJobFakes.js';
+import {
+  FakeMedia,
+  FakeNode,
+  FakePublisher,
+  FakeTargets,
+  Gate,
+  InMemoryImportStore,
+  videoProbe,
+} from './support/importJobFakes.js';
 
 const IMPORT_ID = 'a1b2c3d4-0000-4000-8000-000000000001';
 const EXPORT_ID = 'e0e0e0e0-0000-4000-8000-000000000009';
@@ -28,6 +37,7 @@ let media: FakeMedia;
 let node: FakeNode;
 let targets: FakeTargets;
 let audit: InMemoryAuditLog;
+let publisher: FakePublisher;
 let service: ImportService;
 let stream: StreamRow;
 let maxBytes: number | null;
@@ -50,6 +60,7 @@ function makeService(over: Partial<ImportServiceOptions> = {}): ImportService {
         keptExport: async () => others.kept,
       },
       audit,
+      publisher,
     },
     {
       dir,
@@ -69,9 +80,10 @@ function makeService(over: Partial<ImportServiceOptions> = {}): ImportService {
 
 /**
  * An upload stream and its import, its file whole in the buffer, with `qualities` named, the file's own first. The
- * stream belongs to the import's address, as the start makes it.
+ * stream belongs to the import's address, as the start makes it. With `publishWhenDone`, the start chose to publish it
+ * once the import is done.
  */
-async function upload(qualities: string[]): Promise<void> {
+async function upload(qualities: string[], choice: { publishWhenDone?: boolean } = {}): Promise<void> {
   stream = streamRow({
     status: 'draft',
     manifest_index: null,
@@ -88,6 +100,7 @@ async function upload(qualities: string[]): Promise<void> {
     feedOwner: OWNER,
     anchor: new Date('2026-12-01T10:00:00.000Z'),
     qualities,
+    ...choice,
   });
   await mkdir(path.join(dir, IMPORT_ID), { recursive: true });
   await writeFile(path.join(dir, IMPORT_ID, 'upload'), 'the uploaded file');
@@ -157,6 +170,7 @@ beforeEach(async () => {
   targets.stamps.set(STAMP, { capacityChunks: 1_000_000, label: 'Launch archive', problem: null });
   targets.stamps.set(OTHER_STAMP, { capacityChunks: 1_000_000, label: 'Second archive', problem: null });
   audit = new InMemoryAuditLog();
+  publisher = new FakePublisher(streams);
   maxBytes = 50e9;
   others.export = null;
   others.archive = null;
@@ -975,5 +989,66 @@ describe('ImportService: what the upload panel offers before a start', () => {
 
   it('answers that the stream is not found for an id no stream has', async () => {
     await assert.rejects(service.optionsFor('00000000-0000-4000-8000-00000000ffff', null), /Stream not found/);
+  });
+});
+
+describe('ImportService: publishing when done', () => {
+  it('publishes the stream as the import, once it holds its recording and the done is audited, when the start chose to', async () => {
+    await upload(['source'], { publishWhenDone: true });
+    let auditedFirst = false;
+    const publish = publisher.publish.bind(publisher);
+    publisher.publish = async (actor, id) => {
+      auditedFirst = audit.entries.some((entry) => entry.action === 'import.done');
+      return publish(actor, id);
+    };
+    await runToEnd();
+
+    assert.equal((await store.get())?.state, 'done', await importNow());
+    assert.deepEqual(publisher.calls, [{ actor: { kind: 'system', reason: 'import' }, id: stream.id }]);
+    assert.equal(auditedFirst, true, 'the publish comes after the done is audited');
+    const summary = await service.current(null);
+    assert.equal(summary?.publishWhenDone, true);
+    assert.equal(summary?.streamStatus, 'vod');
+  });
+
+  it('publishes nothing when the start left the choice out, and the stream stays a draft', async () => {
+    await upload(['source']);
+    await runToEnd();
+
+    assert.equal((await store.get())?.state, 'done', await importNow());
+    assert.deepEqual(publisher.calls, []);
+    const summary = await service.current(null);
+    assert.equal(summary?.publishWhenDone, false);
+    assert.equal(summary?.streamStatus, 'draft');
+  });
+
+  it('leaves the import done and the stream a draft holding its recording when the publish fails, and logs why', async () => {
+    await upload(['source'], { publishWhenDone: true });
+    publisher.failure = new Error('No catalogue batch to write with.');
+    const warn = mock.method(Logger.getInstance(), 'warn', () => undefined);
+    try {
+      await runToEnd();
+    } finally {
+      warn.mock.restore();
+    }
+
+    const row = await store.get();
+    assert.equal(row?.state, 'done', await importNow());
+    assert.equal(row?.pause_reason, null);
+    assert.equal(publisher.calls.length, 1, 'tried once, and not again');
+    const now = streams.rows.get(stream.id)!;
+    assert.equal(now.status, 'draft');
+    assert.equal(now.manifest_index, 0, 'the stream holds its recording');
+    assert.ok(
+      warn.mock.calls.some(
+        (call) =>
+          String(call.arguments[0]) ===
+          '[Import] "Launch" holds its recording, but its publish failed: No catalogue batch to write with.',
+      ),
+      warn.mock.calls.map((call) => String(call.arguments[0])).join('\n'),
+    );
+    const summary = await service.current(null);
+    assert.equal(summary?.publishWhenDone, true);
+    assert.equal(summary?.streamStatus, 'draft');
   });
 });
