@@ -11,7 +11,7 @@
 
 import { DEFAULT_QUALITY_LADDER, type QualityRung } from '@streaming-monorepo/contracts';
 
-import type { StreamInput } from './api.js';
+import type { StreamInput, StreamStatus } from './api.js';
 
 // --- upload streams ----------------------------------------------------------
 
@@ -331,6 +331,18 @@ export interface ImportSummary {
   dismissed: boolean;
   /** What can be done to it now, as the API decides. */
   actions: ImportAction[];
+  /** Whether the start asked for the stream to be published once the import is done. */
+  publishWhenDone: boolean;
+  /** The stream's status as it is now: {@link importStreamListed} says whether that is on the catalogue. */
+  streamStatus: StreamStatus;
+}
+
+/**
+ * Whether a stream of that status is on the catalogue, as the stream list shows it: published, live or recorded. A
+ * draft is not, and neither is a stream still being published.
+ */
+export function importStreamListed(status: StreamStatus): boolean {
+  return status !== 'draft' && status !== 'publishing';
 }
 
 /** `GET /api/import`: the import on the server, or null when there is none. */
@@ -408,6 +420,12 @@ export interface ImportStartRequest {
   batchId: string;
   /** The qualities to write, {@link IMPORT_SOURCE_QUALITY} among them. */
   qualities: string[];
+  /**
+   * Whether the import publishes the stream once it is done, as a system actor: the stream is listed as soon as the
+   * video is on Swarm. False when left out, and the stream waits as a draft for Publish on its page. A publish that
+   * fails leaves the import done and the stream a draft that holds its recording.
+   */
+  publishWhenDone?: boolean;
 }
 
 /** The 409 the API answers when an import cannot start or an action cannot be done now. */

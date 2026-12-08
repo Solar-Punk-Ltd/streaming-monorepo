@@ -936,7 +936,8 @@ export and the archive, and every signed-in user sees it (`docs/architecture/vod
   its Start Wizard starts a funding run that buys a stamp of its own. The panel reads the stamps
   again each time a run moves on, keeping the list shown meanwhile, and picks the new stamp when
   the one picked lacks the room or none is picked. With no stamp to write, the panel says so above
-  the button. While an
+  the button. Publish when done, unticked by default, has the server publish the stream once the
+  video is on Swarm; left unticked, the stream waits as a draft for Publish on its page. While an
   export or an archive holds the place, the panel names it, and Start upload stays disabled. When
   an exported file is kept on the server, the panel says a start deletes it, and the start asks
   first.
@@ -961,6 +962,10 @@ export and the archive, and every signed-in user sees it (`docs/architecture/vod
   a stamp without the room, with Buy an archive stamp on the smallest depth that holds the whole
   recording, Try again after the rest. Cancel upload asks first, and says how many chunks already
   posted stay on the stamp.
+- **Publish when done.** While an upload whose start ticked it runs, the panel and the indicator
+  say "Published when done". Once it is done they say "Published" while the stream is on the
+  catalogue, and otherwise "Not published: publish it on its page", in orange, the panel with a
+  link to the stream's page (`publishLine` in `components/upload/uploadText.ts`).
 - **The indicator.** It shows in the header of every page for every signed-in user, as the
   export's does: the stream and the file, the share uploaded or how far the processing is, how long
   it has waited for a part once one is late, and once done, a close button for each user.

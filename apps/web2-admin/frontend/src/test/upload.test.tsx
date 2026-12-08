@@ -68,6 +68,8 @@ function makeImport(overrides: Partial<ImportSummary> = {}): ImportSummary {
     finishedAt: null,
     dismissed: false,
     actions: ['pause', 'replace_file', 'cancel'],
+    publishWhenDone: false,
+    streamStatus: 'draft',
     ...overrides,
   };
 }
@@ -202,7 +204,11 @@ function installApi(overrides: Partial<FakeApi> = {}): FakeApi {
     if (path === `/api/streams/${STREAM_ID}/import` && method === 'POST') {
       const start = body() as ImportStartRequest;
       api.started.push(start);
-      api.current = makeImport({ file: start.file, batchId: start.batchId });
+      api.current = makeImport({
+        file: start.file,
+        batchId: start.batchId,
+        publishWhenDone: start.publishWhenDone ?? false,
+      });
       return jsonOk(api.current, 201);
     }
     if (path === `/api/import/${IMPORT_ID}/file` && method === 'PUT') {
@@ -530,6 +536,8 @@ describe('the upload panel', () => {
     await waitFor(() =>
       expect(within(panel).getByRole('combobox', { name: 'Archive stamp' })).toHaveValue(STAMP.batchId),
     );
+    // Publishing by hand is the default.
+    expect(within(panel).getByRole('checkbox', { name: 'Publish when done' })).not.toBeChecked();
     fireEvent.click(within(panel).getByRole('button', { name: 'Start upload' }));
 
     await waitFor(() =>
@@ -551,6 +559,7 @@ describe('the upload panel', () => {
         file: { fileName: 'talk.mp4', sizeBytes: 9 * MIB, lastModified: LAST_MODIFIED },
         batchId: STAMP.batchId,
         qualities: ['source', '720p', '360p'],
+        publishWhenDone: false,
       },
     ]);
     // The panel follows the import now, and the header shows it to everyone.
@@ -947,5 +956,71 @@ describe('buying an archive stamp from the upload panel', () => {
     expect(within(dialog).getByRole('radio', { name: `Depth ${depth}` })).toBeChecked();
     expect(within(dialog).queryByRole('radio', { name: `Depth ${depth - 1}` })).toBeNull();
     expect(within(dialog).getByText(/This recording needs/)).toBeVisible();
+  });
+});
+
+describe('publishing when done', () => {
+  /** The import once done, as the server answers it, with the choice made at its start and the stream's status. */
+  function doneImport(overrides: Partial<ImportSummary> = {}): ImportSummary {
+    return makeImport({
+      state: 'done',
+      bytesReceived: 9 * MIB,
+      finishedAt: '2026-11-20T11:00:00.000Z',
+      actions: ['dismiss'],
+      qualities: [quality({ state: 'done', segmentsWritten: 300 })],
+      ...overrides,
+    });
+  }
+
+  /** Opens the panel from the header's widget, and answers the panel and the widget. */
+  async function openFromWidget() {
+    const widget = await screen.findByRole('status', { name: 'upload' });
+    fireEvent.click(within(widget).getByRole('button', { name: 'open the upload' }));
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    return { panel, widget };
+  }
+
+  it('sends the choice once the box is ticked, and says while the upload runs that it is published when done', async () => {
+    const api = installApi({ holdParts: true });
+    renderConsole();
+    const start = await startIntoStream();
+    const box = within(start).getByRole('checkbox', { name: 'Publish when done' });
+    expect(box).toHaveAccessibleDescription(/Lists it in the catalogue as soon as the video is on Swarm/);
+    fireEvent.click(box);
+    fireEvent.click(within(start).getByRole('button', { name: 'Start upload' }));
+
+    await waitFor(() => expect(api.started).toHaveLength(1));
+    expect(api.started[0]!.publishWhenDone).toBe(true);
+    const panel = await screen.findByRole('dialog', { name: '“Workshop recording”' });
+    expect(within(panel).getByText('Published when done')).toBeVisible();
+    const widget = screen.getByRole('status', { name: 'upload', hidden: true });
+    expect(within(widget).getByText(/· Published when done$/)).toBeInTheDocument();
+  });
+
+  it('says the stream is published once the upload is done and the stream is listed', async () => {
+    installApi({ current: doneImport({ publishWhenDone: true, streamStatus: 'vod' }) });
+    renderConsole();
+    const { panel, widget } = await openFromWidget();
+    expect(within(panel).getByText('Published')).toBeVisible();
+    expect(within(panel).queryByText(/Not published/)).toBeNull();
+    expect(within(widget).getByText('Uploaded · Published')).toBeInTheDocument();
+  });
+
+  it('says the stream is not published, with a link to its page, when it is done and not listed', async () => {
+    installApi({ current: doneImport({ publishWhenDone: true, streamStatus: 'draft' }) });
+    renderConsole();
+    const { panel, widget } = await openFromWidget();
+    const alert = within(panel).getByRole('alert');
+    expect(alert).toHaveTextContent('Not published: publish it on its page.');
+    expect(within(alert).getByRole('link', { name: 'its page' })).toHaveAttribute('href', `/streams/${STREAM_ID}`);
+    expect(within(widget).getByText('Uploaded · Not published: publish it on its page')).toBeInTheDocument();
+  });
+
+  it('says nothing of publishing when the start left the choice out', async () => {
+    installApi({ current: doneImport({ streamStatus: 'draft' }) });
+    renderConsole();
+    const { panel, widget } = await openFromWidget();
+    expect(within(panel).queryByText(/Published|Not published/)).toBeNull();
+    expect(within(widget).getByText('Uploaded')).toBeInTheDocument();
   });
 });

@@ -41,7 +41,7 @@ import type { StreamService } from '../../src/domain/StreamService.js';
 import { userRow } from './support/authFixtures.js';
 import { FakeStreams } from './support/exportFakes.js';
 import { InMemoryAuditLog, streamRow, TEST_OPERATOR } from './support/fakes.js';
-import { FakeMedia, FakeNode, FakeTargets, InMemoryImportStore } from './support/importJobFakes.js';
+import { FakeMedia, FakeNode, FakePublisher, FakeTargets, InMemoryImportStore } from './support/importJobFakes.js';
 
 const STAMP = 'a'.repeat(64);
 const FULL_STAMP = 'f'.repeat(64);
@@ -176,6 +176,7 @@ beforeEach(async () => {
         keptExport: async () => false,
       },
       audit,
+      publisher: new FakePublisher(streams),
     },
     { dir, pushWindowChunks: 2000 },
   );
@@ -252,6 +253,36 @@ describe('receiving an upload', () => {
       [entry.details?.importId, entry.details?.fileName, entry.details?.sizeBytes, entry.details?.batchId],
       [row.id, 'launch.mp4', 10, STAMP],
     );
+  });
+
+  it('keeps the choice to publish when done on the import, shows it and audits it', async () => {
+    const summary = await started({ publishWhenDone: true });
+    assert.equal(summary.publishWhenDone, true);
+    assert.equal(summary.streamStatus, 'draft');
+    const row = (await store.get())!;
+    assert.equal(row.publish_when_done, true);
+    const entry = audit.entries.find((one) => one.action === 'import.start');
+    assert.equal(entry?.details?.publishWhenDone, true);
+  });
+
+  it('leaves the stream to be published by hand when the start leaves the choice out', async () => {
+    const summary = await started();
+    assert.equal(summary.publishWhenDone, false);
+    assert.equal((await store.get())!.publish_when_done, false);
+    const entry = audit.entries.find((one) => one.action === 'import.start');
+    assert.equal(entry?.details?.publishWhenDone, false);
+  });
+
+  it('refuses a choice to publish when done that is no boolean with 400, and starts nothing', async () => {
+    const stream = uploadStream();
+    for (const publishWhenDone of ['true', 1, null, 'yes']) {
+      const res = await start(stream.id, { ...startRequest(), publishWhenDone });
+      assert.equal(res.status, 400, JSON.stringify(publishWhenDone));
+      assert.equal(((await res.json()) as { error: string }).error, 'validation_error');
+    }
+    assert.equal(await store.get(), null);
+    const res = await start(stream.id, startRequest({ publishWhenDone: false }));
+    assert.equal(res.status, 201, await res.clone().text());
   });
 
   it('dates the import from its start when the stream has none, and writes the qualities in order', async () => {

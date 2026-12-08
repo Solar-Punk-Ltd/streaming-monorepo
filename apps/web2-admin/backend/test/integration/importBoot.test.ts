@@ -71,6 +71,7 @@ async function madeImport(): Promise<string> {
     feedOwner: brandOwner,
     anchor: new Date(),
     qualities: ['source'],
+    publishWhenDone: false,
     startedByUserId: null,
     startedBy: 'itest',
   });

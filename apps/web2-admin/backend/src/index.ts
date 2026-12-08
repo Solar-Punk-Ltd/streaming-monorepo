@@ -546,6 +546,7 @@ async function main(): Promise<void> {
         keptExport: () => exports.keptExport(),
       },
       audit: auditLog,
+      publisher: publishService,
     },
     {
       dir: config.exportDir,

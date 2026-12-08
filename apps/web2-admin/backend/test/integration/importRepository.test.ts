@@ -1,5 +1,5 @@
 /**
- * ImportRepository against the real database (migration 040): every method of the import's store, as the in-memory
+ * ImportRepository against the real database (migrations 040 and 042): every method of the import's store, as the in-memory
  * store of the unit tests holds them. One import at a time, the place it shares with the export and the archive taken
  * under one lock, the stream given the import's owner with the insert, parts counted only at the offset held, moves
  * that apply only from the state they name, a quality's reset and a new stamp clearing what was done and keeping the
@@ -85,6 +85,7 @@ function newImport(streamId: string, fields: Partial<NewImport> = {}): NewImport
     feedOwner: BRAND_OWNER,
     anchor: new Date('2026-12-01T10:00:00.000Z'),
     qualities: ['source', '360p'],
+    publishWhenDone: false,
     startedByUserId: userId,
     startedBy: 'itest',
     ...fields,
@@ -186,6 +187,22 @@ describe('ImportRepository', () => {
     );
     assert.equal((await streams.findById(streamId))?.owner, BRAND_OWNER);
     assert.deepEqual(await store.get(), created.row);
+  });
+
+  it('keeps the choice to publish when done, false unless given, and reads the stream’s status with the view', async () => {
+    const byHand = await store.create(newImport(await uploadStream()));
+    assert.ok('row' in byHand);
+    assert.equal(byHand.row.publish_when_done, false);
+    await database.pool.query('DELETE FROM stream_imports');
+
+    const streamId = await uploadStream();
+    const whenDone = await store.create(newImport(streamId, { publishWhenDone: true }));
+    assert.ok('row' in whenDone);
+    assert.equal(whenDone.row.publish_when_done, true);
+    assert.equal((await store.get())?.publish_when_done, true);
+    const view = await store.view(null);
+    assert.equal(view?.publish_when_done, true);
+    assert.equal(view?.stream_status, 'draft');
   });
 
   it('refuses a second import while one holds the place, and replaces a done one', async () => {
@@ -674,5 +691,15 @@ describe('ImportRepository', () => {
     assert.ok('row' in created);
     await database.pool.query('DELETE FROM streams WHERE id = $1', [streamId]);
     assert.equal(await store.get(), null);
+  });
+});
+
+describe('migration 042', () => {
+  it('adds publish_when_done, not null and false by default', async () => {
+    const column = await database.pool.query<{ data_type: string; is_nullable: string; column_default: string }>(
+      `SELECT data_type, is_nullable, column_default FROM information_schema.columns
+        WHERE table_name = 'stream_imports' AND column_name = 'publish_when_done'`,
+    );
+    assert.deepEqual(column.rows, [{ data_type: 'boolean', is_nullable: 'NO', column_default: 'false' }]);
   });
 });

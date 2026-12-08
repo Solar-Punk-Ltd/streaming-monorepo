@@ -3412,6 +3412,8 @@ function newImport(row, start, by, extra = {}) {
     },
     batchId: start.batchId,
     named: start.qualities,
+    // Whether the start chose to publish the stream once the import is done.
+    publishWhenDone: start.publishWhenDone === true,
     state: 'receiving',
     pauseReason: null,
     pauseMessage: null,
@@ -3552,6 +3554,19 @@ function finishImport(job, at = Date.now()) {
   if (row) {
     const { durationSeconds } = importCheck(job);
     Object.assign(row, { manifestIndex: 0, durationSeconds, updatedAt: new Date(at).toISOString() });
+    // As the API does once the import is done, when the start chose to: the stream goes on the catalogue as its
+    // recording, as Publish would put it there.
+    if (job.publishWhenDone && row.status === 'draft') {
+      feedEntries += 1;
+      feedIndex += 1;
+      Object.assign(row, {
+        status: 'vod',
+        publishedAt: new Date(at).toISOString(),
+        publishedFeedIndex: feedIndex,
+        publishError: null,
+        editsNotOnFeed: false,
+      });
+    }
   }
 }
 
@@ -3640,6 +3655,8 @@ function importSummary(job, user, now = Date.now()) {
     finishedAt: job.finishedAt,
     dismissed: job.dismissedBy.has(user.id),
     actions: importActions(job, user),
+    publishWhenDone: job.publishWhenDone === true,
+    streamStatus: streams.get(job.streamId)?.status ?? 'draft',
   };
 }
 
@@ -5535,6 +5552,9 @@ async function handle(req, res) {
     else if (!BATCH_ID.test(body.batchId)) shape.push('batchId must be 64 hex digits');
     if (!Array.isArray(body.qualities)) shape.push('qualities is required');
     else if (body.qualities.length === 0) shape.push('qualities must name the file’s own quality');
+    if (body.publishWhenDone !== undefined && typeof body.publishWhenDone !== 'boolean') {
+      shape.push('publishWhenDone must be a `boolean` type');
+    }
     if (shape.length > 0) return validationError(res, shape);
     const refusal = importRefusal(row);
     if (refusal) return importRefused(res, refusal.problem, refusal.message);

@@ -13,11 +13,13 @@ import {
   importPartSearch,
   importPauseNeedsDecision,
   importRungsUnder,
+  importStreamListed,
   importTopRung,
   sameImportFile,
   streamImportPath,
   takesImport,
   UPLOAD_STREAMS_PATH,
+  type ImportStartRequest,
 } from './import.js';
 
 describe('the import paths', () => {
@@ -77,5 +79,23 @@ describe('the file and its qualities', () => {
     assert.equal(takesImport({ upload: true }), true);
     assert.equal(takesImport({ upload: true, manifestIndex: 0 }), false);
     assert.equal(takesImport({ manifestIndex: null }), false);
+  });
+});
+
+describe('publishing when done', () => {
+  it('takes the choice in a start, and leaves it out by default', () => {
+    const file = { fileName: 'talk.mp4', sizeBytes: 4096, lastModified: null };
+    const byHand: ImportStartRequest = { file, batchId: 'a'.repeat(64), qualities: ['source'] };
+    const whenDone: ImportStartRequest = { ...byHand, publishWhenDone: true };
+    assert.equal(byHand.publishWhenDone, undefined);
+    assert.equal(whenDone.publishWhenDone, true);
+  });
+
+  it('counts a stream as listed once it is published, live or recorded, and not as a draft or while publishing', () => {
+    assert.equal(importStreamListed('draft'), false);
+    assert.equal(importStreamListed('publishing'), false);
+    assert.equal(importStreamListed('published'), true);
+    assert.equal(importStreamListed('live'), true);
+    assert.equal(importStreamListed('vod'), true);
   });
 });

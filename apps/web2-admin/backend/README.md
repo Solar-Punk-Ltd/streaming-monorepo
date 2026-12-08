@@ -2328,6 +2328,12 @@ this way.
   their feeds, signed with the brand key, and the store's last step gives the
   stream its recording, its renditions and an archive row per quality on the
   stamp. The buffer is emptied.
+- **Publish when done.** A start that chose it (`publish_when_done`, migration 042) has the import publish the stream once it is done, after `import.done`,
+  as the system actor `import`, through the publish a person does with Publish.
+  A publish that fails leaves the import done and the stream a draft that holds
+  its recording, logged at warn; nothing pauses or tries again, and a person
+  publishes it on its page. The panel tells the two apart by the stream's
+  status, which the import's summary carries.
 
 An import never fails. Anything that stops it pauses it with a reason, and a
 user decides.
@@ -2353,15 +2359,16 @@ an import left working, after the last segment in its ledger.
 | Method | Path                           | Answer                                                                                                                                                                                                                                                                        |
 | ------ | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/streams/:id/import`      | `ImportOptionsResponse`: the largest file a start takes now, the qualities it may name, whether it deletes a kept export file, and why none can start                                                                                                                         |
-| POST   | `/api/streams/:id/import`      | `ImportStartRequest` in: the file's name, size and last change, the archive stamp and the qualities. `ImportCurrentResponse` out. `409 import_refused` with the problem when none can start                                                                                   |
+| POST   | `/api/streams/:id/import`      | `ImportStartRequest` in: the file's name, size and last change, the archive stamp, the qualities, and `publishWhenDone`, a boolean, false when left out. `ImportCurrentResponse` out. `409 import_refused` with the problem when none can start                               |
 | GET    | `/api/import`                  | `ImportCurrentResponse`: the import on the server, as the user asking sees it, or null                                                                                                                                                                                        |
 | PUT    | `/api/import/:id/file?offset=` | one part of the file, 4 MiB at most. `ImportPartAnswer` out; a part at another offset is answered `409 import_offset` with the offset the next part starts at                                                                                                                 |
 | POST   | `/api/import/:id/actions`      | `ImportActionRequest` in: `pause`, `resume`, `replace_file`, `use_stamp`, `cancel` or `dismiss`. `ImportCurrentResponse` out, null after a cancel. `409 import_refused` (`not_now`, `no_stamp`) for an action that cannot be done now, `404 import_not_found` once it is gone |
 
 The audit log records `import.start`, `import.pause`, `import.resume`,
 `import.replace_file`, `import.use_stamp`, `import.cancel` and `import.done`,
-each with the stream, the file's name and size, and the stamp. A pause the
-import decided on is an `import.pause` by the system, with its reason.
+each with the stream, the file's name and size, and the stamp. `import.start`
+carries `publishWhenDone`. A pause the import decided on is an `import.pause`
+by the system, with its reason.
 
 ## Lost recordings
 
@@ -2524,6 +2531,7 @@ is harmless. `pnpm build` copies the folder into `dist`.
 | `039_stream_links.sql`                  | `streams.links`, the other places a stream can be watched, a JSON array of `{ label, href }` that starts empty on every row                                                                               |
 | `040_stream_imports.sql`                | `streams.upload` and its check `streams_upload_no_stage`, and `stream_imports`, the one upload on the server, with its qualities, segments and dismissals ([Uploading a video](#uploading-a-video))       |
 | `041_chequebook_low_warning.sql`        | `stamp_auto_topup_settings.chequebook_warning_plur`, 1 xBZZ on a saved row, and the `chequebook_low` warning, which names a node by `node_id`, one per node ([Stamp auto top-up](#stamp-auto-top-up))     |
+| `042_stream_import_publish.sql`         | `stream_imports.publish_when_done`, whether an upload publishes its stream once it is done ([Uploading a video](#uploading-a-video))                                                                      |
 
 ## Audit log
 

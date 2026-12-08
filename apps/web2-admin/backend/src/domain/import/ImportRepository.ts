@@ -69,7 +69,7 @@ async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promis
 class NotApplied extends Error {}
 
 /**
- * The import's store in Postgres (migration 040): the one row of `stream_imports`, its qualities, its ledger and the
+ * The import's store in Postgres (migrations 040 and 042): the one row of `stream_imports`, its qualities, its ledger and the
  * dismissals. `docs/architecture/vod-upload.md` is the design and `ImportStore` the port; every state move is one
  * conditional statement, so a user's action and the job's own move never both apply.
  */
@@ -82,8 +82,10 @@ export class ImportRepository implements ImportStore {
   }
 
   async view(userId: string | null): Promise<ImportView | null> {
-    const result = await this.pool.query<ImportRow & { stream_title: string; dismissed: boolean }>(
-      `SELECT i.*, s.title AS stream_title,
+    const result = await this.pool.query<
+      ImportRow & { stream_title: string; stream_status: ImportView['stream_status']; dismissed: boolean }
+    >(
+      `SELECT i.*, s.title AS stream_title, s.status AS stream_status,
               ($1::uuid IS NOT NULL AND EXISTS (
                 SELECT 1 FROM stream_import_dismissals d WHERE d.import_id = i.id AND d.user_id = $1::uuid
               )) AS dismissed
@@ -94,8 +96,14 @@ export class ImportRepository implements ImportStore {
     );
     const row = result.rows[0];
     if (!row) return null;
-    const { stream_title, dismissed, ...rest } = row;
-    return { ...rowOf(rest as ImportRow), stream_title, dismissed, qualities: await this.qualities(row.id) };
+    const { stream_title, stream_status, dismissed, ...rest } = row;
+    return {
+      ...rowOf(rest as ImportRow),
+      stream_title,
+      stream_status,
+      dismissed,
+      qualities: await this.qualities(row.id),
+    };
   }
 
   async qualities(id: string): Promise<ImportQualityRow[]> {
@@ -152,8 +160,8 @@ export class ImportRepository implements ImportStore {
         const inserted = await client.query<ImportRow>(
           `INSERT INTO stream_imports
              (id, stream_id, file_name, size_bytes, last_modified, batch_id, feed_owner, anchor,
-              started_by_user_id, started_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+              started_by_user_id, started_by, publish_when_done)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
            RETURNING *`,
           [
             input.id,
@@ -166,6 +174,7 @@ export class ImportRepository implements ImportStore {
             input.anchor,
             input.startedByUserId,
             input.startedBy,
+            input.publishWhenDone,
           ],
         );
         for (const [position, name] of input.qualities.entries()) {
