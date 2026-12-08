@@ -9,6 +9,7 @@ import {
   AUTO_TOPUP_DEFAULTS,
   autoTopUpMonthlyEstimatePlur,
   autoTopUpStampPlan,
+  type AutoTopUpView,
 } from '@streaming-monorepo/web2-admin-common';
 
 import {
@@ -121,7 +122,7 @@ describe("stamp auto top-up's view", () => {
     await notifications.addWaiting([
       {
         channel: 'slack',
-        title: 'Stamp auto top-up',
+        title: '[Funding] Brand wallet low on xDAI',
         text: 'A warning.',
         subjects: [],
         raisedAt: new Date(NOW),
@@ -253,12 +254,36 @@ describe("stamp auto top-up's view", () => {
     assert.equal(view.monthlyEstimatePlur, estimate);
     assert.equal(view.dailyCeilingPlur, (BigInt(estimate) / 2n).toString());
   });
+
+  it("names the node of a low chequebook's warning, with its label while the manager lists it", async () => {
+    const { service, store, manager } = setup();
+    const at = new Date(NOW);
+    await store.raiseWarning({ kind: 'chequebook_low', batchId: null, nodeId: NODE_CATALOGUE }, 'It is low.', at);
+    await store.raiseWarning({ kind: 'chequebook_low', batchId: null, nodeId: 'gone:uploader' }, 'It was low.', at);
+    await store.raiseWarning({ kind: 'wallet_xdai', batchId: null }, 'Low on xDAI.', at);
+
+    const pick = (view: AutoTopUpView) =>
+      view.warnings.map((warning) => [warning.kind, warning.batchId, warning.nodeId, warning.nodeLabel]);
+    assert.deepEqual(pick(await service.view()), [
+      ['chequebook_low', null, NODE_CATALOGUE, 'Catalogue node'],
+      ['chequebook_low', null, 'gone:uploader', null],
+      ['wallet_xdai', null, null, null],
+    ]);
+
+    manager!.inventoryError = new Error('down');
+    assert.deepEqual(pick(await service.view())[0], ['chequebook_low', null, NODE_CATALOGUE, null]);
+  });
 });
 
 describe("stamp auto top-up's settings", () => {
   it('saves the numbers with who saved them, audits it, and answers them', async () => {
     const { service, audit } = setup();
-    const settings = { ...AUTO_TOPUP_DEFAULTS, marginPercent: 20, dailyCeilingPlur: '5000' };
+    const settings = {
+      ...AUTO_TOPUP_DEFAULTS,
+      marginPercent: 20,
+      chequebookWarningPlur: '25000000000000000',
+      dailyCeilingPlur: '5000',
+    };
 
     const view = await service.saveSettings(TEST_OPERATOR, settings);
 
@@ -276,6 +301,10 @@ describe("stamp auto top-up's settings", () => {
 
     await assert.rejects(
       () => service.saveSettings(TEST_OPERATOR, { ...AUTO_TOPUP_DEFAULTS, topUpToDays: 7 }),
+      RequestShapeError,
+    );
+    await assert.rejects(
+      () => service.saveSettings(TEST_OPERATOR, { ...AUTO_TOPUP_DEFAULTS, chequebookWarningPlur: '1.5' }),
       RequestShapeError,
     );
     assert.equal(store.settingsRow, null);

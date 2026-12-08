@@ -315,11 +315,11 @@ describe('the wallet job', () => {
     assert.deepEqual(failures(), [
       [
         BATCH_STAGE,
-        'The batch of stage "Main stage" (batch 0xb1b1b1b1…, on Main stage uploader) could not be topped up. It has 6 days left. Its node, Main stage uploader (stage-1:uploader), is short, and no operator has confirmed the node\'s wallet, so the brand wallet sends it nothing. Confirm the node\'s wallet on the Balance tab.',
+        'Top-up failed: Stage "Main stage"\n6 d left. Main stage uploader needs 0.05 xBZZ, and its address isn\'t confirmed.\nConfirm Main stage uploader\'s address on Funding → Balance.',
       ],
       [
         BATCH_RUNG,
-        'The batch of stage "Main stage" (batch 0xd3d3d3d3…, on Main stage 720p rung) could not be topped up. It has 6 days left. Its node, Main stage 720p rung (stage-2:uploader), is short, and it answers another wallet than the one an operator confirmed, so the brand wallet sends it nothing. Check the node, and confirm its wallet again on the Balance tab.',
+        'Top-up failed: Stage "Main stage"\n6 d left. Main stage 720p rung needs 0.05 xBZZ, and its address changed since it was confirmed.\nCheck Main stage 720p rung, then confirm its address again on Funding → Balance.',
       ],
     ]);
   });
@@ -359,7 +359,10 @@ describe('the wallet job', () => {
       over.outcome,
       /would pass the daily ceiling of [\d.,]+ xBZZ, of which [\d.,]+ xBZZ went in the last 24 hours\./,
     );
-    assert.match(failures()[0]![1], /would pass the daily ceiling of/);
+    assert.match(
+      failures()[0]![1],
+      /^Top-up failed: Stage "Main stage"\n6 d left\. Main stage uploader needs [\d.]+ xBZZ, over the daily ceiling \([\d.]+ of [\d.]+ xBZZ used\)\.\nFund Main stage uploader on Funding → Balance, or raise the daily ceiling\.$/,
+    );
 
     const saved = await job.run(await context(marks, read, { settings: { dailyCeilingPlur: '0' } }));
     assert.deepEqual(sentTransfers(2), [], 'a saved ceiling holds as well');
@@ -400,7 +403,7 @@ describe('the wallet job', () => {
     );
     assert.match(
       failures()[0]![1],
-      /the brand wallet cannot cover the [\d.,]+ xBZZ it lacks in full, fees counted\. Send xBZZ and xDAI to the brand wallet, 0x/,
+      /\. Main stage 720p rung needs [\d.]+ xBZZ; the brand wallet can't cover it, fees counted\.\nSend xBZZ and xDAI to 0x[0-9a-f]{40} on Gnosis Chain\.$/,
     );
 
     transfers.rows.clear();
@@ -429,7 +432,10 @@ describe('the wallet job', () => {
     const again = await job.run(await context(marks, read, { settings }));
     assert.deepEqual(sentTransfers(2), [['xbzz', NODE_A, lack]], 'no second gas transfer in a day');
     assert.match(again.outcome, /stage-1:uploader was sent gas within the last day, so no more went to it\./);
-    assert.match(failures()[0]![1], /it was sent gas within the last day already/);
+    assert.match(
+      failures()[0]![1],
+      /\. Main stage uploader needs xDAI for gas, and was sent gas in the last day already\.\nFund Main stage uploader with xDAI on Funding → Balance\.$/,
+    );
   });
 
   it('sends for a due stamp however recently the system topped it up', async () => {
@@ -478,7 +484,7 @@ describe('the wallet job', () => {
     assert.deepEqual(sentTransfers(), [['xdai', NODE_A, '1']]);
     assert.match(
       failures()[0]![1],
-      /an earlier send from the brand wallet is not settled yet, so nothing could be sent to it/,
+      /\. Main stage uploader is short; an earlier brand wallet send isn't settled yet\.\nCheck the open send on Funding → Balance\. The next run tries again\.$/,
     );
   });
 
@@ -491,6 +497,9 @@ describe('the wallet job', () => {
     assert.equal(transfers.rows.size, 0);
     assert.equal(result.ok, false);
     assert.match(result.outcome, /there is no brand wallet to send from, since BRAND_WALLET_SECRET is unset\./);
-    assert.match(failures()[0]![1], /there is no brand wallet to send from/);
+    assert.match(
+      failures()[0]![1],
+      /\. Main stage uploader needs [\d.]+ xBZZ; there is no brand wallet \(BRAND_WALLET_SECRET is unset\)\.\nFund Main stage uploader by hand, or give the admin a brand wallet\.$/,
+    );
   });
 });

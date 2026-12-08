@@ -480,10 +480,11 @@ describe("the history's filters, order and pages", () => {
     await seed();
     const kinds = (each: FundingHistoryLine[]) => each.map((line) => line.kind);
 
-    assert.deepEqual(kinds(await lines({ kinds: fundingHistoryKindsOf(['dilute', 'chequebook']) })), [
+    assert.deepEqual(kinds(await lines({ kinds: fundingHistoryKindsOf(['dilute', 'chequebook_deposit']) })), [
       'chequebook_deposit',
       'stamp_dilute',
     ]);
+    assert.deepEqual(kinds(await lines({ kinds: fundingHistoryKindsOf(['chequebook_withdraw']) })), []);
     assert.deepEqual(kinds(await lines({ kinds: fundingHistoryKindsOf(['notification']) })), ['test_notice']);
     assert.deepEqual(kinds(await lines({ results: ['failed'] })), ['test_notice', 'stamp_dilute']);
     assert.deepEqual(kinds(await lines({ results: ['unknown', 'pending'] })), ['chequebook_deposit']);

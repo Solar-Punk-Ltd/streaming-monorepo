@@ -77,14 +77,20 @@ export interface NewAutoTopUpMark {
   nodeLabel: string;
 }
 
-/** What names one warning: its kind, and its stamp, or null for the brand wallet's. */
+/**
+ * What names one warning: its kind, and its stamp, or its node for `chequebook_low`. The brand wallet's name neither.
+ * A key without `nodeId` names no node.
+ */
 export interface AutoTopUpWarningKey {
   kind: AutoTopUpWarningKind;
   batchId: string | null;
+  /** The manager's node id, for `chequebook_low` alone (migration 041). */
+  nodeId?: string | null;
 }
 
 /** One row of `stamp_auto_topup_warnings`: a warning that stands. */
 export interface AutoTopUpWarningRow extends AutoTopUpWarningKey {
+  nodeId: string | null;
   since: Date;
   message: string;
   /** When a notice last told of it, or null. */
@@ -99,9 +105,12 @@ export interface AutoTopUpNoticesRow {
   lastRepeatAt: Date | null;
 }
 
-/** What a notice names a warning by, among its subjects (`OutgoingNotice`). It stands while the warning does. */
+/**
+ * What a notice names a warning by, among its subjects (`OutgoingNotice`). It stands while the warning does. A
+ * warning names a stamp or a node, never both, so the one it names follows the kind: the brand wallet's end in `/`.
+ */
 export function autoTopUpWarningSubject(key: AutoTopUpWarningKey): string {
-  return `auto-top-up/warning/${key.kind}/${key.batchId ?? ''}`;
+  return `auto-top-up/warning/${key.kind}/${key.batchId ?? key.nodeId ?? ''}`;
 }
 
 /** What a notice names a stamp's coming top-up by, among its subjects. It stands while the stamp's alert is recorded. */
@@ -147,7 +156,8 @@ export interface AutoTopUpJournalledSends {
  *   send; and by the alert job for a node unread or behind for an hour, and for a node short for an hour while the
  *   wallet job is paused.
  * - `topup_failed` is cleared by the stamp job after a top-up, and by the alert job once the stamp is due no longer.
- * - `wallet_xbzz`, `wallet_xdai` and `stamp_expired` are raised and cleared by the alert job.
+ * - `wallet_xbzz`, `wallet_xdai`, `stamp_expired` and `chequebook_low` are raised and cleared by the alert job;
+ *   `chequebook_low` for any node the manager lists, marked stamps or none.
  *
  * The alert job sends the notices of every warning that stands, whichever job raised it, through the admin's
  * `Notifier`: the channels of the Notifications page.

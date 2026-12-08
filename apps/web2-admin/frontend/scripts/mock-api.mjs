@@ -3961,8 +3961,8 @@ const HISTORY_GROUP_OF = {
   stamp_buy: 'buy',
   stamp_topup: 'topup',
   stamp_dilute: 'dilute',
-  chequebook_deposit: 'chequebook',
-  chequebook_withdraw: 'chequebook',
+  chequebook_deposit: 'chequebook_deposit',
+  chequebook_withdraw: 'chequebook_withdraw',
   auto_topup_settings: 'auto_topup',
   auto_topup_mark: 'auto_topup',
   auto_topup_unmark: 'auto_topup',
@@ -3986,6 +3986,7 @@ const HISTORY_SETTINGS_BEFORE = {
   lookAheadDays: 1,
   marginPercent: 10,
   xdaiWarningWei: '100000000000000000',
+  chequebookWarningPlur: '10000000000000000',
   dailyCeilingPlur: null,
 };
 
@@ -4141,8 +4142,8 @@ const historyLines = (() => {
       actor: system,
       detail: {
         channel: 'telegram',
-        title: 'Stamp auto top-up: a top-up failed',
-        text: 'The catalogue batch could not be topped up.\nIt is tried again on the next tick.',
+        title: '[Funding] Top-up failed: Catalogue batch',
+        text: '6 d 22 h left. catalogue needs 0.36 xBZZ, over the daily ceiling (0.12 of 0.30 xBZZ used).\nFund catalogue on Funding → Balance, or raise the daily ceiling.',
         raisedAt: historyMoment(145),
         attempts: 3,
         firstAt: historyMoment(135),
@@ -4178,7 +4179,16 @@ function fundingHistoryAnswer(params) {
     for (const value of values) if (!known.includes(value)) errors.push(`${name} is one of: ${known.join(', ')}`);
     return values;
   };
-  const groups = listOf('group', ['wallet', 'buy', 'topup', 'dilute', 'chequebook', 'auto_topup', 'notification']);
+  const groups = listOf('group', [
+    'wallet',
+    'buy',
+    'topup',
+    'dilute',
+    'chequebook_deposit',
+    'chequebook_withdraw',
+    'auto_topup',
+    'notification',
+  ]);
   const results = listOf('result', ['pending', 'done', 'failed', 'unknown']);
   const from = params.get('from');
   const to = params.get('to');

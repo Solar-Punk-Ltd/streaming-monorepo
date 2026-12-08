@@ -23,7 +23,7 @@ import type { InMemoryFundingStampStore, InMemoryFundingTransferStore } from './
 const BATCH_ID = /^0x[0-9a-f]{64}$/;
 
 function sameWarning(a: AutoTopUpWarningKey, b: AutoTopUpWarningKey): boolean {
-  return a.kind === b.kind && a.batchId === b.batchId;
+  return a.kind === b.kind && a.batchId === b.batchId && (a.nodeId ?? null) === (b.nodeId ?? null);
 }
 
 /** The three jobs as Run jobs now meets them in a test: each answers that it ran, in a sentence naming it. */
@@ -158,8 +158,15 @@ export class InMemoryStampAutoTopUpStore implements StampAutoTopUpStore {
   }
 
   async raiseWarning(key: AutoTopUpWarningKey, message: string, at: Date): Promise<void> {
-    const wallet = key.kind === 'wallet_xbzz' || key.kind === 'wallet_xdai';
-    if (wallet !== (key.batchId === null)) throw new Error('stamp_auto_topup_warnings_subject');
+    // Migration 041's subject check: the brand wallet's name nothing, a stamp's its batch, a chequebook's its node.
+    const nodeId = key.nodeId ?? null;
+    const subject =
+      key.kind === 'wallet_xbzz' || key.kind === 'wallet_xdai'
+        ? key.batchId === null && nodeId === null
+        : key.kind === 'chequebook_low'
+          ? key.batchId === null && nodeId !== null && nodeId !== ''
+          : key.batchId !== null && nodeId === null;
+    if (!subject) throw new Error('stamp_auto_topup_warnings_subject');
     if (key.batchId !== null && !this.markRows.has(key.batchId)) {
       throw new Error('stamp_auto_topup_warnings_batch_id_fkey');
     }
@@ -168,7 +175,7 @@ export class InMemoryStampAutoTopUpStore implements StampAutoTopUpStore {
       standing.message = message;
       return;
     }
-    this.warningRows.push({ kind: key.kind, batchId: key.batchId, since: at, message, notifiedAt: null });
+    this.warningRows.push({ kind: key.kind, batchId: key.batchId, nodeId, since: at, message, notifiedAt: null });
   }
 
   async clearWarning(key: AutoTopUpWarningKey): Promise<void> {

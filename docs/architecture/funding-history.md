@@ -20,21 +20,23 @@ A line is one action, and the tab opens with the newest first.
 | Amount         | What it moved or cost, in xBZZ or xDAI, to two decimals; `<0.01` for under a hundredth   |
 | Executing user | The user who did it, by the username they had then, or "Auto top-up"                     |
 | Result         | Success, Pending, Failure or Unknown                                                     |
-| Transaction    | A link to its transaction on Gnosis Chain, for an action that has one                    |
+| Tx             | A link to its transaction on Gnosis Chain, for an action that has one, its hash short    |
 
 A click on a stamp's batch id or a send's wallet copies it whole. A chequebook move's target is its
 node alone: the admin keeps no chequebook's address.
 
-Each column but Transaction sorts by its header. Date reads the lines again in its order, the newest
-first or the oldest first. Another column sorts the lines read so far, and the tab says so while
-more are left to read.
+Each column but Tx sorts by its header. Date reads the lines again in its order, the newest first
+or the oldest first. Another column sorts the lines read so far, and the tab says so while more are
+left to read.
 
 The lines scroll in the table's own frame, as tall as the screen leaves below the page's tabs, and
-the column names stay at its top.
+the column names stay at its top. The cells wrap, while an id or a hash in short stays whole, so the
+table fits the frame with no sideways scroll on a screen 1024 px wide or wider. A narrower screen, such as a
+phone's, scrolls the table sideways rather than cut it off.
 
-Details, which stays in view at the table's right edge however far a narrow screen scrolls it, opens
-a modal with the line in full: the date, the target with its whole address, the exact amount, the
-executing user, the result and why a failed one failed, and the whole transaction hash. Under them
+A click on a line's Action or its Result, which show a hand cursor on hover, opens a modal with the
+line in full: the date, the target with its whole address, the exact amount, the executing user,
+the result and why a failed one failed, and the whole transaction hash. Under them
 come the details of its kind: the numbers a settings save changed, before and after; a notice's
 title and text and how many times its channel was tried; a purchase's steps, each with its moment;
 the depth a dilution took a batch from and to; the send or the operation an item was part of.
@@ -57,21 +59,22 @@ while its filter is on, and Clear empties that filter alone. A change reads the 
   time zone.
 - **Action** picks the groups to show, any number of them:
 
-  | Group                | Its lines                                                                       |
-  | -------------------- | ------------------------------------------------------------------------------- |
-  | Wallet               | Each transfer of a send from the brand wallet                                   |
-  | Buy stamps           | Each batch bought: a stage's, the catalogue's, an archive stamp                 |
-  | Top-up               | Each stamp's top-up, by a person or by auto top-up                              |
-  | Dilute               | Each stamp's dilution                                                           |
-  | Chequebook           | Each node's chequebook deposit or withdrawal                                    |
-  | Auto top-up settings | The numbers saved, stamps marked and unmarked, a job paused or resumed, Run now |
-  | Notifications        | Each notice on each channel, and each test notice                               |
+  | Group                 | Its lines                                                                       |
+  | --------------------- | ------------------------------------------------------------------------------- |
+  | Wallet                | Each transfer of a send from the brand wallet                                   |
+  | Buy stamps            | Each batch bought: a stage's, the catalogue's, an archive stamp                 |
+  | Top-up                | Each stamp's top-up, by a person or by auto top-up                              |
+  | Dilute                | Each stamp's dilution                                                           |
+  | Chequebook deposit    | Each node's chequebook deposit                                                  |
+  | Chequebook withdrawal | Each node's chequebook withdrawal                                               |
+  | Auto top-up settings  | The numbers saved, stamps marked and unmarked, a job paused or resumed, Run now |
+  | Notifications         | Each notice on each channel, and each test notice                               |
 
 - **Target** is a text the line's target holds: the node's name or id, the stamp's batch id with
   its `0x` or its label, a send's wallet, or a batch id or node a change of marks names.
 - **Executing user** is a text the username holds, or "Auto top-up" for the admin's own.
 - **Result** picks among Success, Pending, Failure and Unknown.
-- **Transaction** is a text the transaction hash holds.
+- **Tx** is a text the transaction hash holds.
 
 A text is found anywhere in what it is searched in, in any case, and `%`, `_` and `\` stand for
 themselves. It is asked for once the typing has stopped for a second. A line with nothing there shows
@@ -171,18 +174,18 @@ times the channel was tried, and the first and the last try.
 `GET /api/funding/history`, behind the session, answers one page: the lines, and `nextCursor` for
 the page after it, or null at the end.
 
-| Query    | It is                                                                                                   |
-| -------- | ------------------------------------------------------------------------------------------------------- |
-| `group`  | Groups joined by commas: `wallet`, `buy`, `topup`, `dilute`, `chequebook`, `auto_topup`, `notification` |
-| `result` | Results joined by commas: `pending`, `done`, `failed`, `unknown`                                        |
-| `from`   | The earliest moment to show, ISO 8601                                                                   |
-| `to`     | The moment to stop before, ISO 8601                                                                     |
-| `target` | A text the line's target holds, in any case, up to 100 characters                                       |
-| `user`   | A text the executing user's name holds, in any case, up to 100 characters                               |
-| `tx`     | A text the transaction hash holds, in any case, up to 100 characters                                    |
-| `order`  | `newest`, the default, or `oldest`                                                                      |
-| `limit`  | The lines of a page, 50 by default and 200 at most                                                      |
-| `cursor` | The `nextCursor` of the page before, with the same filters and order                                    |
+| Query    | It is                                                                                                                                  |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `group`  | Groups joined by commas: `wallet`, `buy`, `topup`, `dilute`, `chequebook_deposit`, `chequebook_withdraw`, `auto_topup`, `notification` |
+| `result` | Results joined by commas: `pending`, `done`, `failed`, `unknown`                                                                       |
+| `from`   | The earliest moment to show, ISO 8601                                                                                                  |
+| `to`     | The moment to stop before, ISO 8601                                                                                                    |
+| `target` | A text the line's target holds, in any case, up to 100 characters                                                                      |
+| `user`   | A text the executing user's name holds, in any case, up to 100 characters                                                              |
+| `tx`     | A text the transaction hash holds, in any case, up to 100 characters                                                                   |
+| `order`  | `newest`, the default, or `oldest`                                                                                                     |
+| `limit`  | The lines of a page, 50 by default and 200 at most                                                                                     |
+| `cursor` | The `nextCursor` of the page before, with the same filters and order                                                                   |
 
 Every signed-in user reads it, as the rest of the Funding page. A value outside the table answers
 400 with a sentence for each.
