@@ -513,7 +513,7 @@ export function StampsTab({
                         setRemovingAdded({ kind: 'batch', id: added.batchId, label: added.label }),
                     }
                   : { buy: buyNew.controls })}
-              auto={group.kind === 'added' ? null : marks.controls}
+              auto={marks.controls}
             />
           ))}
           {check ? (

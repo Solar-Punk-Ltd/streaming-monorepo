@@ -3,6 +3,7 @@ import {
   AUTO_TOPUP_UNREAD_FAILS_AFTER_SECONDS,
   NODE_GAS_FUND_WEI,
   SECONDS_PER_DAY,
+  addedFundingId,
   autoTopUpMonthlyEstimatePlur,
   autoTopUpStampPlan,
   autoTopUpWalletPlan,
@@ -87,6 +88,11 @@ export interface AlertStampNode {
    * `changed` while it waits for a person, or null for a node the brand wallet never sends to.
    */
   pin: FundingPinState | null;
+  /**
+   * Whether it is an added batch, which the brand wallet tops up itself by contract: its wallet is the brand wallet,
+   * and its alert's send is the top-up's cost.
+   */
+  contract: boolean;
 }
 
 /**
@@ -113,12 +119,14 @@ export type AlertStampReading =
  */
 export type AlertChequebookState = { state: 'read'; availablePlur: string } | { state: 'none' } | { state: 'unread' };
 
-/** One node the manager lists, with its chequebook. */
+/** One node the manager lists, or a chequebook added by hand, with its chequebook. */
 export interface AlertChequebookNode {
   nodeId: string;
   label: string;
-  /** Whether it is a gateway, whose chequebook the manager does not move. */
+  /** Whether it is a gateway, whose chequebook the brand wallet deposits into by contract. */
   gateway: boolean;
+  /** Whether it is a chequebook added by hand, read by its total, which the brand wallet deposits into by contract. */
+  added: boolean;
   chequebook: AlertChequebookState;
 }
 
@@ -267,7 +275,8 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
       }
     }
 
-    const lacks = walletLacks(planned.filter((stamp) => stamp.plan.listed));
+    // An added batch's top-up is paid by the brand wallet itself: no node's wallet is counted for it.
+    const lacks = walletLacks(planned.filter((stamp) => stamp.plan.listed && !stamp.reading.node.contract));
     const alerts = new Map(marks.map((mark) => [mark.batchId, mark.alert]));
 
     // The alerts.
@@ -279,8 +288,9 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
         alerts.set(mark.batchId, null);
         continue;
       }
-      const lack = lacks.get(walletKey(reading.node))!;
-      const sendPlur = lack.lackByBatch.get(mark.batchId) ?? '0';
+      const lack = reading.node.contract ? null : lacks.get(walletKey(reading.node))!;
+      const sendPlur = lack ? (lack.lackByBatch.get(mark.batchId) ?? '0') : plan.costPlur;
+      const lacksGas = lack?.lacksGas ?? false;
       let alertedAt: Date | null = null;
       const old = mark.alert;
       if (old !== null) {
@@ -289,14 +299,14 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
         const within = BigInt(sendPlur) === 0n || autoTopUpWithinAlert(sendPlur, old.sendPlur);
         if (renewal === 'keep' && within) continue;
         // The notice already given covers fresh figures whose send is within it and adds no gas.
-        if (renewal === 'saved' && within && (old.gasSend || !lack.lacksGas)) alertedAt = old.alertedAt;
+        if (renewal === 'saved' && within && (old.gasSend || !lacksGas)) alertedAt = old.alertedAt;
       }
       const alert: AutoTopUpAlert = {
         days: plan.days,
         costPlur: plan.costPlur,
         costWithMarginPlur: plan.costWithMarginPlur,
         sendPlur,
-        gasSend: lack.lacksGas,
+        gasSend: lacksGas,
         recordedAt: now,
         alertedAt,
       };
@@ -424,6 +434,19 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
         await this.store.clearWarning(failedKey);
         continue;
       }
+      if (stamp.reading.node.contract) {
+        // Nothing but the wallet job tops an added batch up.
+        if (input.walletJobPaused && dueForMs(stamp, settings) >= FAILS_AFTER_MS) {
+          const message = topUpFailedWarningText({
+            stamp: stamp.reading.name,
+            ttlSeconds: stamp.reading.ttlSeconds,
+            reason: `The brand wallet tops ${stamp.reading.node.label} up by contract, and the wallet job is paused.`,
+            action: `Top it up on Funding → Stamps, or resume the wallet job on Funding → Auto top-up.`,
+          });
+          await this.store.raiseWarning(failedKey, message, now);
+        }
+        continue;
+      }
       const lack = lacks.get(walletKey(stamp.reading.node));
       const short = BigInt(lack?.lackByBatch.get(mark.batchId) ?? '0') > 0n;
       if (input.walletJobPaused && short && dueForMs(stamp, settings) >= FAILS_AFTER_MS) {
@@ -456,6 +479,7 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
         const message = chequebookLowWarningText({
           nodeLabel: node.label,
           gateway: node.gateway,
+          added: node.added,
           availablePlur: chequebook.availablePlur,
           thresholdPlur: input.settings.chequebookWarningPlur,
         });
@@ -630,8 +654,13 @@ function comingNodes(
       .toString();
     const floor = nodeStamps.some((stamp) => stamp.reading.ttlSeconds < 2 * settings.lookAheadDays * SECONDS_PER_DAY);
     const firstDueMs = Math.min(...nodeStamps.map((stamp) => stamp.plan.dueInSeconds)) * 1000;
-    const when: ComingNodeText['when'] =
-      node.pin === null
+    const when: ComingNodeText['when'] = node.contract
+      ? input.walletJobPaused
+        ? { kind: 'paused' }
+        : floor
+          ? { kind: 'now' }
+          : { kind: 'at', at: new Date(now.getTime() + Math.max(settings.lookAheadDays * DAY_MS, firstDueMs)) }
+      : node.pin === null
         ? { kind: 'not_sendable' }
         : node.pin !== 'pinned'
           ? { kind: 'unconfirmed' }
@@ -643,8 +672,9 @@ function comingNodes(
     return {
       nodeLabel: node.label,
       sendPlur,
-      gasSendWei: lacks.get(walletKey(node))?.lacksGas === true ? NODE_GAS_FUND_WEI : null,
+      gasSendWei: !node.contract && lacks.get(walletKey(node))?.lacksGas === true ? NODE_GAS_FUND_WEI : null,
       when,
+      contract: node.contract,
     };
   });
 }
@@ -690,7 +720,8 @@ export function alertReadingOf(context: AutoTopUpTickContext, stamp: AutoTopUpMa
       walletAddress: node.walletAddress,
       xbzzPlur: node.xbzzPlur,
       xdaiWei: node.xdaiWei,
-      pin: pinOf(context, node.nodeId, node.walletAddress),
+      pin: stamp.added ? null : pinOf(context, node.nodeId, node.walletAddress),
+      contract: stamp.added !== null,
     },
   };
 }
@@ -747,7 +778,8 @@ export function alertJobInputOf(
 }
 
 /**
- * Every node the inventory lists, each stage's nodes and then the catalogue node, once by node id. A node listed in
+ * Every node the inventory lists, each stage's nodes and then the catalogue node, once by node id, and then every
+ * chequebook added by hand, under its `added:` id. A node listed in
  * several places, a node pool two stages share or the catalogue node that is a stage's too, is kept where its
  * chequebook can be moved, as the Chequebooks tab keeps it, or else where it is first listed.
  */
@@ -760,13 +792,31 @@ export function chequebookNodesOf(inventory: FundingInventory): AlertChequebookN
     const kept = byId.get(node.nodeId);
     if (!kept || (!movableChequebook(kept) && movableChequebook(node))) byId.set(node.nodeId, node);
   }
-  return [...byId.values()].map((node): AlertChequebookNode => {
+  const nodes = [...byId.values()].map((node): AlertChequebookNode => {
     const chequebook = node.chequebook;
     let state: AlertChequebookState;
     if (chequebook === null) state = { state: 'none' };
     else if (chequebook === undefined || chequebook.readError !== null || chequebook.availablePlur === null) {
       state = { state: 'unread' };
     } else state = { state: 'read', availablePlur: chequebook.availablePlur };
-    return { nodeId: node.nodeId, label: node.label, gateway: node.role === 'gateway', chequebook: state };
+    return {
+      nodeId: node.nodeId,
+      label: node.label,
+      gateway: node.role === 'gateway',
+      added: false,
+      chequebook: state,
+    };
   });
+  // An added chequebook goes by its total: only the node that wrote its cheques knows what is not cashed yet.
+  const added = (inventory.addedChequebooks ?? []).map((chequebook): AlertChequebookNode => ({
+    nodeId: addedFundingId(chequebook.address.toLowerCase()),
+    label: chequebook.label,
+    gateway: false,
+    added: true,
+    chequebook:
+      chequebook.readError !== null || chequebook.totalPlur === null
+        ? { state: 'unread' }
+        : { state: 'read', availablePlur: chequebook.totalPlur },
+  }));
+  return [...nodes, ...added];
 }

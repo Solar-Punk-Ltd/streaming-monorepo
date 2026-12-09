@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import type { FundingAddedBatch } from '@streaming-monorepo/contracts';
 import {
   AUTO_TOPUP_DEFAULTS,
   autoTopUpMonthlyEstimatePlur,
@@ -20,7 +21,7 @@ import {
   RequestShapeError,
 } from '../../src/domain/errors/index.js';
 import { AutoTopUpTick } from '../../src/domain/funding/AutoTopUpTick.js';
-import { StampAutoTopUpService } from '../../src/domain/funding/StampAutoTopUpService.js';
+import { markableOf, StampAutoTopUpService } from '../../src/domain/funding/StampAutoTopUpService.js';
 
 import { InMemoryStampAutoTopUpStore, jobsThatRun } from './support/autoTopUpFakes.js';
 import { InMemoryAuditLog, TEST_OPERATOR } from './support/fakes.js';
@@ -31,6 +32,7 @@ import {
   DAY,
   FakeFundingManager,
   fundingBatch,
+  fundingInventory,
   InMemoryFundingPinStore,
   InMemoryFundingStampStore,
   InMemoryFundingTransferStore,
@@ -488,5 +490,46 @@ describe("stamp auto top-up's Run jobs now", () => {
     await theirs;
     assert.deepEqual(audit.entries.at(-1)?.details, { outcome: 'locked' });
     assert.ok((await service.view()).jobs.every((job) => job.lastRunAt === null));
+  });
+});
+
+describe('marking an added batch', () => {
+  const ADDED = `0x${'ad'.repeat(32)}`;
+  const added = (over: Partial<FundingAddedBatch> = {}): FundingAddedBatch => ({
+    batchId: ADDED,
+    label: 'Partner batch',
+    owner: null,
+    depth: 20,
+    immutable: false,
+    ttlSeconds: 10 * 86_400,
+    state: 'active',
+    readError: null,
+    addedAt: '2026-12-09T10:00:00.000Z',
+    ...over,
+  });
+  const listing = (batch: FundingAddedBatch | null) => {
+    const read = fundingInventory();
+    read.addedBatches = batch ? [batch] : [];
+    return read;
+  };
+
+  it('marks one the manager lists under its added id, by its label, and refuses one gone, expired or misnamed', () => {
+    assert.deepEqual(markableOf({ batchId: ADDED, nodeId: `added:${ADDED}` }, listing(added())), {
+      batchId: ADDED,
+      nodeId: `added:${ADDED}`,
+      nodeLabel: 'Partner batch',
+    });
+    assert.match(
+      String(markableOf({ batchId: ADDED, nodeId: `added:${ADDED}` }, listing(null))),
+      /not an added batch the manager lists/,
+    );
+    assert.match(
+      String(markableOf({ batchId: ADDED, nodeId: `added:${ADDED}` }, listing(added({ state: 'expired' })))),
+      /cannot be topped up now/,
+    );
+    assert.match(
+      String(markableOf({ batchId: `0x${'be'.repeat(32)}`, nodeId: `added:${ADDED}` }, listing(added()))),
+      /not an added batch the manager lists/,
+    );
   });
 });

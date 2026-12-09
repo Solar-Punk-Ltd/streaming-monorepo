@@ -1,12 +1,20 @@
 import {
   fundingNodeChainCurrent,
   type FundingAccountAnswer,
+  type FundingAddedBatch,
   type FundingBatch,
   type FundingInventory,
   type FundingNode,
   type FundingPostage,
 } from '@streaming-monorepo/contracts';
-import type { AutoTopUpJob, AutoTopUpSettings } from '@streaming-monorepo/web2-admin-common';
+import {
+  addedAsNode,
+  addedBatchAsBatch,
+  addedTargetOf,
+  isAddedFundingId,
+  type AutoTopUpJob,
+  type AutoTopUpSettings,
+} from '@streaming-monorepo/web2-admin-common';
 
 import type { AutoTopUpMarkRow } from './StampAutoTopUpStore.js';
 
@@ -56,6 +64,12 @@ export interface AutoTopUpMarkedStamp {
   /** Whether the batch is an archive stamp, held beside the batch the node uploads with. */
   archive: boolean;
   /**
+   * The batch as it was added by hand, for a mark of an added batch, which the brand wallet tops up by contract: its
+   * `node` is then the batch itself under its `added:` id, with the brand wallet's address and balances as its
+   * wallet, and `batch` the manager's reading of it from the chain. Null for every other mark.
+   */
+  added: FundingAddedBatch | null;
+  /**
    * Whether the node's view of the chain is current, so the time the batch has left can be gone by
    * (`fundingNodeChainCurrent`): false when it is behind, null when the manager could not read it, did not say, or
    * lists no node.
@@ -95,13 +109,44 @@ export interface AutoTopUpJobRunner {
 }
 
 /**
+ * An added batch's mark as the jobs read it: the batch from the manager's reading of the chain, current whenever it
+ * was read, and as its node the batch itself, whose wallet is the brand wallet: its address and balances, or none
+ * without a brand wallet. A batch taken off the list is gone.
+ */
+function addedStampOf(
+  inventory: FundingInventory,
+  mark: AutoTopUpMarkRow,
+  brandWallet: FundingAccountAnswer | null,
+): AutoTopUpMarkedStamp {
+  const batchId = addedTargetOf(mark.nodeId).toLowerCase();
+  const added = (inventory.addedBatches ?? []).find((candidate) => candidate.batchId.toLowerCase() === batchId);
+  if (!added) return { mark, node: null, batch: null, archive: false, added: null, chainCurrent: null };
+  const node: FundingNode = {
+    ...addedAsNode(added),
+    walletAddress: brandWallet?.address ?? null,
+    xdaiWei: brandWallet?.xdaiWei ?? null,
+    xbzzPlur: brandWallet?.xbzzPlur ?? null,
+  };
+  return {
+    mark,
+    node,
+    batch: addedBatchAsBatch(added),
+    archive: false,
+    added,
+    chainCurrent: added.readError === null ? true : null,
+  };
+}
+
+/**
  * Each mark read against the inventory: the node entries of the mark's node id among the stages' nodes and the
  * catalogue node, the batch one of them uploads with, or else an archive stamp held by that node. A node is listed
- * once for each batch it uploads with, each time with the same wallet.
+ * once for each batch it uploads with, each time with the same wallet. A mark of an added batch is read as
+ * `addedStampOf` reads it, with `brandWallet` as its wallet.
  */
 export function markedStampsOf(
   inventory: FundingInventory,
   marks: readonly AutoTopUpMarkRow[],
+  brandWallet: FundingAccountAnswer | null = null,
 ): AutoTopUpMarkedStamp[] {
   const entries = [
     ...inventory.stages.flatMap((stage) => stage.nodes),
@@ -109,6 +154,7 @@ export function markedStampsOf(
   ];
   const archived = inventory.archiveBatches ?? [];
   return marks.map((mark) => {
+    if (isAddedFundingId(mark.nodeId)) return addedStampOf(inventory, mark, brandWallet);
     const batchId = mark.batchId.toLowerCase();
     const named = entries.filter((node) => node.nodeId === mark.nodeId);
     const own = named.find((node) => node.batch?.batchId.toLowerCase() === batchId);
@@ -121,6 +167,7 @@ export function markedStampsOf(
       node,
       batch: own?.batch ?? held ?? null,
       archive: held !== undefined,
+      added: null,
       chainCurrent: node ? fundingNodeChainCurrent(node) : null,
     };
   });

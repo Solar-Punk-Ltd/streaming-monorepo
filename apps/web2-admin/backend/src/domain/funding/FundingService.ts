@@ -337,7 +337,7 @@ function unit(kind: FundingSendKind): string {
 }
 
 /** What a log line calls a row: a transfer, or the contract call it is. */
-function callName(kind: FundingSendKind): string {
+export function callName(kind: FundingSendKind): string {
   switch (kind) {
     case 'postage_approve':
       return 'approval for the postage contract';

@@ -1,4 +1,5 @@
 import {
+  isAddedFundingId,
   type FundingPostage,
   type FundingStampItem,
   type StampTopUpItemRequest,
@@ -121,6 +122,7 @@ const BY_HAND = 'Check it on Funding → Stamps, and top it up there if it needs
  * (`STAMP_AUTO_TOPUP`), for one stamp operation with the top-up of every due marked stamp whose node covers it now,
  * through the stamp operation of the Stamps tab. It never sends from the brand wallet: a short node's stamps wait for
  * the wallet job's send.
+ * It leaves an added batch alone: the wallet job tops it up from the brand wallet by contract.
  *
  * It goes by a current view of the chain only (`readStamp`): a stamp whose node or batch could not be read, or whose
  * node's view is behind or not known, is left for the run; the alert job keeps since when. A stamp operation open on
@@ -142,7 +144,10 @@ export class AutoTopUpStampJob implements AutoTopUpJobRunner {
     const { settings, funding } = context;
     const followed = await this.followUp(context);
 
-    const readings = context.stamps.map((stamp) => readStamp(stamp, settings, funding.postage));
+    // An added batch is the wallet job's: the brand wallet tops it up by contract, with no node taking part.
+    const readings = context.stamps
+      .filter((stamp) => !isAddedFundingId(stamp.mark.nodeId))
+      .map((stamp) => readStamp(stamp, settings, funding.postage));
     const due = readings.filter(
       (reading): reading is ReadyStamp => reading.state === 'ready' && reading.plan.phase === 'due',
     );

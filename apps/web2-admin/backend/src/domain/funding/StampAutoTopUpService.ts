@@ -1,6 +1,9 @@
 import type { FundingBatch, FundingInventory, FundingNode } from '@streaming-monorepo/contracts';
 import {
+  addedBatchAsBatch,
+  addedTargetOf,
   AUTO_TOPUP_DEFAULTS,
+  isAddedFundingId,
   type AutoTopUpComing,
   type AutoTopUpJob,
   type AutoTopUpMarkItem,
@@ -93,12 +96,38 @@ function nodeLabelOf(inventory: FundingInventory, nodeId: string): string | null
   return fundedNodes(inventory).find((node) => node.nodeId === nodeId)?.label ?? null;
 }
 
-/** The batch as the inventory reads it now: a funded node's own, or an archive stamp, or null when it lists none. */
+/**
+ * The batch as the inventory reads it now: a funded node's own, or an archive stamp, or an added batch as the manager
+ * reads it from the chain, or null when it lists none.
+ */
 function batchListed(inventory: FundingInventory, batchId: string): FundingBatch | null {
   for (const node of fundedNodes(inventory)) {
     if (node.batch?.batchId === batchId) return node.batch;
   }
-  return (inventory.archiveBatches ?? []).find((archive) => archive.batchId === batchId) ?? null;
+  const archived = (inventory.archiveBatches ?? []).find((archive) => archive.batchId === batchId);
+  if (archived) return archived;
+  const added = (inventory.addedBatches ?? []).find((candidate) => candidate.batchId.toLowerCase() === batchId);
+  return added ? addedBatchAsBatch(added) : null;
+}
+
+/**
+ * An added batch to mark, which the brand wallet tops up by contract, or why it cannot be marked: it must be on the
+ * list under its own `added:` id, read from the chain, usable and not expired. Its label is the list's.
+ */
+function addedMarkableOf(
+  item: AutoTopUpMarkItem,
+  inventory: FundingInventory,
+  short: string,
+): NewAutoTopUpMark | string {
+  const batchId = addedTargetOf(item.nodeId).toLowerCase();
+  const added = (inventory.addedBatches ?? []).find((candidate) => candidate.batchId.toLowerCase() === batchId);
+  if (!added || batchId !== item.batchId.toLowerCase()) {
+    return `Batch ${short} is not an added batch the manager lists, so it is not marked.`;
+  }
+  if (!operableBatch(addedBatchAsBatch(added))) {
+    return `Batch ${short} cannot be topped up now: it could not be read, is not usable or has expired. It is not marked.`;
+  }
+  return { batchId: item.batchId, nodeId: item.nodeId, nodeLabel: added.label };
 }
 
 /**
@@ -108,6 +137,7 @@ function batchListed(inventory: FundingInventory, batchId: string): FundingBatch
  */
 export function markableOf(item: AutoTopUpMarkItem, inventory: FundingInventory): NewAutoTopUpMark | string {
   const short = `${item.batchId.slice(0, 10)}…`;
+  if (isAddedFundingId(item.nodeId)) return addedMarkableOf(item, inventory, short);
   const nodes = fundedNodes(inventory).filter((node) => node.nodeId === item.nodeId);
   if (nodes.length === 0)
     return `The manager lists no node ${item.nodeId} the admin funds, so batch ${short} is not marked.`;
