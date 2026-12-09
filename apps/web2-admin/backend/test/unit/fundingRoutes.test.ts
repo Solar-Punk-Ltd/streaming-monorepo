@@ -526,6 +526,12 @@ describe('a stamp request', () => {
     app.manager.inventoryAnswer = stampInventory();
   });
 
+  it('refuses an added batch with 400, asking the manager nothing: the wizard takes it, behind the password', async () => {
+    const res = await stampRequest({ items: [{ ...TOP_UP, nodeId: `added:${BATCH_STAGE}` }] });
+    assert.equal(res.status, 400);
+    assert.equal(app.manager.calls.inventory, 0);
+  });
+
   it('takes no password, and answers 202 at once with the bulk id and every item queued', async () => {
     const res = await stampRequest({ items: [TOP_UP, CATALOGUE_TOP_UP] });
 
@@ -741,6 +747,15 @@ describe('a chequebook request', () => {
 
   beforeEach(() => {
     app.manager.inventoryAnswer = chequebookInventory();
+  });
+
+  it('refuses a gateway’s chequebook with 400, asking the manager nothing: the wizard takes it, behind the password', async () => {
+    const res = await chequebookRequest({
+      targetPlur: TARGET,
+      items: [{ nodeId: 'stage-1:bee-gateway', availablePlur: '0' }],
+    });
+    assert.equal(res.status, 400);
+    assert.equal(app.manager.calls.inventory, 0);
   });
 
   it('takes no password, and answers 202 at once with the bulk id and every item queued', async () => {
