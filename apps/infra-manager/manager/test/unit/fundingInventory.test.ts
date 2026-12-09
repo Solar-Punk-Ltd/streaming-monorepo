@@ -26,6 +26,8 @@ import {
 } from '@streaming-infra-manager/common';
 import {
   FUNDING_CHAIN_CURRENT_MAX_LAG_BLOCKS,
+  type FundingAddedBatch,
+  type FundingAddedChequebook,
   type FundingInventory,
   type FundingNode,
   fundingInventorySchema,
@@ -211,6 +213,8 @@ interface Setup {
   chequebookBalanceAt?: (url: string) => Promise<ChequebookBalance>;
   uploaderApiUrl?: (profile: Profile) => string;
   gatewayApiUrl?: (profile: Profile) => Promise<string>;
+  /** The added lists, each read from the chain; none by default, as a manager without them. */
+  added?: { batches(): Promise<FundingAddedBatch[]>; chequebooks(): Promise<FundingAddedChequebook[]> };
 }
 
 function service(setup: Setup = {}) {
@@ -258,6 +262,7 @@ function service(setup: Setup = {}) {
       chequebooksAsked.push(`balance ${url}`);
       return setup.chequebookBalanceAt ? setup.chequebookBalanceAt(url) : chequebookBalance();
     },
+    ...(setup.added ? { added: setup.added } : {}),
     now: () => OBSERVED,
   });
   return { inventory, asked, stampsAsked, chainAsked, chequebooksAsked };
@@ -1384,5 +1389,41 @@ describe('the replacement the funding inventory recommends for each node', () =>
     const own = nodesById(await inventory.inventory()).get(`${STREAMER_ID}:bee-uploader`)!;
     assert.equal(own.walletAddress, null);
     assert.deepEqual(own.replacement, { depth: 22, immutable: true });
+  });
+});
+
+describe('the batches and chequebooks added by hand', () => {
+  const ADDED_BATCH: FundingAddedBatch = {
+    batchId: `0x${'c3'.repeat(32)}`,
+    label: 'Chat',
+    owner: '0x1111111111111111111111111111111111111111',
+    depth: 20,
+    immutable: false,
+    ttlSeconds: 86_400,
+    state: 'active',
+    readError: null,
+    addedAt: OBSERVED.toISOString(),
+  };
+  const ADDED_CHEQUEBOOK: FundingAddedChequebook = {
+    address: '0x3333333333333333333333333333333333333333',
+    label: 'Viewer',
+    totalPlur: '7000',
+    readError: null,
+    addedAt: OBSERVED.toISOString(),
+  };
+
+  it('lists them as the added lists read them, beside the nodes', async () => {
+    const { inventory } = service({
+      added: { batches: async () => [ADDED_BATCH], chequebooks: async () => [ADDED_CHEQUEBOOK] },
+    });
+    const answer = await inventory.inventory();
+    assert.deepEqual(answer.addedBatches, [ADDED_BATCH]);
+    assert.deepEqual(answer.addedChequebooks, [ADDED_CHEQUEBOOK]);
+  });
+
+  it('lists none from a manager without the lists', async () => {
+    const answer = await service().inventory.inventory();
+    assert.equal(answer.addedBatches, undefined);
+    assert.equal(answer.addedChequebooks, undefined);
   });
 });

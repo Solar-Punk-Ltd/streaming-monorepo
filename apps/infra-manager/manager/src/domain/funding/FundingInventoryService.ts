@@ -25,6 +25,8 @@ import {
   FUNDING_CATALOGUE_PURCHASE_MIN_DEPTH,
   FUNDING_PURCHASE_MAX_DEPTH,
   FUNDING_PURCHASE_MIN_DEPTH,
+  type FundingAddedBatch,
+  type FundingAddedChequebook,
   type FundingArchiveBatch,
   type FundingBatch,
   type FundingChequebook,
@@ -185,6 +187,14 @@ export interface FundingInventoryDeps {
   chequebookAddress(apiUrl: string): Promise<BeeChequebookAddress>;
   /** `GET /chequebook/balance` on the Bee API at this address, `BeeClient.getChequebookBalance()`. */
   chequebookBalance(apiUrl: string): Promise<ChequebookBalance>;
+  /**
+   * The batches and chequebooks added by hand, each read from the chain, `FundingAddedService`. Without it the
+   * inventory lists none.
+   */
+  added?: {
+    batches(): Promise<FundingAddedBatch[]>;
+    chequebooks(): Promise<FundingAddedChequebook[]>;
+  };
   now?: () => Date;
 }
 
@@ -595,9 +605,12 @@ export class FundingInventoryService {
     );
     const designation = await this.deps.catalogue.read();
     const catalogueNode = this.catalogueNodeOf(designation, profiles);
-    const [catalogue, archiveBatches] = await Promise.all([
+    const added = this.deps.added;
+    const [catalogue, archiveBatches, addedBatches, addedChequebooks] = await Promise.all([
       catalogueNode ? read(catalogueNode) : null,
       this.archiveBatchesOf(isDesignated(designation) ? designation.profileName : null, profiles, reads),
+      added ? added.batches() : undefined,
+      added ? added.chequebooks() : undefined,
     ]);
     const listed = [...stages.flatMap(({ answers }) => answers), ...(catalogue ? [catalogue] : [])];
     // The price of a node whose view of the chain is current, and of the first that names one when none is.
@@ -614,6 +627,8 @@ export class FundingInventoryService {
       })),
       catalogue: catalogue?.node ?? null,
       archiveBatches,
+      ...(addedBatches ? { addedBatches } : {}),
+      ...(addedChequebooks ? { addedChequebooks } : {}),
     };
     return fundingInventorySchema.parse(answer);
   }

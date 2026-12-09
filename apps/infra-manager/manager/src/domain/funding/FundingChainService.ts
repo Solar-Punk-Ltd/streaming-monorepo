@@ -9,13 +9,16 @@ import {
   type TransactionSerializable,
 } from 'viem';
 
-import type {
-  FundingAccountAnswer,
-  FundingInventory,
-  FundingTransferAnswer,
-  FundingTransferRequest,
-  FundingTransferState,
-  FundingTransferStatus,
+import {
+  type FundingAccountAnswer,
+  type FundingContractCallRequest,
+  type FundingInventory,
+  type FundingRelayRequest,
+  type FundingTransferAnswer,
+  type FundingTransferRequest,
+  type FundingTransferState,
+  type FundingTransferStatus,
+  isFundingContractCall,
 } from '@streaming-monorepo/contracts';
 
 import type { ChainFeeSuggestion, SentTransaction } from '../chequebook/ChainRpc.js';
@@ -25,7 +28,8 @@ import { ChainReadError } from '../errors/ChainReadError.js';
 import { Logger } from '../Logger.js';
 import { FundingApiError } from './FundingApiError.js';
 import { FUNDING_BZZ_TOKEN, FUNDING_CHAIN_ID } from './FundingInventoryService.js';
-import type { FundingTransferJournal, FundingTransferRow } from './FundingTransferJournal.js';
+import type { FundingRelayKind, FundingTransferJournal, FundingTransferRow } from './FundingTransferJournal.js';
+import { FUNDING_POSTAGE_STAMP, postageTopUpData } from './postageStamp.js';
 
 const logger = Logger.getInstance();
 
@@ -34,6 +38,25 @@ export const FUNDING_GAS_NATIVE = 21_000n;
 
 /** The gas limit the manager suggests for an xBZZ `transfer`, with room above its usual cost on Gnosis Chain. */
 export const FUNDING_GAS_BZZ_TRANSFER = 65_000n;
+
+/** The gas limit the manager suggests for the xBZZ token's `approve`, like a `transfer`'s. */
+export const FUNDING_GAS_BZZ_APPROVE = 65_000n;
+
+/**
+ * The gas limit the manager suggests for the postage contract's `topUp`: its `transferFrom` and the batch taken out of
+ * the contract's ordered tree and put back, with room above. A top-up cannot be estimated before the approval that
+ * lets it take the xBZZ is mined, so the admin signs both at once with these limits.
+ */
+export const FUNDING_GAS_POSTAGE_TOPUP = 300_000n;
+
+/** The gas limit the manager suggests for each kind it relays. */
+const SUGGESTED_GAS: Readonly<Record<FundingRelayKind, bigint>> = {
+  xdai: FUNDING_GAS_NATIVE,
+  xbzz: FUNDING_GAS_BZZ_TRANSFER,
+  postage_approve: FUNDING_GAS_BZZ_APPROVE,
+  postage_topup: FUNDING_GAS_POSTAGE_TOPUP,
+  chequebook_deposit: FUNDING_GAS_BZZ_TRANSFER,
+};
 
 /**
  * How far above the manager's own suggestion a transfer's gas limit and fee cap may go: three times. Enough for a
@@ -82,7 +105,24 @@ export interface FundingChainDeps {
   journal: FundingTransferJournal;
   /** The nodes and their wallets, read now, `FundingInventoryService`. */
   inventory: { inventory(): Promise<FundingInventory> };
+  /**
+   * The batches and chequebooks added by hand, `FundingAddedService`: the only ones a contract call may top up or
+   * deposit into, besides the chequebooks of the stages' gateways. Without it every contract call is refused.
+   */
+  added?: {
+    /** The depth the postage contract holds now for a listed batch, null for one not listed or no longer held. */
+    addedBatchDepth(batchId: string): Promise<number | null>;
+    hasChequebook(address: string): Promise<boolean>;
+  };
   now?: () => number;
+}
+
+/** What a contract call is journalled with, once it is held to the request. */
+interface HeldCall {
+  toAddress: string;
+  amount: string;
+  batchId: string | null;
+  amountPerChunk: string | null;
 }
 
 function noChain(): FundingApiError {
@@ -150,6 +190,8 @@ export class FundingChainService {
         maxPriorityFeePerGasWei: fees.maxPriorityFeePerGas,
         gasNative: FUNDING_GAS_NATIVE.toString(),
         gasBzzTransfer: FUNDING_GAS_BZZ_TRANSFER.toString(),
+        gasBzzApprove: FUNDING_GAS_BZZ_APPROVE.toString(),
+        gasPostageTopUp: FUNDING_GAS_POSTAGE_TOPUP.toString(),
       };
     } catch (err) {
       if (chainSilent(err)) throw unreachable();
@@ -157,7 +199,12 @@ export class FundingChainService {
     }
   }
 
-  async transfer(request: FundingTransferRequest): Promise<FundingTransferAnswer> {
+  /**
+   * Checks, journals and broadcasts what the admin signed: a transfer to a node's wallet, or a contract call of the
+   * brand wallet's (`postage_approve`, `postage_topup`, `chequebook_deposit`), each held to exactly what the request
+   * names before anything is written.
+   */
+  async transfer(request: FundingRelayRequest): Promise<FundingTransferAnswer> {
     const raw = request.rawTransaction as Hex;
     const txHash = keccak256(raw);
     const known = await this.deps.journal.find(request.requestId);
@@ -171,8 +218,13 @@ export class FundingChainService {
     } catch {
       throw bad('The signer of the transaction could not be recovered.');
     }
-    this.holdToRequest(tx, request);
-    await this.holdToNode(request);
+    let call: HeldCall | null = null;
+    if (isFundingContractCall(request)) {
+      call = await this.holdToCall(tx, request);
+    } else {
+      this.holdToRequest(tx, request);
+      await this.holdToNode(request);
+    }
     const chain = this.chainOrRefuse();
     let fees: ChainFeeSuggestion;
     try {
@@ -186,10 +238,12 @@ export class FundingChainService {
     const at = new Date(this.now());
     const row: FundingTransferRow = {
       requestId: request.requestId,
-      nodeId: request.nodeId,
+      nodeId: call ? null : (request as FundingTransferRequest).nodeId,
       kind: request.kind,
-      toAddress: request.to,
-      amount: request.amount,
+      toAddress: call ? call.toAddress : (request as FundingTransferRequest).to,
+      amount: call ? call.amount : (request as FundingTransferRequest).amount,
+      batchId: call?.batchId ?? null,
+      amountPerChunk: call?.amountPerChunk ?? null,
       sender,
       txHash,
       state: 'unknown',
@@ -204,7 +258,9 @@ export class FundingChainService {
       if (raced) return this.repeat(raced, request, txHash);
       throw new Error(`Transfer ${request.requestId} could not be journalled, so it was not sent.`);
     }
-    logger.info(`[Funding] journalled transfer ${request.requestId}: ${request.kind} to ${request.nodeId}, ${txHash}`);
+    logger.info(
+      `[Funding] journalled transfer ${request.requestId}: ${request.kind} to ${row.nodeId ?? row.toAddress}, ${txHash}`,
+    );
 
     let state: FundingTransferState = 'unknown';
     let error: string | null = null;
@@ -311,13 +367,16 @@ export class FundingChainService {
   }
 
   /** A request id journalled already: its state for the same body, a conflict for another. */
-  private repeat(row: FundingTransferRow, request: FundingTransferRequest, txHash: string): FundingTransferAnswer {
-    const same =
-      row.nodeId === request.nodeId &&
-      row.kind === request.kind &&
-      row.toAddress === request.to &&
-      row.amount === request.amount &&
-      row.txHash === txHash;
+  private repeat(row: FundingTransferRow, request: FundingRelayRequest, txHash: string): FundingTransferAnswer {
+    let same = row.kind === request.kind && row.txHash === txHash;
+    if (request.kind === 'xdai' || request.kind === 'xbzz' || request.kind === 'chequebook_deposit') {
+      same &&= row.toAddress === request.to && row.amount === request.amount;
+    }
+    if (request.kind === 'xdai' || request.kind === 'xbzz') same &&= row.nodeId === request.nodeId;
+    if (request.kind === 'postage_approve' || request.kind === 'postage_topup') {
+      same &&= row.batchId === request.batchId && row.amountPerChunk === request.amountPerChunkPlur;
+    }
+    if (request.kind === 'postage_approve') same &&= row.amount === request.amount;
     if (!same) throw new FundingApiError('conflict', 'This request id names another transfer.');
     return { requestId: row.requestId, state: row.state, txHash: row.txHash };
   }
@@ -366,6 +425,95 @@ export class FundingChainService {
     if (data !== expected) throw bad('The call is not transfer(to, amount) of what the request names.');
   }
 
+  /**
+   * The transaction is exactly the contract call the request names, of a batch or chequebook it may make one for:
+   * - `postage_approve`: the xBZZ token's `approve(postage contract, amount)` for a listed added batch, the amount
+   *   exactly the amount per chunk times 2^depth at the depth the postage contract holds now;
+   * - `postage_topup`: the postage contract's `topUp(batchId, amountPerChunk)` of a listed added batch;
+   * - `chequebook_deposit`: the xBZZ token's `transfer(chequebook, amount)` to a listed added chequebook or to the
+   *   chequebook of a stage's gateway as the inventory reads it now.
+   * None sends a value.
+   */
+  private async holdToCall(tx: TransactionSerializable, request: FundingContractCallRequest): Promise<HeldCall> {
+    const to = tx.to?.toLowerCase() ?? null;
+    const data = (tx.data ?? '0x').toLowerCase();
+    if ((tx.value ?? 0n) !== 0n) throw bad('A contract call sends no value.');
+    if (request.kind === 'chequebook_deposit') {
+      const amount = BigInt(request.amount);
+      if (amount > MAX_UINT256) throw bad('The amount is more than a transfer can carry, 2^256 - 1.');
+      if (to !== FUNDING_BZZ_TOKEN) throw bad('A chequebook deposit is a call of the BZZ token.');
+      const expected = encodeFunctionData({
+        abi: erc20Abi,
+        functionName: 'transfer',
+        args: [getAddress(request.to), amount],
+      }).toLowerCase();
+      if (data !== expected) throw bad('The call is not transfer(chequebook, amount) of what the request names.');
+      await this.holdToDepositTarget(request.to);
+      return { toAddress: request.to, amount: request.amount, batchId: null, amountPerChunk: null };
+    }
+    const perChunk = BigInt(request.amountPerChunkPlur);
+    const depth = await this.addedDepth(request.batchId);
+    const total = perChunk * 2n ** BigInt(depth);
+    if (total > MAX_UINT256) throw bad('The amount is more than a transfer can carry, 2^256 - 1.');
+    if (request.kind === 'postage_approve') {
+      if (BigInt(request.amount) !== total) {
+        throw bad(`The approval is not the top-up's cost, the amount per chunk times 2^${depth}.`);
+      }
+      if (to !== FUNDING_BZZ_TOKEN) throw bad('An approval is a call of the BZZ token.');
+      const expected = encodeFunctionData({
+        abi: erc20Abi,
+        functionName: 'approve',
+        args: [getAddress(FUNDING_POSTAGE_STAMP), total],
+      }).toLowerCase();
+      if (data !== expected) throw bad('The call is not approve(postage contract, amount) of what the request names.');
+    } else {
+      if (to !== FUNDING_POSTAGE_STAMP) throw bad('A top-up is a call of the postage contract.');
+      if (data !== postageTopUpData(request.batchId, perChunk)) {
+        throw bad('The call is not topUp(batch, amount per chunk) of what the request names.');
+      }
+    }
+    return {
+      toAddress: FUNDING_POSTAGE_STAMP,
+      amount: total.toString(),
+      batchId: request.batchId,
+      amountPerChunk: request.amountPerChunkPlur,
+    };
+  }
+
+  /** The depth of a listed added batch the postage contract still holds, or a refusal. */
+  private async addedDepth(batchId: string): Promise<number> {
+    if (!this.deps.added) throw new FundingApiError('unknown_node', 'This batch is not on the list of added batches.');
+    let depth: number | null;
+    try {
+      depth = await this.deps.added.addedBatchDepth(batchId);
+    } catch (err) {
+      if (chainSilent(err)) throw unreachable();
+      throw err;
+    }
+    if (depth === null) {
+      throw new FundingApiError(
+        'unknown_node',
+        'This batch is not on the list of added batches, or the postage contract holds it no more.',
+      );
+    }
+    return depth;
+  }
+
+  /** A deposit goes to a listed added chequebook, or to the chequebook of a stage's gateway as it reads now. */
+  private async holdToDepositTarget(address: string): Promise<void> {
+    if (this.deps.added && (await this.deps.added.hasChequebook(address))) return;
+    const inventory = await this.deps.inventory.inventory();
+    const gateway = inventory.stages
+      .flatMap((stage) => stage.nodes)
+      .some((node) => node.role === 'gateway' && node.chequebook?.address === address);
+    if (!gateway) {
+      throw new FundingApiError(
+        'unknown_node',
+        'The address is neither an added chequebook nor the chequebook of a stage’s gateway.',
+      );
+    }
+  }
+
   /** The node is in the inventory now, and the request's address is its wallet. */
   private async holdToNode(request: FundingTransferRequest): Promise<void> {
     const inventory = await this.deps.inventory.inventory();
@@ -384,8 +532,8 @@ export class FundingChainService {
   }
 
   /** The gas limit and the fee cap are within {@link FUNDING_SANE_BOUND} times the manager's suggestion. */
-  private holdToBounds(tx: TransactionSerializable, request: FundingTransferRequest, fees: ChainFeeSuggestion): void {
-    const suggestedGas = request.kind === 'xdai' ? FUNDING_GAS_NATIVE : FUNDING_GAS_BZZ_TRANSFER;
+  private holdToBounds(tx: TransactionSerializable, request: FundingRelayRequest, fees: ChainFeeSuggestion): void {
+    const suggestedGas = SUGGESTED_GAS[request.kind];
     const gas = tx.gas ?? 0n;
     if (gas < FUNDING_GAS_NATIVE) throw bad('The gas limit is below what any transfer costs.');
     if (gas > suggestedGas * FUNDING_SANE_BOUND) {
