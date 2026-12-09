@@ -10,6 +10,7 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
+import { AddAddedButton, RemoveAddedDialog, type AddedRemoval } from './AddedItems';
 import { formatShort, formatUnits } from './amounts';
 import {
   ArchiveStampsFooter,
@@ -46,7 +47,8 @@ import { SelectAllBar, withTicks } from './Ticks';
 export const TODAYS_PRICE_CAPTION = "The time left after is at today's price.";
 
 /** What the days of a top-up apply to, and who pays. */
-export const TOP_UP_CAPTION = 'The days apply to every ticked batch, and each node pays for its own from its wallet.';
+export const TOP_UP_CAPTION =
+  'The days apply to every ticked batch. Each node pays for its own from its wallet, and the brand wallet pays for an added batch.';
 
 /** What the steps of a dilution apply to, what one does, and when it is refused. */
 export const DILUTE_CAPTION =
@@ -384,6 +386,8 @@ export function StampsTab({
   const check = useMemo(() => (inventory ? checkStamps(inventory, selection) : null), [inventory, selection]);
 
   const marks = useAutoTopUpMarks(inventory, ticked, view?.postage ?? null, read.now);
+  // The added batch whose removal from the list is asked for.
+  const [removingAdded, setRemovingAdded] = useState<AddedRemoval | null>(null);
 
   const onSettled = useCallback(() => {
     setFollowed((current) => current && { ...current, settled: true });
@@ -502,8 +506,14 @@ export function StampsTab({
                     footer: <ArchiveStampsFooter read={archive} payerNodeId={view.catalogue?.nodeId ?? null} />,
                     onRemove: removal.ask,
                   }
-                : { buy: buyNew.controls })}
-              auto={marks.controls}
+                : group.kind === 'added'
+                  ? {
+                      footer: <AddAddedButton kind="batch" onAdded={load} />,
+                      onRemoveAdded: (added) =>
+                        setRemovingAdded({ kind: 'batch', id: added.batchId, label: added.label }),
+                    }
+                  : { buy: buyNew.controls })}
+              auto={group.kind === 'added' ? null : marks.controls}
             />
           ))}
           {check ? (
@@ -528,6 +538,16 @@ export function StampsTab({
         <BatchBuyDialog open offer={buyNew.offer} postage={view?.postage ?? null} onClose={buyNew.close} />
       ) : null}
       <RemoveArchiveStampDialog removal={removal} />
+      {removingAdded ? (
+        <RemoveAddedDialog
+          removal={removingAdded}
+          onClose={() => setRemovingAdded(null)}
+          onRemoved={() => {
+            setRemovingAdded(null);
+            load();
+          }}
+        />
+      ) : null}
     </Stack>
   );
 }

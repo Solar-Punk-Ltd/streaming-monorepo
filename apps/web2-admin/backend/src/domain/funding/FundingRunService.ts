@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { UUID_PATTERN } from '@streaming-monorepo/contracts';
 import {
+  addedFundingId,
   FUNDING_RUN_TITLE_MAX,
   FUNDING_RUNS_FULL,
   FUNDING_RUNS_MAX,
@@ -11,6 +12,7 @@ import {
   fundingRunProgress,
   fundingRunStanding,
   fundingRunTransfers,
+  isAddedFundingId,
   operationMatchesChoice,
   type ArchiveBuyChoice,
   type ArchiveStampPurchase,
@@ -675,6 +677,21 @@ export class FundingRunService implements FundingRuns {
         if (choice.batches.length === 0) throw new RequestShapeError(['A run tops up or dilutes one batch or more.']);
         let archived: FundingRunBatch[] | null = null;
         for (const batch of choice.batches) {
+          if (isAddedFundingId(batch.nodeId)) {
+            // An added batch, which the brand wallet tops up by contract: listed under its own `added:` id.
+            const added = view.addedBatches.some(
+              (one) => addedFundingId(one.batchId) === batch.nodeId && one.batchId === batch.batchId,
+            );
+            if (!added) {
+              throw unknown(
+                `Batch ${shortBatch(batch.batchId)} is not on the list of added batches, so the run did not start.`,
+              );
+            }
+            if (choice.operation !== 'topup') {
+              throw unknown(`An added batch takes top-ups only, so the run did not start.`);
+            }
+            continue;
+          }
           const node = nodeOf(batch.nodeId);
           const own = listed.some(
             (one) => one.nodeId === batch.nodeId && one.batch?.batchId.toLowerCase() === batch.batchId,
@@ -694,7 +711,18 @@ export class FundingRunService implements FundingRuns {
       }
       case 'chequebooks':
         if (choice.nodeIds.length === 0) throw new RequestShapeError(['A run moves one chequebook or more.']);
-        for (const nodeId of choice.nodeIds) nodeOf(nodeId);
+        for (const nodeId of choice.nodeIds) {
+          if (!isAddedFundingId(nodeId)) {
+            nodeOf(nodeId);
+            continue;
+          }
+          // An added chequebook, which the brand wallet deposits into by contract.
+          if (!view.addedChequebooks.some((one) => addedFundingId(one.address) === nodeId)) {
+            throw unknown(
+              `The chequebook ${nodeId} is not on the list of added chequebooks, so the run did not start.`,
+            );
+          }
+        }
         return;
       case 'batch_purchase':
         nodeOf(choice.nodeId);

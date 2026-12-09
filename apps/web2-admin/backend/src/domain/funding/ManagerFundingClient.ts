@@ -26,6 +26,14 @@ import {
   type FundingChequebookOperationRequest,
   type FundingChequebookOperationStatus,
   fundingChequebookOperationStatusSchema,
+  type FundingAddedBatch,
+  fundingAddedBatchPath,
+  fundingAddedBatchSchema,
+  type FundingAddedChequebook,
+  fundingAddedChequebookPath,
+  fundingAddedChequebookSchema,
+  FUNDING_ADDED_BATCHES_PATH,
+  FUNDING_ADDED_CHEQUEBOOKS_PATH,
   type FundingErrorCode,
   fundingErrorAnswerSchema,
   type FundingInventory,
@@ -317,6 +325,38 @@ export class ManagerFundingClient {
   }
 
   /**
+   * `POST /api/admin-funding/added-batches`: adds a batch the brand wallet tops up by contract. The manager reads it
+   * from the postage contract first, and refuses with `added_refused` one that does not exist, has expired, is its own
+   * or is on the list already.
+   */
+  async addBatch(batchId: string, label: string, requestedBy: string): Promise<FundingAddedBatch> {
+    return this.#call('POST', FUNDING_ADDED_BATCHES_PATH, fundingAddedBatchSchema, { batchId, label, requestedBy });
+  }
+
+  /** `DELETE /api/admin-funding/added-batches/:batchId`: takes a batch off the list. Nothing changes on the chain. */
+  async removeBatch(batchId: string, requestedBy: string): Promise<void> {
+    await this.#call('DELETE', fundingAddedBatchPath(batchId), addedRemovalAnswer, { requestedBy });
+  }
+
+  /**
+   * `POST /api/admin-funding/added-chequebooks`: adds a chequebook the brand wallet deposits into by contract. The
+   * manager refuses with `added_refused` one the chequebook factory did not deploy, one of its own nodes' or one on the
+   * list already.
+   */
+  async addChequebook(address: string, label: string, requestedBy: string): Promise<FundingAddedChequebook> {
+    return this.#call('POST', FUNDING_ADDED_CHEQUEBOOKS_PATH, fundingAddedChequebookSchema, {
+      address,
+      label,
+      requestedBy,
+    });
+  }
+
+  /** `DELETE /api/admin-funding/added-chequebooks/:address`: takes a chequebook off the list. */
+  async removeChequebook(address: string, requestedBy: string): Promise<void> {
+    await this.#call('DELETE', fundingAddedChequebookPath(address), addedRemovalAnswer, { requestedBy });
+  }
+
+  /**
    * `GET /api/admin-funding/transfers/:requestId`: where a transfer stands. `unknown_request` (404) when the manager
    * journalled no transfer under the id. Throws, asking nothing, for what is not a UUID.
    */
@@ -548,3 +588,8 @@ export class ManagerFundingClient {
     );
   }
 }
+
+/** What a removal of an added item answers: its id, which nothing reads. */
+const addedRemovalAnswer: AnswerSchema<unknown> = {
+  safeParse: (input: unknown) => ({ success: true, data: input }),
+};

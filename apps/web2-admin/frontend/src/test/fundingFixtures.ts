@@ -9,6 +9,8 @@ import {
   type ArchiveStamp,
   type ArchiveStampPurchase,
   type ArchiveStampsResponse,
+  type FundingAddedBatch,
+  type FundingAddedChequebook,
   type FundingBatch,
   type FundingChequebook,
   type FundingChequebookItem,
@@ -76,6 +78,8 @@ export function makeView(over: Partial<FundingView> = {}): FundingView {
     openBulkId: null,
     openStampBulkId: null,
     openChequebookBulkId: null,
+    addedBatches: [],
+    addedChequebooks: [],
     ...over,
   };
 }
@@ -252,6 +256,36 @@ export function makeChequebook(over: Partial<FundingChequebook> = {}): FundingCh
   };
 }
 
+/** A batch added by hand, which the brand wallet tops up: depth 20, ten days left. */
+export const ADDED_BATCH_ID = `0x${'ad'.repeat(32)}`;
+export function makeAddedBatch(over: Partial<FundingAddedBatch> = {}): FundingAddedBatch {
+  return {
+    batchId: ADDED_BATCH_ID,
+    label: 'Partner batch',
+    owner: '0x1111111111111111111111111111111111111111',
+    depth: 20,
+    immutable: false,
+    ttlSeconds: 10 * DAY,
+    state: 'active',
+    readError: null,
+    addedAt: '2026-12-09T10:00:00.000Z',
+    ...over,
+  };
+}
+
+/** A chequebook added by hand, which the brand wallet deposits into: 1 xBZZ in all. */
+export const ADDED_CHEQUEBOOK_ADDRESS = '0x1234567890123456789012345678901234567890';
+export function makeAddedChequebook(over: Partial<FundingAddedChequebook> = {}): FundingAddedChequebook {
+  return {
+    address: ADDED_CHEQUEBOOK_ADDRESS,
+    label: 'Partner chequebook',
+    totalPlur: xbzz('1'),
+    readError: null,
+    addedAt: '2026-12-09T10:00:00.000Z',
+    ...over,
+  };
+}
+
 /** A chequebook its node could not be read about: every reading null, and why. */
 export function unreadChequebook(readError = 'The node did not answer in time.'): FundingChequebook {
   return { address: null, availablePlur: null, totalPlur: null, readError };
@@ -294,7 +328,7 @@ export function makeChequebookView(over: Partial<FundingView> = {}): FundingView
           }),
           makeNode({ nodeId: 'stage-1:480p', label: 'rung-480p', role: 'rung', chequebook: unreadChequebook() }),
           makeNode({
-            nodeId: 'stage-1:gateway',
+            nodeId: 'stage-1:bee-gateway',
             label: 'stage-1-gateway',
             role: 'gateway',
             chequebook: makeChequebook({ availablePlur: xbzz('1'), totalPlur: xbzz('1') }),

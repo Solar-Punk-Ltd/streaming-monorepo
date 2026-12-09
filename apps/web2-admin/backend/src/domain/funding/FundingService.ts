@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import {
   type FundingAccountAnswer,
+  type FundingAddedBatch,
+  type FundingAddedChequebook,
   type FundingContractCallKind,
   type FundingErrorCode,
   type FundingInventory,
@@ -190,7 +192,11 @@ export const FUNDING_SYSTEM: Actor = { kind: 'system', reason: 'funding' };
 export type FundingWallet = Pick<BrandWallet, 'address' | 'signTransaction'>;
 
 /** What the service uses of the client of the manager's funding API. */
-export type FundingManager = Pick<ManagerFundingClient, 'inventory' | 'account' | 'relay' | 'status'>;
+export type FundingManager = Pick<ManagerFundingClient, 'inventory' | 'account' | 'relay' | 'status'> &
+  Partial<Pick<ManagerFundingClient, 'addBatch' | 'removeBatch' | 'addChequebook' | 'removeChequebook'>>;
+
+/** What is added by hand: a batch, by its id, or a chequebook, by its address. */
+export type FundingAddedKind = 'batch' | 'chequebook';
 
 /** What the service uses of the stamp service: the stamp routes it answers, and what the view says of stamp bulks. */
 export type FundingStamps = Pick<FundingStampService, 'request' | 'bulk' | 'refreshAsked' | 'openBulkId'>;
@@ -448,6 +454,8 @@ export class FundingService {
       openBulkId,
       openStampBulkId,
       openChequebookBulkId,
+      addedBatches: [],
+      addedChequebooks: [],
     };
     if (!manager) return view;
 
@@ -477,7 +485,91 @@ export class FundingService {
       catalogue: inventory.catalogue ? withPin(inventory.catalogue, pins) : null,
       postage: inventory.chain.postage ?? null,
       observedAt: inventory.observedAt,
+      addedBatches: inventory.addedBatches ?? [],
+      addedChequebooks: inventory.addedChequebooks ?? [],
     };
+  }
+
+  /**
+   * `POST /api/funding/added-batches` or `/added-chequebooks`, once the operator's password passed: adds a batch or a
+   * chequebook the brand wallet pays for by contract to the manager's list, which checks it on the chain first. A
+   * refusal of the manager's is answered as `FundingRefusedError` with its sentence, and the manager out of reach as
+   * `FundingManagerUnavailableError`. Audited as `funding.added.add`.
+   */
+  async addBatch(actor: OperatorActor, batchId: string, label: string): Promise<FundingAddedBatch> {
+    const manager = this.requireManager();
+    if (!manager.addBatch) throw this.noAddedList();
+    const added = await this.onManager(() => manager.addBatch?.(batchId.toLowerCase(), label, actor.username), 'batch');
+    if (!added) throw this.noAddedList();
+    await this.auditAdded(actor, 'funding.added.add', 'batch', added.batchId, added.label);
+    return added;
+  }
+
+  /** As {@link addBatch}, for a chequebook. */
+  async addChequebook(actor: OperatorActor, address: string, label: string): Promise<FundingAddedChequebook> {
+    const manager = this.requireManager();
+    if (!manager.addChequebook) throw this.noAddedList();
+    const added = await this.onManager(
+      () => manager.addChequebook?.(address.toLowerCase(), label, actor.username),
+      'chequebook',
+    );
+    if (!added) throw this.noAddedList();
+    await this.auditAdded(actor, 'funding.added.add', 'chequebook', added.address, added.label);
+    return added;
+  }
+
+  /**
+   * `DELETE /api/funding/added-batches/:batchId` or `/added-chequebooks/:address`, once the operator's password passed:
+   * takes an added item off the manager's list. Nothing changes on the chain. Audited as `funding.added.remove`, with
+   * the label it had.
+   */
+  async removeAdded(actor: OperatorActor, kind: FundingAddedKind, id: string): Promise<void> {
+    const manager = this.requireManager();
+    const wanted = id.toLowerCase();
+    const inventory = await this.readInventory(manager);
+    const label =
+      kind === 'batch'
+        ? (inventory.addedBatches ?? []).find((one) => one.batchId === wanted)?.label
+        : (inventory.addedChequebooks ?? []).find((one) => one.address === wanted)?.label;
+    const remove = kind === 'batch' ? manager.removeBatch : manager.removeChequebook;
+    if (!remove) throw this.noAddedList();
+    await this.onManager(() => remove.call(manager, wanted, actor.username), kind);
+    await this.auditAdded(actor, 'funding.added.remove', kind, wanted, label ?? null);
+  }
+
+  private noAddedList(): FundingRefusedError {
+    return new FundingRefusedError('not_set_up', 'This manager keeps no list of added batches and chequebooks.');
+  }
+
+  /** A call of the manager's list, its refusal in the admin's words. */
+  private async onManager<T>(call: () => Promise<T> | undefined, kind: FundingAddedKind): Promise<T | undefined> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof ManagerFundingError && error.code === 'added_refused') {
+        throw new FundingRefusedError(kind === 'batch' ? 'batch' : 'chequebook', error.message);
+      }
+      if (error instanceof ManagerFundingError && error.code === 'chain_unreachable') {
+        throw new FundingManagerUnavailableError(`${managerProblem(error)} Nothing was changed.`);
+      }
+      logger.warn(`[Funding] the manager's list of added ${kind}s could not be changed: ${getErrorMessage(error)}`);
+      throw new FundingManagerUnavailableError(`${managerProblem(error)} Nothing was changed.`);
+    }
+  }
+
+  private async auditAdded(
+    actor: OperatorActor,
+    action: Extract<AuditAction, 'funding.added.add' | 'funding.added.remove'>,
+    kind: FundingAddedKind,
+    id: string,
+    label: string | null,
+  ): Promise<void> {
+    logger.info(
+      `[Funding] ${describeActor(actor)} ${action === 'funding.added.add' ? 'added' : 'removed'} the ${kind} ${id}${
+        label === null ? '' : ` (${quoteForLog(label)})`
+      }`,
+    );
+    await recordAudit(this.audit, { actor, action, details: { kind, id, label } });
   }
 
   /**

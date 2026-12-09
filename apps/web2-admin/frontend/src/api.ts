@@ -77,11 +77,15 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import {
+  FUNDING_ADDED_BATCHES_ADMIN_PATH,
+  FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH,
   FUNDING_CHEQUEBOOK_OPERATIONS_ADMIN_PATH,
   FUNDING_PATH,
   FUNDING_PINS_PATH,
   FUNDING_STAMP_OPERATIONS_ADMIN_PATH,
   FUNDING_TRANSFERS_ADMIN_PATH,
+  fundingAddedBatchAdminPath,
+  fundingAddedChequebookAdminPath,
   fundingBulkPath,
   fundingChequebookBulkPath,
   fundingStampBulkPath,
@@ -498,7 +502,7 @@ async function sendWithPassword<T>(
   path: string,
   body: unknown,
   fallback: string,
-  method: 'POST' | 'PUT' = 'POST',
+  method: 'POST' | 'PUT' | 'DELETE' = 'POST',
 ): Promise<T> {
   const res = await apiFetch(
     path,
@@ -512,7 +516,32 @@ async function sendWithPassword<T>(
   }
   if (res.status === 429) throw new ApiError(tooManyAttempts(await retryAfterOf(res)), 'too_many_attempts', 429);
   if (!res.ok) await failWith(res, fallback);
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/** Adds a batch the brand wallet tops up by contract; the manager checks it on the chain first. */
+export function addFundingBatch(password: string, batchId: string, label: string): Promise<unknown> {
+  return sendWithPassword(
+    FUNDING_ADDED_BATCHES_ADMIN_PATH,
+    { password, batchId, label },
+    'The batch could not be added.',
+  );
+}
+
+/** Adds a chequebook the brand wallet deposits into by contract; the manager checks it on the chain first. */
+export function addFundingChequebook(password: string, address: string, label: string): Promise<unknown> {
+  return sendWithPassword(
+    FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH,
+    { password, address, label },
+    'The chequebook could not be added.',
+  );
+}
+
+/** Takes an added batch or chequebook off the list. Nothing changes on the chain. */
+export function removeFundingAdded(password: string, kind: 'batch' | 'chequebook', id: string): Promise<void> {
+  const path = kind === 'batch' ? fundingAddedBatchAdminPath(id) : fundingAddedChequebookAdminPath(id);
+  return sendWithPassword<void>(path, { password }, `The ${kind} could not be removed.`, 'DELETE');
 }
 
 /** Confirms the wallet addresses the manager reports for these nodes now, the only ones a transfer may go to. */

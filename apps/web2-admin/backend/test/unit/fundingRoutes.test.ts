@@ -16,6 +16,8 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 
 import {
+  FUNDING_ADDED_BATCHES_ADMIN_PATH,
+  FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH,
   FUNDING_CHEQUEBOOK_OPERATIONS_ADMIN_PATH,
   FUNDING_PATH,
   FUNDING_PINS_PATH,
@@ -27,6 +29,7 @@ import {
   type FundingStampOperationsAnswer,
   type FundingTransfersAnswer,
   type FundingView,
+  fundingAddedChequebookAdminPath,
   fundingBulkPath,
   fundingChequebookBulkPath,
   fundingStampBulkPath,
@@ -64,6 +67,7 @@ import {
   InMemoryFundingPinStore,
   InMemoryFundingStampStore,
   InMemoryFundingTransferStore,
+  fundingInventory,
   managerFailure,
   NODE_A,
   NODE_B,
@@ -497,6 +501,94 @@ describe('the Funding page view', () => {
     assert.equal(view.configured, true);
     assert.equal(view.chainId, 100);
     assert.equal(view.wallet?.address, app.wallet.address());
+  });
+});
+
+describe('the added batches and chequebooks', () => {
+  const ADDED = `0x${'E4'.repeat(32)}`;
+  const CHEQUEBOOK = '0x2222222222222222222222222222222222222222';
+
+  it('adds a batch behind the password, audited with the user, and never asks the manager on a wrong one', async () => {
+    const wrong = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      password: 'not-the-password',
+      batchId: ADDED,
+      label: 'Partner',
+    });
+    assert.equal(wrong.status, 401);
+    assert.deepEqual(app.manager.addedCalls, []);
+
+    const res = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      password: PASSWORD,
+      batchId: ADDED,
+      label: '  Partner  ',
+    });
+    assert.equal(res.status, 201);
+    assert.deepEqual(app.manager.addedCalls, [`add batch ${ADDED.toLowerCase()} Partner by ${USERNAME}`]);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.add').map((entry) => entry.details),
+      [{ kind: 'batch', id: ADDED.toLowerCase(), label: 'Partner' }],
+    );
+  });
+
+  it('answers a batch the manager refuses with 409 and its sentence, auditing nothing', async () => {
+    app.manager.addedError = managerFailure('added_refused', 422, 'The batch has expired, so it was not added.');
+    const res = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      password: PASSWORD,
+      batchId: ADDED,
+      label: 'Partner',
+    });
+    assert.equal(res.status, 409);
+    assert.match(JSON.stringify(res.body), /has expired/);
+    assert.deepEqual(app.audit.withAction('funding.added.add'), []);
+  });
+
+  it('adds and removes a chequebook behind the password, the removal audited with its label', async () => {
+    assert.equal(
+      (
+        await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
+          password: PASSWORD,
+          address: CHEQUEBOOK,
+          label: 'Partner chequebook',
+        })
+      ).status,
+      201,
+    );
+    app.manager.inventoryAnswer = fundingInventory({
+      addedChequebooks: [
+        {
+          address: CHEQUEBOOK,
+          label: 'Partner chequebook',
+          totalPlur: '0',
+          readError: null,
+          addedAt: '2026-12-09T10:00:00.000Z',
+        },
+      ],
+    });
+    const noPassword = await fundingCall('DELETE', fundingAddedChequebookAdminPath(CHEQUEBOOK), {});
+    assert.equal(noPassword.status, 400);
+    const removed = await fundingCall('DELETE', fundingAddedChequebookAdminPath(CHEQUEBOOK), { password: PASSWORD });
+    assert.equal(removed.status, 204);
+    assert.deepEqual(app.manager.addedCalls.at(-1), `remove chequebook ${CHEQUEBOOK} by ${USERNAME}`);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.remove').map((entry) => entry.details),
+      [{ kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner chequebook' }],
+    );
+  });
+
+  it('refuses a batch id or an address of the wrong shape with 400', async () => {
+    const bad = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      password: PASSWORD,
+      batchId: '0x12',
+      label: 'Partner',
+    });
+    assert.equal(bad.status, 400);
+    const empty = await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
+      password: PASSWORD,
+      address: CHEQUEBOOK,
+      label: '   ',
+    });
+    assert.equal(empty.status, 400);
+    assert.deepEqual(app.manager.addedCalls, []);
   });
 });
 

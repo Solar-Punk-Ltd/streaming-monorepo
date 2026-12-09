@@ -14,6 +14,7 @@
 
 import {
   type FundingAddedBatch,
+  type FundingAddedChequebook,
   type FundingBatch,
   type FundingChequebookDirection,
   type FundingNode,
@@ -24,6 +25,7 @@ import {
 } from '@streaming-monorepo/contracts';
 
 export {
+  FUNDING_ADDED_LABEL_MAX_LENGTH,
   type FundingAddedBatch,
   type FundingAddedChequebook,
   FUNDING_CHEQUEBOOK_DIRECTIONS,
@@ -68,6 +70,50 @@ export function fundingStampBulkPath(bulkId: string): string {
 
 /** `POST`: bring chequebooks to a target. `GET` with `?bulkId=`: where one such bulk stands. */
 export const FUNDING_CHEQUEBOOK_OPERATIONS_ADMIN_PATH = `${FUNDING_PATH}/chequebook-operations`;
+
+/**
+ * `POST` {@link FundingAddedBatchRequest}: add a batch the brand wallet tops up by contract, behind the acting user's
+ * password; 201 `FundingAddedBatch`. `DELETE` {@link fundingAddedBatchAdminPath} with {@link FundingAddedRemovalRequest}
+ * takes one off the list, changing nothing on the chain.
+ */
+export const FUNDING_ADDED_BATCHES_ADMIN_PATH = `${FUNDING_PATH}/added-batches`;
+
+/** `DELETE` {@link FundingAddedRemovalRequest}: take an added batch off the list. */
+export function fundingAddedBatchAdminPath(batchId: string): string {
+  return `${FUNDING_ADDED_BATCHES_ADMIN_PATH}/${batchId.toLowerCase()}`;
+}
+
+/**
+ * `POST` {@link FundingAddedChequebookRequest}: add a chequebook the brand wallet deposits into by contract, behind the
+ * acting user's password; 201 `FundingAddedChequebook`. `DELETE` {@link fundingAddedChequebookAdminPath} takes one off.
+ */
+export const FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH = `${FUNDING_PATH}/added-chequebooks`;
+
+/** `DELETE` {@link FundingAddedRemovalRequest}: take an added chequebook off the list. */
+export function fundingAddedChequebookAdminPath(address: string): string {
+  return `${FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH}/${address.toLowerCase()}`;
+}
+
+/** `POST` {@link FUNDING_ADDED_BATCHES_ADMIN_PATH}. */
+export interface FundingAddedBatchRequest {
+  /** `0x` and 64 hex digits. */
+  batchId: string;
+  label: string;
+  password: string;
+}
+
+/** `POST` {@link FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH}. */
+export interface FundingAddedChequebookRequest {
+  /** `0x` and 40 hex digits. */
+  address: string;
+  label: string;
+  password: string;
+}
+
+/** `DELETE` an added batch or chequebook. */
+export interface FundingAddedRemovalRequest {
+  password: string;
+}
 
 /** `GET`: the items of one chequebook bulk, by the `bulkId` its request answered. */
 export function fundingChequebookBulkPath(bulkId: string): string {
@@ -261,6 +307,10 @@ export interface FundingView {
    * sends. A chequebook bulk, a stamp bulk and a send do not hold each other up.
    */
   openChequebookBulkId: string | null;
+  /** The batches added by hand, which the brand wallet tops up by contract, as the manager read them from the chain. */
+  addedBatches: FundingAddedBatch[];
+  /** The chequebooks added by hand, which the brand wallet deposits into by contract, with their on-chain totals. */
+  addedChequebooks: FundingAddedChequebook[];
 }
 
 /** `POST /api/funding/pins`: confirm the current addresses of these nodes, behind the operator's password. */
