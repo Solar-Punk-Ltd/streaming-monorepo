@@ -40,7 +40,7 @@ export interface HistoryTarget {
   name: string | null;
   address: string | null;
   /** What the address is, as a copy of it is called: null with no address. */
-  addressLabel: 'Batch id' | 'Wallet address' | null;
+  addressLabel: 'Batch id' | 'Wallet address' | 'Chequebook address' | null;
   note: string | null;
 }
 
@@ -50,10 +50,23 @@ export function historyTarget(line: FundingHistoryLine): HistoryTarget {
       ? line.detail.stamps.length
       : 0;
   const wallet = line.kind === 'wallet_send' ? line.detail.toAddress : null;
+  // A chequebook added or paid into by contract is named by its address.
+  const chequebook =
+    line.kind === 'contract_deposit'
+      ? line.detail.toAddress
+      : (line.kind === 'added_add' || line.kind === 'added_remove') && line.detail.added === 'chequebook'
+        ? line.detail.id
+        : null;
   return {
     name: line.node?.label ?? line.stamp?.label ?? null,
-    address: line.stamp?.batchId ?? wallet,
-    addressLabel: line.stamp ? 'Batch id' : wallet !== null ? 'Wallet address' : null,
+    address: line.stamp?.batchId ?? wallet ?? chequebook,
+    addressLabel: line.stamp
+      ? 'Batch id'
+      : wallet !== null
+        ? 'Wallet address'
+        : chequebook !== null
+          ? 'Chequebook address'
+          : null,
     note: stamps === 0 ? null : stamps === 1 ? '1 stamp' : `${stamps} stamps`,
   };
 }

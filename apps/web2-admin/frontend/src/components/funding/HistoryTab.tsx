@@ -317,6 +317,43 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           </Fact>
         </Stack>
       );
+    case 'contract_approve':
+    case 'contract_topup':
+    case 'contract_deposit':
+      return (
+        <Stack spacing={0.5}>
+          <Fact label="Paid by">The brand wallet, by contract</Fact>
+          <Fact label={line.kind === 'contract_deposit' ? 'Chequebook' : 'Contract'}>
+            <CopyOnClick
+              value={line.detail.toAddress}
+              label={line.kind === 'contract_deposit' ? 'Chequebook address' : 'Contract address'}
+              whole
+            />
+          </Fact>
+          {line.detail.amountPerChunkPlur === null ? null : (
+            <Fact label="Amount per chunk">{line.detail.amountPerChunkPlur} PLUR</Fact>
+          )}
+          <Fact label="State">{ITEM_STATE_NAMES[line.detail.state]}</Fact>
+          <Fact label="Block">{line.detail.blockNumber ?? '—'}</Fact>
+          <Fact label="Part of operation">
+            <Hex value={line.detail.bulkId} />
+          </Fact>
+        </Stack>
+      );
+    case 'added_add':
+    case 'added_remove':
+      return (
+        <Stack spacing={0.5}>
+          <Fact label={line.detail.added === 'batch' ? 'Batch' : 'Chequebook'}>
+            <CopyOnClick
+              value={line.detail.id}
+              label={line.detail.added === 'batch' ? 'Batch id' : 'Chequebook address'}
+              whole
+            />
+          </Fact>
+          <Fact label="On chain">Nothing changed</Fact>
+        </Stack>
+      );
     case 'auto_topup_settings':
       return <SettingsDetail detail={line.detail} />;
     case 'auto_topup_mark':
