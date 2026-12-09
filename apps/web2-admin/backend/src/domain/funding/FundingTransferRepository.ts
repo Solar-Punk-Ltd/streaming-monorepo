@@ -1,3 +1,4 @@
+import type { FundingContractCallKind } from '@streaming-monorepo/contracts';
 import type { FundingItemState, FundingTransferKind } from '@streaming-monorepo/web2-admin-common';
 import { Pool, PoolClient } from 'pg';
 
@@ -67,15 +68,31 @@ export function isAsked(row: Pick<FundingTransferRow, 'state' | 'watched'>): boo
 }
 
 /** One row of `funding_transfers`, migration 016. */
+/**
+ * What a row of the brand wallet's journal is: a transfer to a node's wallet (`xdai`, `xbzz`), or one of its own
+ * contract calls (migration 043): an approval for the postage contract, a top-up of an added batch, or a deposit into an
+ * added chequebook or a stage gateway's.
+ */
+export type FundingSendKind = FundingTransferKind | FundingContractCallKind;
+
+/** Whether a row is one of the brand wallet's contract calls rather than a transfer to a node's wallet. */
+export function isContractCallRow(row: Pick<FundingTransferRow, 'kind'>): boolean {
+  return row.kind !== 'xdai' && row.kind !== 'xbzz';
+}
+
 export interface FundingTransferRow {
   requestId: string;
   bulkId: string;
   nodeId: string;
   nodeLabel: string;
   toAddress: string;
-  kind: FundingTransferKind;
+  kind: FundingSendKind;
   /** Base units, as a decimal string. */
   amount: string;
+  /** The batch of an approval or a top-up, `0x` and 64 hex digits in lower case; null for every other row. */
+  batchId?: string | null;
+  /** The amount per chunk of an approval or a top-up, PLUR as a decimal string; null for every other row. */
+  amountPerChunkPlur?: string | null;
   nonce: number;
   /** The signed transaction. Kept for a relay again, byte for byte; never answered, logged or audited. */
   rawTransaction: string;
@@ -156,8 +173,10 @@ interface Row {
   node_id: string;
   node_label: string;
   to_address: string;
-  kind: FundingTransferKind;
+  kind: FundingSendKind;
   amount: string;
+  batch_id: string | null;
+  amount_per_chunk_plur: string | null;
   nonce: number;
   raw_transaction: string;
   tx_hash: string;
@@ -174,7 +193,7 @@ interface Row {
 }
 
 const COLUMNS = `request_id::text AS request_id, bulk_id::text AS bulk_id, node_id, node_label, to_address, kind,
-  amount::text AS amount, nonce, raw_transaction, tx_hash, state, error, block_number,
+  amount::text AS amount, batch_id, amount_per_chunk_plur::text AS amount_per_chunk_plur, nonce, raw_transaction, tx_hash, state, error, block_number,
   watched, relayed_at, requested_by_user_id::text AS requested_by_user_id, requested_by, requested_by_kind,
   created_at, updated_at`;
 
@@ -205,6 +224,8 @@ function rowOf(row: Row): FundingTransferRow {
     toAddress: row.to_address,
     kind: row.kind,
     amount: row.amount,
+    batchId: row.batch_id,
+    amountPerChunkPlur: row.amount_per_chunk_plur,
     nonce: Number(row.nonce),
     rawTransaction: row.raw_transaction,
     txHash: row.tx_hash,
@@ -317,8 +338,8 @@ export class FundingTransferRepository implements FundingTransferStore {
         await client.query(
           `INSERT INTO funding_transfers
              (request_id, bulk_id, node_id, node_label, to_address, kind, amount, nonce, raw_transaction, tx_hash,
-              state, requested_by_user_id, requested_by, requested_by_kind)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::numeric, $8, $9, $10, 'queued', $11, $12, $13)`,
+              state, requested_by_user_id, requested_by, requested_by_kind, batch_id, amount_per_chunk_plur)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::numeric, $8, $9, $10, 'queued', $11, $12, $13, $14, $15::numeric)`,
           [
             item.requestId,
             item.bulkId,
@@ -333,6 +354,8 @@ export class FundingTransferRepository implements FundingTransferStore {
             item.requestedByUserId,
             item.requestedBy,
             item.requestedByKind,
+            item.batchId ?? null,
+            item.amountPerChunkPlur ?? null,
           ],
         );
       }

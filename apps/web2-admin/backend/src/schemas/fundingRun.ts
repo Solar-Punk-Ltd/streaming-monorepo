@@ -269,6 +269,7 @@ export const fundingRunOperationSchema = object({
       const problems = problemsOf(OPERATION_SCHEMAS[chosen as FundingRunKind], value, 'request', false);
       return problems.length === 0 ? true : this.createError({ message: problems.join('; ') });
     }),
+  password: string().typeError('password is a string').max(PASSWORD_MAX_LENGTH),
 }).noUnknown(true);
 
 /** `POST /api/funding/runs/:id/actions`: `FundingRunActionRequest`. */

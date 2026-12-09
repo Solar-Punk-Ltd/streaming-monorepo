@@ -25,6 +25,7 @@ import type {
   FundingStampOperationRequest,
   FundingStampOperationStatus,
   FundingTransferAnswer,
+  FundingRelayRequest,
   FundingTransferRequest,
   FundingTransferState,
   FundingTransferStatus,
@@ -425,7 +426,13 @@ export class FakeFundingManager implements FundingManager, FundingStampManager, 
     return this.accountAnswer(address);
   }
 
-  async relay(transfer: FundingTransferRequest): Promise<FundingTransferAnswer> {
+  /** Every contract call of the brand wallet relayed to it, in order, as it came. */
+  readonly contractCalls: FundingRelayRequest[] = [];
+
+  async relay(request: FundingRelayRequest): Promise<FundingTransferAnswer> {
+    if (request.kind !== 'xdai' && request.kind !== 'xbzz') this.contractCalls.push({ ...request });
+    // The transfer fields every existing test reads; a contract call carries its own.
+    const transfer = request as FundingTransferRequest;
     const call = this.calls.relay;
     this.calls.relay += 1;
     this.onRelay?.(transfer);

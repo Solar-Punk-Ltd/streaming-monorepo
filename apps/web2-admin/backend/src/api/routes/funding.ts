@@ -1,24 +1,26 @@
 import { UUID_PATTERN } from '@streaming-monorepo/contracts';
-import type {
-  BatchPurchase,
-  BatchPurchaseRequest,
-  BatchPurchaseRestartRequest,
-  BatchPurchaseSkipRequest,
-  BatchPurchasesResponse,
-  FundingBulkAnswer,
-  FundingChequebookBulkAnswer,
-  FundingChequebookOperationsAnswer,
-  FundingPinsAnswer,
-  FundingStampBulkAnswer,
-  FundingStampOperationsAnswer,
-  FundingTransfersAnswer,
-  FundingView,
+import {
+  operationNeedsPassword,
+  type BatchPurchase,
+  type BatchPurchaseRequest,
+  type BatchPurchaseRestartRequest,
+  type BatchPurchaseSkipRequest,
+  type BatchPurchasesResponse,
+  type FundingBulkAnswer,
+  type FundingChequebookBulkAnswer,
+  type FundingChequebookOperationsAnswer,
+  type FundingPinsAnswer,
+  type FundingStampBulkAnswer,
+  type FundingStampOperationsAnswer,
+  type FundingTransfersAnswer,
+  type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
 import { clientIpOf } from '@streaming-monorepo/web-auth';
 import { Request, RequestHandler, Response, Router } from 'express';
 import { object, string } from 'yup';
 
 import type { AuthService } from '../../domain/auth/AuthService.js';
+import { RequestShapeError } from '../../domain/errors/index.js';
 import type { FundingService } from '../../domain/funding/FundingService.js';
 import {
   batchPurchaseSchema,
@@ -140,10 +142,9 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
     validateBody(fundingStampOperationsSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const body = req.body as FundingStampOperationsBody;
-      const response: FundingStampOperationsAnswer = await fundingService.stampOperations(
-        actorOf(req),
-        stampOperationItemsOf(body),
-      );
+      const items = stampOperationItemsOf(body);
+      refuseContractRoute(operationNeedsPassword({ kind: 'stamps', request: { items } }));
+      const response: FundingStampOperationsAnswer = await fundingService.stampOperations(actorOf(req), items);
       res.status(202).json(response);
     }),
   );
@@ -165,9 +166,11 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
     validateBody(fundingChequebookOperationsSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const body = req.body as FundingChequebookOperationsBody;
+      const request = chequebookOperationsOf(body);
+      refuseContractRoute(operationNeedsPassword({ kind: 'chequebooks', request }));
       const response: FundingChequebookOperationsAnswer = await fundingService.chequebookOperations(
         actorOf(req),
-        chequebookOperationsOf(body),
+        request,
       );
       res.status(202).json(response);
     }),
@@ -276,3 +279,15 @@ const purchaseSkipSchema = object({
 const purchaseRestartSchema = object({
   stageId: string().strict().required('stageId is required').matches(UUID_PATTERN, 'stageId must be a UUID'),
 });
+
+/**
+ * Refuses an item the brand wallet pays for by contract outside a funding run: such an item is asked for through a run's
+ * operation, which checks the acting user's password first.
+ */
+function refuseContractRoute(holdsOne: boolean): void {
+  if (holdsOne) {
+    throw new RequestShapeError([
+      'An added batch, an added chequebook or a gateway chequebook is paid for by the brand wallet: ask for it through the funding wizard, which asks for your password.',
+    ]);
+  }
+}

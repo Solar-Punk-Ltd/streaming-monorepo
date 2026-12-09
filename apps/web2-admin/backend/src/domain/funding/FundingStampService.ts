@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type {
+  FundingAddedBatch,
   FundingArchiveBatch,
   FundingBatch,
   FundingErrorCode,
@@ -10,6 +11,10 @@ import type {
   FundingStampOperationStatus,
 } from '@streaming-monorepo/contracts';
 import {
+  addedAsNode,
+  addedBatchAsBatch,
+  addedFundingId,
+  type FundingRoute,
   type FundingStampBulkAnswer,
   type FundingStampItem,
   type FundingStampOperationsAnswer,
@@ -17,6 +22,7 @@ import {
   type OperableBatch,
   operableBatch,
   type StampOperationItemRequest,
+  stampRouteOf,
   stampDiluteQuote,
   stampTopUpQuote,
   XBZZ_DECIMALS,
@@ -139,6 +145,11 @@ export function waitsOnItsNode(row: FundingStampRow, rows: readonly FundingStamp
  */
 export interface StampTarget {
   item: StampOperationItemRequest;
+  /**
+   * How it is paid for: `node`, by the node that holds the batch, from its wallet; `contract`, for an added batch, by
+   * the brand wallet itself, whose balance the request checks at its relay.
+   */
+  route: FundingRoute;
   node: FundingNode;
   batch: OperableBatch;
   newDepth: number | null;
@@ -228,8 +239,10 @@ export function stampTargetsOf(
     ...(inventory.catalogue ? [inventory.catalogue] : []),
   ];
   const archived = inventory.archiveBatches ?? [];
+  const added = inventory.addedBatches ?? [];
   const postage = inventory.chain.postage ?? null;
   return items.map((item) => {
+    if (stampRouteOf(item.nodeId) === 'contract') return addedTargetOf(item, added, postage);
     const named = entries.filter((node) => node.nodeId === item.nodeId);
     const held = archived.find((archive) => archive.nodeId === item.nodeId && archive.batchId === item.batchId);
     const [first] = named;
@@ -279,6 +292,7 @@ export function stampTargetsOf(
       const quote = stampTopUpQuote(item.days, batch.depth, batch.ttlSeconds, postage);
       return {
         item,
+        route: 'node',
         node,
         batch,
         newDepth: null,
@@ -294,8 +308,62 @@ export function stampTargetsOf(
         `The ${which} cannot be diluted ${plural(item.steps, 'step')}: ${quote.problem} Nothing was sent.`,
       );
     }
-    return { item, node, batch, newDepth: quote.newDepth, amountPerChunkPlur: null, costPlur: null };
+    return { item, route: 'node', node, batch, newDepth: quote.newDepth, amountPerChunkPlur: null, costPlur: null };
   });
+}
+
+/**
+ * An item that names an added batch, by its `added:` id, checked against the inventory's `addedBatches` as the
+ * postage contract was read now: listed, read whole, held with time left, at the depth the page showed, and a top-up,
+ * since an added batch takes no dilution. It is priced as any top-up is, at the price of now and never above the
+ * page's. Its node is the batch itself ({@link addedAsNode}): the brand wallet pays for it.
+ */
+function addedTargetOf(
+  item: StampOperationItemRequest,
+  added: readonly FundingAddedBatch[],
+  postage: FundingInventory['chain']['postage'],
+): StampTarget {
+  const listed = added.find((each) => addedFundingId(each.batchId) === item.nodeId && each.batchId === item.batchId);
+  if (!listed) {
+    throw new FundingRefusedError(
+      'batch',
+      `Batch ${shortBatch(item.batchId)} is not on the list of added batches, so nothing was sent.`,
+    );
+  }
+  const which = `added batch ${listed.label} (${shortBatch(listed.batchId)})`;
+  const batch = addedBatchAsBatch(listed);
+  if (!operableBatch(batch)) throw new FundingRefusedError('batch', inoperable(batch, which));
+  if (item.kind !== 'topup') {
+    throw new FundingRefusedError('batch', `The ${which} takes top-ups only, never a dilution. Nothing was sent.`);
+  }
+  if (batch.depth !== item.expectedDepth) {
+    throw new FundingRefusedError(
+      'batch',
+      `The ${which} is at depth ${batch.depth} now, not the ${item.expectedDepth} the page showed: read the page again. Nothing was sent.`,
+    );
+  }
+  if (!postage) {
+    throw new FundingRefusedError(
+      'price',
+      'The manager could not read the price of postage from any node, so no top-up can be priced. Nothing was sent.',
+    );
+  }
+  if (BigInt(postage.pricePerChunkPerBlockPlur) > BigInt(item.pricePerChunkPerBlockPlur)) {
+    throw new FundingRefusedError(
+      'price',
+      'The price of postage has risen since the page read it. Read the page again. Nothing was sent.',
+    );
+  }
+  const quote = stampTopUpQuote(item.days, batch.depth, batch.ttlSeconds, postage);
+  return {
+    item,
+    route: 'contract',
+    node: addedAsNode(listed),
+    batch,
+    newDepth: null,
+    amountPerChunkPlur: quote.amountPerChunkPlur,
+    costPlur: quote.costPlur,
+  };
 }
 
 /**
@@ -312,7 +380,9 @@ export function checkStampFunds(targets: readonly StampTarget[]): void {
     costPlur: bigint;
   }
   const wallets = new Map<string, Wallet>();
-  for (const { node, costPlur } of targets) {
+  for (const { node, costPlur, route } of targets) {
+    // The brand wallet pays for an added batch, and its balance is checked when the calls are signed.
+    if (route === 'contract') continue;
     if (node.walletAddress === null || node.xdaiWei === null || node.xbzzPlur === null) {
       throw new FundingRefusedError(
         'node',

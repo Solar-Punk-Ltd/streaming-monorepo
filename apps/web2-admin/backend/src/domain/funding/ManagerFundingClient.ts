@@ -39,7 +39,7 @@ import {
   type FundingTransferAnswer,
   fundingTransferAnswerSchema,
   fundingTransferPath,
-  type FundingTransferRequest,
+  type FundingRelayRequest,
   type FundingTransferStatus,
   fundingTransferStatusSchema,
 } from '@streaming-monorepo/contracts';
@@ -270,20 +270,50 @@ export class ManagerFundingClient {
   }
 
   /**
-   * `POST /api/admin-funding/transfers`: one signed transfer, which the manager checks, journals and sends. Only the
-   * contract's fields go. The same request id sent again answers the transfer's state and never sends it twice, so a
-   * relay that ended in `unreachable` or `timeout` is made again as it was.
+   * `POST /api/admin-funding/transfers`: one signed transfer, or one of the brand wallet's contract calls, which the
+   * manager checks, journals and sends. Only the contract's fields of its kind go. The same request id sent again
+   * answers its state and never sends it twice, so a relay that ended in `unreachable` or `timeout` is made again as it
+   * was.
    */
-  async relay(transfer: FundingTransferRequest): Promise<FundingTransferAnswer> {
-    const { requestId, nodeId, kind, to, amount, rawTransaction } = transfer;
-    return this.#call('POST', FUNDING_TRANSFERS_PATH, fundingTransferAnswerSchema, {
-      requestId,
-      nodeId,
-      kind,
-      to,
-      amount,
-      rawTransaction,
-    });
+  async relay(request: FundingRelayRequest): Promise<FundingTransferAnswer> {
+    const { requestId, rawTransaction } = request;
+    let body: FundingRelayRequest;
+    switch (request.kind) {
+      case 'xdai':
+      case 'xbzz':
+        body = {
+          requestId,
+          nodeId: request.nodeId,
+          kind: request.kind,
+          to: request.to,
+          amount: request.amount,
+          rawTransaction,
+        };
+        break;
+      case 'postage_approve':
+        body = {
+          requestId,
+          kind: request.kind,
+          batchId: request.batchId,
+          amountPerChunkPlur: request.amountPerChunkPlur,
+          amount: request.amount,
+          rawTransaction,
+        };
+        break;
+      case 'postage_topup':
+        body = {
+          requestId,
+          kind: request.kind,
+          batchId: request.batchId,
+          amountPerChunkPlur: request.amountPerChunkPlur,
+          rawTransaction,
+        };
+        break;
+      case 'chequebook_deposit':
+        body = { requestId, kind: request.kind, to: request.to, amount: request.amount, rawTransaction };
+        break;
+    }
+    return this.#call('POST', FUNDING_TRANSFERS_PATH, fundingTransferAnswerSchema, body);
   }
 
   /**
