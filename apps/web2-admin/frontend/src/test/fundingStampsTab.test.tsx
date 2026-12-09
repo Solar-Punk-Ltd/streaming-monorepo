@@ -132,6 +132,7 @@ describe('the batches', () => {
       'Archive stamps',
       'Main stage',
       'Second stage',
+      'Added batches',
     ]);
     expect(screen.getByText(/^Batches as the manager read them/)).toBeInTheDocument();
 

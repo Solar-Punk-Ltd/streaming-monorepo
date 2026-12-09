@@ -22,6 +22,7 @@ import {
 } from '@mui/material';
 import {
   fundingRunTransfers,
+  operationNeedsPassword,
   type FundingRun,
   type FundingRunActionRequest,
   type FundingRunNeedRequest,
@@ -342,7 +343,9 @@ function RunSendDialog({
  * - Send follows the run's latest send, and Arrival the nodes until they hold their targets; once that is slow, Send
  *   what is still missing sends the difference.
  * - Run draws the operation's confirm step at the price read afresh, then its progress (`RunOperation`). A node short
- *   again there fixes the run's needs afresh, and the run is back at What's needed.
+ *   again there fixes the run's needs afresh, and the run is back at What's needed. An operation the brand wallet pays
+ *   for by contract, a top-up of an added batch or a deposit into an added chequebook or a gateway's, asks for the
+ *   password of the user who presses Run first.
  * - Done shows the results, and whether the run is done or failed.
  *
  * While the run works on its own, the step under way is a spinner and a line says what is happening. Cancel run, End
@@ -355,6 +358,8 @@ export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): React
   const [acting, setActing] = useState<FundingRunActionRequest['action'] | null>(null);
   const [asking, setAsking] = useState<FundingRunActionRequest['action'] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The operation waiting for the password, with how its caller learns the outcome.
+  const [locked, setLocked] = useState<LockedOperation | null>(null);
 
   const labels = useMemo(() => new Map(run.needs.map((need) => [need.nodeId, need.nodeLabel])), [run.needs]);
   const needs = useMemo<FundingRunNeedRequest[]>(
@@ -379,7 +384,13 @@ export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): React
     },
     [fixNeeds, runId],
   );
-  const askFor = useCallback((operation: FundingRunOperationRequest) => ask(runId, operation), [ask, runId]);
+  const askFor = useCallback(
+    (operation: FundingRunOperationRequest): Promise<void> =>
+      operationNeedsPassword(operation)
+        ? new Promise((resolve, reject) => setLocked({ operation, resolve, reject }))
+        : ask(runId, operation),
+    [ask, runId],
+  );
 
   const take = async (action: FundingRunActionRequest['action']) => {
     setActing(action);
@@ -524,6 +535,78 @@ export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): React
       ) : null}
 
       {sending ? <RunSendDialog runId={runId} needs={sending} labels={labels} onDone={() => setSending(null)} /> : null}
+      {locked ? (
+        <RunOperationPasswordDialog
+          locked={locked}
+          ask={(password) => ask(runId, { ...locked.operation, password })}
+          onDone={() => setLocked(null)}
+        />
+      ) : null}
     </ModalDialog>
+  );
+}
+
+/** Said when the password of an operation the brand wallet pays for is not given. */
+export const PASSWORD_NOT_GIVEN = 'Nothing was asked for: the operation waits for your password.';
+
+/** An operation held for the password: the request, and the outcome its caller waits on. */
+interface LockedOperation {
+  operation: FundingRunOperationRequest;
+  resolve: () => void;
+  reject: (reason: unknown) => void;
+}
+
+/**
+ * The password an operation the brand wallet pays for asks for at Run, before it is asked for. A wrong password empties
+ * the field for another try; any other refusal goes back to the confirm step, which says it; closing the dialog asks
+ * for nothing.
+ */
+function RunOperationPasswordDialog({
+  locked,
+  ask,
+  onDone,
+}: {
+  locked: LockedOperation;
+  ask: (password: string) => Promise<void>;
+  onDone: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const confirm = async (password: string): Promise<'wrong-password' | void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await ask(password);
+      locked.resolve();
+      onDone();
+    } catch (e: unknown) {
+      setBusy(false);
+      if (e instanceof ApiError && e.code === 'invalid_credentials') {
+        setError(errorMessage(e, 'The password is not right.'));
+        return 'wrong-password';
+      }
+      locked.reject(e);
+      onDone();
+    }
+    return undefined;
+  };
+
+  return (
+    <PasswordDialog
+      title="The brand wallet pays for this"
+      confirmText="Run"
+      busy={busy}
+      error={error}
+      onConfirm={confirm}
+      onCancel={() => {
+        locked.reject(new Error(PASSWORD_NOT_GIVEN));
+        onDone();
+      }}
+    >
+      <Typography variant="body2">
+        It tops up an added batch or deposits into an added or a gateway chequebook by contract, from the brand wallet.
+      </Typography>
+    </PasswordDialog>
   );
 }

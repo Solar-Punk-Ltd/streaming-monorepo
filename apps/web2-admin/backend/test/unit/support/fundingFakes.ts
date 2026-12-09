@@ -25,6 +25,8 @@ import type {
   FundingStampOperationRequest,
   FundingStampOperationStatus,
   FundingTransferAnswer,
+  FundingAddedBatch,
+  FundingAddedChequebook,
   FundingRelayRequest,
   FundingTransferRequest,
   FundingTransferState,
@@ -424,6 +426,45 @@ export class FakeFundingManager implements FundingManager, FundingStampManager, 
     await Promise.resolve();
     if (this.accountError) throw this.accountError;
     return this.accountAnswer(address);
+  }
+
+  /** The list of added items the manager keeps: each add and removal it was asked for, in order. */
+  readonly addedCalls: string[] = [];
+  /** When set, every add is refused with it. */
+  addedError: Error | null = null;
+
+  async addBatch(batchId: string, label: string, requestedBy: string): Promise<FundingAddedBatch> {
+    this.addedCalls.push(`add batch ${batchId} ${label} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return {
+      batchId,
+      label,
+      owner: null,
+      depth: 20,
+      immutable: false,
+      ttlSeconds: 864_000,
+      state: 'active',
+      readError: null,
+      addedAt: '2026-12-09T10:00:00.000Z',
+    };
+  }
+
+  async removeBatch(batchId: string, requestedBy: string): Promise<void> {
+    this.addedCalls.push(`remove batch ${batchId} by ${requestedBy}`);
+    await Promise.resolve();
+  }
+
+  async addChequebook(address: string, label: string, requestedBy: string): Promise<FundingAddedChequebook> {
+    this.addedCalls.push(`add chequebook ${address} ${label} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return { address, label, totalPlur: '0', readError: null, addedAt: '2026-12-09T10:00:00.000Z' };
+  }
+
+  async removeChequebook(address: string, requestedBy: string): Promise<void> {
+    this.addedCalls.push(`remove chequebook ${address} by ${requestedBy}`);
+    await Promise.resolve();
   }
 
   /** Every contract call of the brand wallet relayed to it, in order, as it came. */

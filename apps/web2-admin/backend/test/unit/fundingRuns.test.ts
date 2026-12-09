@@ -76,6 +76,8 @@ function fundingView(): FundingView {
     openBulkId: null,
     openStampBulkId: null,
     openChequebookBulkId: null,
+    addedBatches: [],
+    addedChequebooks: [],
   };
 }
 
@@ -226,6 +228,94 @@ describe('starting a run', () => {
     });
 
     assert.deepEqual(run.holds, [{ kind: 'batch', key: ARCHIVE_BATCH }]);
+  });
+});
+
+describe('a run for what the brand wallet pays for by contract', () => {
+  const ADDED = `0x${'e4'.repeat(32)}`;
+  const ADDED_CHEQUEBOOK = '0x2222222222222222222222222222222222222222';
+  const addedView = (): FundingView => ({
+    ...fundingView(),
+    addedBatches: [
+      {
+        batchId: ADDED,
+        label: 'Partner batch',
+        owner: null,
+        depth: 20,
+        immutable: false,
+        ttlSeconds: 864_000,
+        state: 'active',
+        readError: null,
+        addedAt: '2026-12-09T10:00:00.000Z',
+      },
+    ],
+    addedChequebooks: [
+      {
+        address: ADDED_CHEQUEBOOK,
+        label: 'Partner chequebook',
+        totalPlur: '0',
+        readError: null,
+        addedAt: '2026-12-09T10:00:00.000Z',
+      },
+    ],
+  });
+
+  it('starts at Run with nothing to fund, holding the added batch or chequebook', async () => {
+    readings.viewAnswer = addedView();
+    const stamps = await service.start(TEST_OPERATOR, {
+      choice: { kind: 'stamps', operation: 'topup', days: 10, batches: [{ nodeId: `added:${ADDED}`, batchId: ADDED }] },
+      title: 'Top up 1 batch',
+      needs: [],
+    });
+    assert.equal(stamps.step, 'confirm');
+    assert.deepEqual(stamps.holds, [{ kind: 'batch', key: ADDED }]);
+
+    const chequebooks = await service.start(TEST_OPERATOR, {
+      choice: { kind: 'chequebooks', targetPlur: '1', nodeIds: [`added:${ADDED_CHEQUEBOOK}`] },
+      title: 'Bring 1 chequebook to 1 xBZZ',
+      needs: [],
+    });
+    assert.equal(chequebooks.step, 'confirm');
+  });
+
+  it('refuses an added batch or chequebook not on the list, and a dilution of an added batch', async () => {
+    readings.viewAnswer = addedView();
+    const other = `0x${'f5'.repeat(32)}`;
+    await assert.rejects(
+      service.start(TEST_OPERATOR, {
+        choice: {
+          kind: 'stamps',
+          operation: 'topup',
+          days: 10,
+          batches: [{ nodeId: `added:${other}`, batchId: other }],
+        },
+        title: 'Top up 1 batch',
+        needs: [],
+      }),
+      refusedWith('unknown'),
+    );
+    await assert.rejects(
+      service.start(TEST_OPERATOR, {
+        choice: {
+          kind: 'stamps',
+          operation: 'dilute',
+          steps: 1,
+          batches: [{ nodeId: `added:${ADDED}`, batchId: ADDED }],
+        },
+        title: 'Dilute 1 batch',
+        needs: [],
+      }),
+      refusedWith('unknown'),
+    );
+    await assert.rejects(
+      service.start(TEST_OPERATOR, {
+        choice: { kind: 'chequebooks', targetPlur: '1', nodeIds: ['added:0x3333333333333333333333333333333333333333'] },
+        title: 'Bring 1 chequebook to 1 xBZZ',
+        needs: [],
+      }),
+      refusedWith('unknown'),
+    );
+    assert.equal(store.runs.size, 0);
   });
 });
 

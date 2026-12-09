@@ -69,6 +69,9 @@ const fundingService: FundingRoutesDeps['fundingService'] = {
   restartBatchPurchase: notReached,
   skipBatchPurchase: notReached,
   checkBatchPurchase: notReached,
+  addBatch: notReached,
+  addChequebook: notReached,
+  removeAdded: notReached,
 };
 
 const autoTopUp: AutoTopUpRoutesDeps['autoTopUp'] = {

@@ -19,12 +19,14 @@ import {
 import {
   BATCH_PURCHASE_MOVE_OFF,
   batchPurchaseHoldsNode,
+  isAddedFundingId,
   operableBatch,
   STAMP_EXPIRY_WARNING_SECONDS,
   XBZZ_DECIMALS,
   type AdminFundingNode,
   type ArchiveStamp,
   type BatchPurchase,
+  type FundingAddedBatch,
   type FundingBatch,
   type FundingStampOperationKind,
 } from '@streaming-monorepo/web2-admin-common';
@@ -38,6 +40,7 @@ import { BatchPurchaseLines } from './BatchPurchaseLines';
 import { NO_BATCH_SET, PURCHASE_TO_CHECK, PURCHASE_UNDER_WAY, purchaseOpen, type BuyOffer } from './batchPurchases';
 import { NodeCard } from './NodeTable';
 import {
+  ADDED_PAYER_TEXT,
   tickableBatches,
   whyNoTickBox,
   type BatchGroup,
@@ -241,7 +244,17 @@ function AfterCells({
         )}
       </TableCell>
       <TableCell align="right">{line?.costPlur ? <Xbzz value={line.costPlur} /> : <Dash />}</TableCell>
-      <TableCell align="right">{line ? <WalletAfter ledger={check?.ledgerOf.get(node.nodeId)} /> : <Dash />}</TableCell>
+      <TableCell align="right">
+        {!line ? (
+          <Dash />
+        ) : isAddedFundingId(node.nodeId) ? (
+          <Typography variant="body2" noWrap sx={{ color: 'text.secondary' }}>
+            Brand wallet
+          </Typography>
+        ) : (
+          <WalletAfter ledger={check?.ledgerOf.get(node.nodeId)} />
+        )}
+      </TableCell>
     </>
   );
 }
@@ -358,6 +371,38 @@ function RemoveAction({ name, onRemove }: { name: string; onRemove: () => void }
 }
 
 /**
+ * Under an added batch's id, in place of a node's card: its label, who pays for it, and the trash button that takes it
+ * off the list, behind the password.
+ */
+function AddedLines({
+  added,
+  onRemove,
+}: {
+  added: FundingAddedBatch;
+  onRemove: ((added: FundingAddedBatch) => void) | null;
+}) {
+  return (
+    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
+      <Stack spacing={0.25} sx={{ minWidth: 0 }}>
+        <Typography variant="body2" noWrap>
+          {added.label}
+        </Typography>
+        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+          {ADDED_PAYER_TEXT}
+        </Typography>
+      </Stack>
+      {onRemove ? (
+        <Tooltip title="Remove from the list">
+          <IconButton size="small" aria-label={`Remove the added batch ${added.label}`} onClick={() => onRemove(added)}>
+            <DeleteIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      ) : null}
+    </Stack>
+  );
+}
+
+/**
  * The cell after the readings of a row with no tick box: why, and Buy new or why there is none. `remove`, the trash
  * button of an archive stamp that has run out, stands at the cell's end, in line with why.
  */
@@ -466,6 +511,7 @@ function BatchRowView({
   buy,
   auto,
   onRemove,
+  onRemoveAdded,
 }: {
   row: BatchRow;
   group: BatchGroup;
@@ -480,6 +526,8 @@ function BatchRowView({
   auto: AutoControls | null;
   /** Asks for the removal of an archive stamp that has run out; null, no row offers it. */
   onRemove: ((stamp: ArchiveStamp) => void) | null;
+  /** Asks for an added batch's removal from the list; null, no row offers it. */
+  onRemoveAdded: ((added: FundingAddedBatch) => void) | null;
 }) {
   const { node, batch } = row;
   const why = whyNoTickBox(row, operation);
@@ -503,7 +551,9 @@ function BatchRowView({
                 input: {
                   'aria-label': row.archive
                     ? `${verb} the archive stamp ${row.archive.label ?? shortHex(batch.batchId)}`
-                    : `${verb} the batch of ${node.label}`,
+                    : row.added
+                      ? `${verb} the added batch ${row.added.label}`
+                      : `${verb} the batch of ${node.label}`,
                 },
               }}
             />
@@ -519,6 +569,8 @@ function BatchRowView({
                 operable={operableBatch(batch) && !row.formerCatalogue}
                 warningDays={warningDays}
               />
+            ) : row.added ? (
+              <AddedLines added={row.added} onRemove={onRemoveAdded} />
             ) : (
               <NodeCard node={node} group={group.nodes} />
             )}
@@ -571,17 +623,20 @@ const NO_ROWS: Readonly<Record<BatchGroup['kind'], string>> = {
   catalogue: 'The manager reports no catalogue batch.',
   archive: NO_ARCHIVE_STAMPS,
   stage: 'The manager reports no batch for this stage.',
+  added: 'No batch added yet.',
 };
 
 function groupTickLabel(group: BatchGroup, verb: string): string {
   if (group.kind === 'catalogue') return `${verb} the catalogue batch`;
   if (group.kind === 'archive') return `${verb} every archive stamp`;
+  if (group.kind === 'added') return `${verb} every added batch`;
   return `${verb} every batch of ${group.title}`;
 }
 
 function tableLabel(group: BatchGroup): string {
   if (group.kind === 'catalogue') return 'Catalogue batch';
   if (group.kind === 'archive') return 'Archive stamps';
+  if (group.kind === 'added') return 'Added batches';
   return `Batches of ${group.title}`;
 }
 
@@ -603,6 +658,10 @@ function tableLabel(group: BatchGroup): string {
  *
  * With `onRemove`, the row of an archive stamp that has run out has a trash button at the end of why it has no tick
  * box, which asks for the stamp's removal from the manager's list.
+ *
+ * The added batches' group lists each batch with its label and who pays for it, the brand wallet, in place of a node's
+ * card, and no fill, which only the node that writes with it knows; with `onRemoveAdded`, each has a trash button that
+ * asks for its removal from the list.
  */
 export function BatchTable({
   group,
@@ -616,6 +675,7 @@ export function BatchTable({
   buy = null,
   auto = null,
   onRemove = null,
+  onRemoveAdded = null,
 }: {
   group: BatchGroup;
   operation: FundingStampOperationKind;
@@ -633,6 +693,8 @@ export function BatchTable({
   auto?: AutoControls | null;
   /** Asks for the removal of an archive stamp that has run out; left out, no row offers it. */
   onRemove?: ((stamp: ArchiveStamp) => void) | null;
+  /** Asks for an added batch's removal from the list; left out, no row offers it. */
+  onRemoveAdded?: ((added: FundingAddedBatch) => void) | null;
 }) {
   const verb = operation === 'topup' ? 'Top up' : 'Dilute';
   return (
@@ -676,6 +738,7 @@ export function BatchTable({
                   buy={row.archive ? null : buy}
                   auto={auto}
                   onRemove={onRemove}
+                  onRemoveAdded={onRemoveAdded}
                 />
               ))}
               {group.missing.map((node) => (

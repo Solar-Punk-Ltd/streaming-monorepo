@@ -28,6 +28,11 @@ import {
   type FundingChequebookOperationsBody,
   type FundingPinsBody,
   type FundingStampOperationsBody,
+  fundingAddedBatchParamSchema,
+  fundingAddedBatchSchema,
+  fundingAddedChequebookParamSchema,
+  fundingAddedChequebookSchema,
+  fundingAddedRemovalSchema,
   fundingBulkQuerySchema,
   fundingChequebookOperationsSchema,
   fundingPinsSchema,
@@ -57,6 +62,9 @@ export interface FundingRoutesDeps {
     | 'restartBatchPurchase'
     | 'skipBatchPurchase'
     | 'checkBatchPurchase'
+    | 'addBatch'
+    | 'addChequebook'
+    | 'removeAdded'
   >;
   /** The password check a pin and a send ask for, the password change's own. */
   authService: Pick<AuthService, 'confirmPassword'>;
@@ -70,6 +78,10 @@ export interface FundingRoutesDeps {
  * - `GET /` answers `FundingView`.
  * - `POST /pins` takes `FundingPinsRequest` and answers `FundingPinsAnswer`.
  * - `POST /transfers` takes `FundingTransfersRequest` and answers `FundingTransfersAnswer` with 202.
+ * - `POST /added-batches` takes `FundingAddedBatchRequest` and answers the `FundingAddedBatch` with 201;
+ *   `DELETE /added-batches/:batchId` takes `FundingAddedRemovalRequest` and answers 204. `POST /added-chequebooks` and
+ *   `DELETE /added-chequebooks/:address` likewise, for a chequebook. Each checks the acting user's own password first,
+ *   as a send does. A batch or chequebook the manager refuses to add is answered 409 `funding_refused`.
  * - `GET /transfers?bulkId=` answers `FundingBulkAnswer`, refreshed from the manager.
  * - `POST /stamp-operations` takes `FundingStampOperationsRequest` and answers `FundingStampOperationsAnswer` with 202.
  * - `GET /stamp-operations?bulkId=` answers `FundingStampBulkAnswer`, refreshed from the manager.
@@ -158,6 +170,57 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
       );
       const response: FundingStampBulkAnswer = await fundingService.stampBulk(query.bulkId.toLowerCase());
       res.json(response);
+    }),
+  );
+
+  router.post(
+    '/added-batches',
+    validateBody(fundingAddedBatchSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const body = req.body as { password: string; batchId: string; label: string };
+      await authService.confirmPassword(signedInSession(req), body.password, 'funding added batch', clientIpOf(req));
+      const added = await fundingService.addBatch(actorOf(req), body.batchId, body.label.trim());
+      res.status(201).json(added);
+    }),
+  );
+
+  router.delete(
+    '/added-batches/:batchId',
+    validateParams(fundingAddedBatchParamSchema),
+    validateBody(fundingAddedRemovalSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { password } = req.body as { password: string };
+      await authService.confirmPassword(signedInSession(req), password, 'funding added removal', clientIpOf(req));
+      await fundingService.removeAdded(actorOf(req), 'batch', String(req.params.batchId));
+      res.status(204).end();
+    }),
+  );
+
+  router.post(
+    '/added-chequebooks',
+    validateBody(fundingAddedChequebookSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const body = req.body as { password: string; address: string; label: string };
+      await authService.confirmPassword(
+        signedInSession(req),
+        body.password,
+        'funding added chequebook',
+        clientIpOf(req),
+      );
+      const added = await fundingService.addChequebook(actorOf(req), body.address, body.label.trim());
+      res.status(201).json(added);
+    }),
+  );
+
+  router.delete(
+    '/added-chequebooks/:address',
+    validateParams(fundingAddedChequebookParamSchema),
+    validateBody(fundingAddedRemovalSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { password } = req.body as { password: string };
+      await authService.confirmPassword(signedInSession(req), password, 'funding added removal', clientIpOf(req));
+      await fundingService.removeAdded(actorOf(req), 'chequebook', String(req.params.address));
+      res.status(204).end();
     }),
   );
 

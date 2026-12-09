@@ -122,6 +122,7 @@ describe('the archive stamps on the Stamps tab', () => {
       'Archive stamps',
       'Main stage',
       'Second stage',
+      'Added batches',
     ]);
     const talks = rowOf('Talks');
     expect(talks.getByText('0x9a9a9a…9a9a9a')).toHaveAttribute('title', ARCHIVE.talks);
@@ -284,6 +285,7 @@ describe('the archive stamps on the Stamps tab', () => {
       'Archive stamps',
       'Main stage',
       'Second stage',
+      'Added batches',
     ]);
     expect(rowOf('Talks').getByRole('checkbox', { name: 'Top up the archive stamp Talks' })).toBeInTheDocument();
   });

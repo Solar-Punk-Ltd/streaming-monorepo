@@ -7,6 +7,7 @@ import { BULK_POLL_LIMIT_MS, BULK_POLL_MS } from '../components/funding/BulkProg
 import { CHEQUEBOOK_DROPPED_NOTE, CHEQUEBOOK_NOT_KNOWN_YET_NOTE } from '../components/funding/ChequebookProgress';
 import {
   CHEQUEBOOK_UNREAD_TEXT,
+  CONTRACT_PAYER_TEXT,
   GATEWAY_TEXT,
   MINUS,
   NO_CATALOGUE_CHEQUEBOOK,
@@ -123,6 +124,7 @@ describe('the chequebooks', () => {
       'Main stage',
       'Second stage',
       'Third stage',
+      'Added chequebooks',
     ]);
     expect(screen.getByText(/^Chequebooks as the manager read them/)).toBeInTheDocument();
     const catalogue = rowOf('Catalogue node', 'catalogue-node');
@@ -165,13 +167,16 @@ describe('the chequebooks', () => {
     expect(screen.getByText(TARGET_CAPTION)).toBeInTheDocument();
   });
 
-  it("shows a gateway's chequebook read-only, and has no tick box for one not read or whose wallet was not read", async () => {
+  it("ticks a gateway's chequebook for a deposit the brand wallet pays, and has no tick box for one not read or whose wallet was not read", async () => {
     serve(() => makeChequebookView());
     await openChequebooks();
 
     const gateway = rowOf('Main stage', 'stage-1-gateway');
-    expect(gateway.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(gateway.getByText(GATEWAY_TEXT)).toBeInTheDocument();
+    expect(
+      gateway.getByRole('checkbox', { name: 'Bring the chequebook of stage-1-gateway to the target' }),
+    ).toBeInTheDocument();
+    expect(gateway.getByText(CONTRACT_PAYER_TEXT)).toBeInTheDocument();
+    expect(gateway.queryByText(GATEWAY_TEXT)).not.toBeInTheDocument();
     expect(gateway.getAllByText('1 xBZZ')).toHaveLength(2);
 
     const unread = rowOf('Main stage', 'rung-480p');
@@ -279,16 +284,17 @@ describe('Select all and Clear', () => {
     expect(clear()).toBeDisabled();
 
     fireEvent.click(selectAll());
-    // The catalogue node's, the uploader's and two rungs': the gateway's, the unread one and the one whose wallet was
+    // The catalogue node's, the uploader's, two rungs' and the gateway's: the unread one and the one whose wallet was
     // not read have none.
-    expect(ticks()).toEqual([true, true, true, true]);
+    expect(ticks()).toEqual([true, true, true, true, true]);
     expect(rowOf('Main stage', 'rung-1080p').getByText('no change')).toBeInTheDocument();
-    expect(summary(`To apply: 2 deposits, +1.000 xBZZ; 1 withdrawal, ${MINUS}1.250 xBZZ.`)).toBeInTheDocument();
+    expect(rowOf('Main stage', 'stage-1-gateway').getByText('Brand wallet')).toBeInTheDocument();
+    expect(summary(`To apply: 3 deposits, +2.000 xBZZ; 1 withdrawal, ${MINUS}1.250 xBZZ.`)).toBeInTheDocument();
     expect(selectAll()).toBeDisabled();
     expect(clear()).toBeEnabled();
 
     fireEvent.click(clear());
-    expect(ticks()).toEqual([false, false, false, false]);
+    expect(ticks()).toEqual([false, false, false, false, false]);
     expect(screen.getByText(NOTHING_TICKED_PROBLEM)).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Target' })).toHaveValue('2');
     expect(clear()).toBeDisabled();
@@ -306,7 +312,7 @@ describe('Select all and Clear', () => {
     fireEvent.click(selectAll());
     const boxes = screen.getAllByRole('checkbox', { name: 'Bring the chequebook of shared-720p to the target' });
     expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([true, true]);
-    expect(summary(`To apply: 3 deposits, +1.500 xBZZ; 1 withdrawal, ${MINUS}1.250 xBZZ.`)).toBeInTheDocument();
+    expect(summary(`To apply: 4 deposits, +2.500 xBZZ; 1 withdrawal, ${MINUS}1.250 xBZZ.`)).toBeInTheDocument();
   });
 
   it('is disabled while no chequebook has a tick box', async () => {
@@ -334,13 +340,12 @@ describe("a stage's tick box", () => {
     fireEvent.click(main);
     expect(main).toBeChecked();
     expect(main).not.toBePartiallyChecked();
-    for (const label of ['stage-1-uploader', 'rung-720p', 'rung-1080p']) {
+    for (const label of ['stage-1-uploader', 'rung-720p', 'rung-1080p', 'stage-1-gateway']) {
       expect(rowOf('Main stage', label).getByRole('checkbox'), label).toBeChecked();
     }
-    // A gateway's chequebook and an unread one have no tick box, and are not counted.
-    expect(rowOf('Main stage', 'stage-1-gateway').queryByRole('checkbox')).not.toBeInTheDocument();
+    // An unread chequebook has no tick box, and is not counted.
     expect(rowOf('Main stage', 'rung-480p').queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(summary(`To apply: 1 deposit, +0.500 xBZZ; 1 withdrawal, ${MINUS}1.250 xBZZ.`)).toBeInTheDocument();
+    expect(summary(`To apply: 2 deposits, +1.500 xBZZ; 1 withdrawal, ${MINUS}1.250 xBZZ.`)).toBeInTheDocument();
 
     fireEvent.click(main);
     expect(main).not.toBeChecked();
