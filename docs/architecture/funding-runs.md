@@ -33,10 +33,11 @@ again, or Cancel run while nothing was sent.
 
 ## Starting a run
 
-Start Wizard, on the Stamps tab, the Chequebooks tab, Buy new, Buy archive stamp and the archive
-panel's new stamp, starts a run with what was chosen and what each node needs. The admin checks
-that the choice names nodes and batches the manager lists, and that each need names a node the
-choice makes pay. It then fixes each node's target from its own reading of the node.
+Start Wizard, on the Stamps tab, the Chequebooks tab, Buy new, Buy archive stamp, the archive
+panel's new stamp and the upload panel's "Buy an archive stamp", starts a run with what was chosen
+and what each node needs. The admin checks that the choice names nodes and batches the manager
+lists, and that each need names a node the choice makes pay. It then fixes each node's target from
+its own reading of the node.
 
 - **Five runs at once.** At most five runs are open, for the whole admin. A sixth Start Wizard is
   refused with "All five funding runs are in use. Wait for one to finish, then start the wizard
@@ -49,13 +50,13 @@ choice makes pay. It then fixes each node's target from its own reading of the n
 - **Start Wizard stays on while another operation of its kind is on its way.** The run starts, and
   waits its turn at Run.
 
-| The run                              | Holds                                                       |
-| ------------------------------------ | ----------------------------------------------------------- |
-| A top-up or a dilution               | Each ticked batch                                           |
-| Chequebook moves                     | Each ticked chequebook                                      |
-| Buy new                              | The row it buys for, as a purchase under way holds that row |
-| The archive panel's new stamp        | The archive it is for                                       |
-| Buy archive stamp, on the Stamps tab | Nothing                                                     |
+| The run                                                       | Holds                                                       |
+| ------------------------------------------------------------- | ----------------------------------------------------------- |
+| A top-up or a dilution                                        | Each ticked batch                                           |
+| Chequebook moves                                              | Each ticked chequebook                                      |
+| Buy new                                                       | The row it buys for, as a purchase under way holds that row |
+| The archive panel's new stamp                                 | The archive it is for                                       |
+| Buy archive stamp, on the Stamps tab, and in the upload panel | Nothing                                                     |
 
 A run holds no node. A top-up, chequebook moves and a purchase on one node run side by side, and
 several runs fund one node at once.
@@ -170,7 +171,7 @@ They take their turn at the brand wallet and the manager as a run does.
 
 ## The header and the list
 
-The header of every page shows one **Funding** indicator beside the export's and the archive's, for
+The header of every page shows one **Funding** indicator beside the export's, the archive's and the upload's, for
 every signed-in user, while there is a run. It shows how many runs there are, such as "3 funding
 runs", and where they stand: one run in its own line, and several by how many wait for a person,
 have failed, are under way and are done, such as "1 waits for a person, 2 under way". On a phone it

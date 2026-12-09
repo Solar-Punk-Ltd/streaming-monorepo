@@ -10,7 +10,9 @@ import {
   NOTIFICATION_TEST_TOO_SOON_ERROR,
   NOTIFICATIONS_UNAVAILABLE_ERROR,
   TEST_STREAM_ERROR,
+  UPLOAD_STREAM_ERROR,
   type TestStreamRefusal,
+  type UploadStreamRefusal,
 } from '@streaming-monorepo/web2-admin-common';
 import { NextFunction, Request, Response } from 'express';
 import { ValidationError as YupValidationError } from 'yup';
@@ -34,6 +36,8 @@ import {
   FundingRefusedError,
   FundingRunNotFoundError,
   FundingRunRefusedError,
+  ImportNotFoundError,
+  ImportRefusedError,
   InvalidCredentialsError,
   InvalidStateError,
   InvalidStateTransitionError,
@@ -57,6 +61,7 @@ import {
   StreamNotStartedError,
   StreamPublishedError,
   TestStreamError,
+  UploadStreamError,
   ThumbnailNotAnImageError,
   ThumbnailNotFoundError,
   TooManyAttemptsError,
@@ -242,6 +247,11 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
     res.status(409).json(body);
     return;
   }
+  if (err instanceof UploadStreamError) {
+    const body: UploadStreamRefusal = { error: UPLOAD_STREAM_ERROR, action: err.action, message: err.message };
+    res.status(409).json(body);
+    return;
+  }
   if (err instanceof NotTestStreamError) {
     res.status(409).json({ error: NOT_TEST_STREAM_ERROR, id: err.streamId, message: err.message });
     return;
@@ -280,6 +290,14 @@ export function errorHandler(err: unknown, req: Request, res: Response, next: Ne
   }
   if (err instanceof ExportNotFoundError) {
     res.status(404).json({ error: 'export_not_found', id: err.exportId });
+    return;
+  }
+  if (err instanceof ImportRefusedError) {
+    res.status(409).json({ error: 'import_refused', problem: err.problem, message: err.message });
+    return;
+  }
+  if (err instanceof ImportNotFoundError) {
+    res.status(404).json({ error: 'import_not_found', id: err.importId });
     return;
   }
   if (err instanceof CatalogueStampUnavailableError) {

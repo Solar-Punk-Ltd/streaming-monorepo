@@ -11,7 +11,7 @@ import type { StageSecretsRow, StreamRow } from '../types/index.js';
 
 import { describeActor, describeStream, type Actor } from './actor.js';
 import { recordAudit, type AuditLog } from './AuditLog.js';
-import { StreamNotFoundError } from './errors/index.js';
+import { StreamNotFoundError, UploadStreamError } from './errors/index.js';
 import { Logger } from './Logger.js';
 import { newPublishKey } from './StreamService.js';
 
@@ -112,7 +112,11 @@ export class IngestService {
    */
   async rotateKey(actor: Actor, id: string): Promise<IngestDetails> {
     const rotated = await this.streams.rotatePublishKey(id, newPublishKey());
-    if (!rotated) throw new StreamNotFoundError(id);
+    if (!rotated) {
+      // The statement changes no upload stream's key: no encoder connects to one.
+      if ((await this.streams.findById(id))?.upload) throw new UploadStreamError(id, 'key');
+      throw new StreamNotFoundError(id);
+    }
 
     logger.info(`[Ingest] ${describeActor(actor)} rotated the publish key of ${describeStream(rotated)}`);
     await recordAudit(this.audit, {

@@ -551,3 +551,55 @@ describe('WEB2_ADMIN_VERSION and WEB2_ADMIN_COMMIT', () => {
     delete process.env.WEB2_ADMIN_COMMIT;
   });
 });
+
+describe('IMPORT_FFMPEG_THREADS and IMPORT_MAX_BYTES', () => {
+  after(() => {
+    delete process.env.IMPORT_FFMPEG_THREADS;
+    delete process.env.IMPORT_MAX_BYTES;
+  });
+
+  it('leave ffmpeg its own threads and the file to the free disk when unset', async () => {
+    Object.assign(process.env, REQUIRED);
+    delete process.env.IMPORT_FFMPEG_THREADS;
+    delete process.env.IMPORT_MAX_BYTES;
+    const config = await loadConfig('import-unset');
+    assert.equal(config.importFfmpegThreads, 0);
+    assert.equal(config.importMaxBytes, null);
+  });
+
+  it('take a whole number of threads up to 64, and of bytes from 1', async () => {
+    Object.assign(process.env, REQUIRED, { IMPORT_FFMPEG_THREADS: '4', IMPORT_MAX_BYTES: '20000000000' });
+    const config = await loadConfig('import-set');
+    assert.equal(config.importFfmpegThreads, 4);
+    assert.equal(config.importMaxBytes, 20_000_000_000);
+  });
+
+  it('stop the start, naming the key, for anything else', async () => {
+    for (const [tag, value] of [
+      ['threads-over', '65'],
+      ['threads-negative', '-1'],
+      ['threads-fraction', '1.5'],
+    ]) {
+      Object.assign(process.env, REQUIRED, { IMPORT_FFMPEG_THREADS: value });
+      await assert.rejects(
+        loadConfig(`import-${tag}`),
+        /IMPORT_FFMPEG_THREADS must be a whole number from 0 to 64/,
+        tag,
+      );
+    }
+    delete process.env.IMPORT_FFMPEG_THREADS;
+    for (const [tag, value] of [
+      ['bytes-zero', '0'],
+      ['bytes-unit', '20GB'],
+    ]) {
+      Object.assign(process.env, REQUIRED, { IMPORT_MAX_BYTES: value });
+      await assert.rejects(loadConfig(`import-${tag}`), /IMPORT_MAX_BYTES must be a whole number of bytes/, tag);
+    }
+  });
+
+  it('ship in the env sample commented out', () => {
+    const sample = readFileSync(new URL('../../.env.sample', import.meta.url), 'utf8');
+    assert.match(sample, /^# IMPORT_FFMPEG_THREADS=0$/m);
+    assert.match(sample, /^# IMPORT_MAX_BYTES=\d+$/m);
+  });
+});

@@ -45,6 +45,8 @@ From this package, `pnpm mock-api` does the same. Sign in as `admin` with the pa
 | `MOCK_FUNDING`         | unset                    | `off` shows the Funding page's "not set up" state. `refuse` and `lost` play the two failures, as [below](#the-mock-funding)                          |
 | `MOCK_ARCHIVE`         | `off`                    | the archive seeded at start, as [below](#the-mock-archive): `off`, or a job state such as `copying` or `paused_batch`                                |
 | `MOCK_EXPORT`          | `running`                | the export seeded at start, as [below](#the-mock-export): `running`, `paused`, `done`, `outdated` or `off`                                           |
+| `MOCK_IMPORT`          | `off`                    | the upload seeded at start, as [below](#the-mock-upload): `off`, `receiving`, `stalled`, `processing`, `paused_file`, `paused_batch` or `done`       |
+| `MOCK_IMPORT_PART_MS`  | `300`                    | how long the mock takes over each part of an uploaded file, so its progress can be seen moving                                                       |
 | `MOCK_ARCHIVE_STAMPS`  | `some`                   | the archive stamps, as [below](#the-mock-funding): `some`, `none`, `buying`, `left`, `unoffered` or `expired`                                        |
 | `MOCK_BATCH_PURCHASES` | `fresh`                  | Buy new on the Stamps tab, as [below](#the-mock-funding): `fresh`, `stages`, `failed`, `failed_ran_out`, `catalogue`, `catalogue_off` or `unoffered` |
 | `MOCK_RECORDING_CHECK` | `none`                   | the latest check of the recordings, as [below](#the-mock-recording-check): `none`, `running`, `done` or `stopped`                                    |
@@ -245,6 +247,33 @@ archive. A stream with no copy shows nothing of its image, as the API answers `n
 `archive`. With the default `MOCK_EXPORT` an export runs at start, and a new archive is refused
 until it is done, as the API keeps one job at a time: set `MOCK_EXPORT=off` to start one at once.
 
+#### The mock upload
+
+The mock takes an upload as the API does, one import at a time, in the place a job has, which it
+shares with the export and the archive, and answers each route as the API's does: the same order of
+checks, the same 400 `validation_error`, 404 `import_not_found`, 409 `import_refused` and
+`import_offset`, and 413 `payload_too_large` above the contract's `IMPORT_PART_MAX_BYTES`, which it
+reads from `common/src/import.ts`. Its options offer the file's own quality as Source and the rungs
+under 1080p. "Upload a video" makes an upload stream. Each part of the
+file waits `MOCK_IMPORT_PART_MS` and is thrown away; then the check takes 3 seconds, each quality 5
+to prepare and 7 to write, and the sync 5. A file named like `broken.mp4` pauses at the check as no
+video the admin can take, one named like `big.mp4` pauses as a stamp without the room, and a `.mov`
+is re-encoded. `MOCK_IMPORT` decides the import seeded at start:
+
+- `off`, unset: none.
+- `receiving`: another user's upload, which grows by itself as their browser sends it.
+- `stalled`: the seeded user's upload whose tab closed at 40%, so the panel comes to front and asks
+  for the file again.
+- `processing`: another user's upload of a `.mov`, preparing its first quality.
+- `paused_file` and `paused_batch`: the seeded user's upload, paused on its file or on its stamp.
+- `done`: a finished upload, in the header until it is closed.
+
+An upload stream refuses what the API refuses, with 409 `upload_stream`: its OBS details, Rotate key
+and Finish, a stage in an edit, and a publish while it holds no video.
+
+With the default `MOCK_EXPORT` an export runs at start, and the upload panel says so and starts
+nothing until it is done: set `MOCK_EXPORT=off` to start one at once.
+
 ## Pages
 
 The router is a `HashRouter`, so every route starts with `#/`.
@@ -273,7 +302,10 @@ stays as it was created. A live one shows "Test live" with how long it has been 
 every 30 seconds, and "Left running" beside it once that is more than an hour
 (`TEST_STREAM_LEFT_RUNNING_SECONDS`), which says on hover that a broadcast is stopped at the encoder
 or from the manager. A Show filter narrows the list to the test streams or to the event streams.
-Create New Stream makes a test stream too, with its Test stream box.
+Create New Stream makes a test stream too, with its Test stream box. Upload a video opens the
+upload panel for a new upload stream, as [Uploading a video](#uploading-a-video) says. The list
+reads itself again once the stream is made, so a draft whose upload was refused shows at once, and
+its page offers Upload.
 
 The archive badge (`components/archive/ArchiveBadge.tsx`) says the stream's archive in the words of
 `ARCHIVE_BADGE_TEXT`: Archived, Archived, reduced protection, Archive stamp not listed, Archive
@@ -415,6 +447,17 @@ the address is not read.
   broadcasts at once and the two share its transcoding and upload, so the note is information and
   blocks nothing. The page reads `GET /api/streams` for it, and a list that cannot be read leaves
   the note out.
+
+#### An upload stream's page
+
+An upload stream (`docs/architecture/vod-upload.md`) has no stage, no key and no encoder. Its page
+reads no OBS details and shows none, nor Finalize or Test this setup, and its stage reads "None: an
+uploaded video". Where a broadcast stream shows its OBS details, it shows Upload while it holds no
+video, and where its upload stands while one runs. Publish stays disabled until it holds its video,
+with the sentence the API refuses it with; then it is published as any recording, with no stage.
+Its edit form has no stage picker and no media type, and a save sends no stage. Wherever the API
+refuses it with 409 `upload_stream`, in the edit form, a publish or a key action, the console says
+the sentence `UPLOAD_STREAM_REFUSALS` holds for that action.
 
 #### A test stream's page
 
@@ -875,6 +918,60 @@ and every signed-in user sees it
 The console reads the archive every two seconds while one is unfinished, and every ten seconds
 otherwise.
 
+### Uploading a video
+
+One import runs at a time for the whole admin, in the place a job has, which it shares with the
+export and the archive, and every signed-in user sees it (`docs/architecture/vod-upload.md`).
+
+- **The panel.** Upload a video on the Streams page opens it for a new upload stream: a title and a
+  description, which any stream needs, the video's date, today unless another day is picked, which
+  is the catalogue's date and the one its playlists are dated from, kept as noon in UTC of that day
+  so it reads the same in every time zone, then the file, the qualities and the archive stamp. On an upload stream's page, Upload opens it for that
+  stream while it holds no recording. The file's own quality is always ticked; which lower ones are
+  made depends on the file's picture size, as the check drops a quality above the file's. The stamp
+  picker shows each writable stamp's room, and a stamp without the room the file and the qualities
+  are estimated to take cannot be picked; the estimate says it is one, and the import checks the
+  room again before it writes each quality. Buy an archive stamp, under the picker, opens the
+  Stamps tab's buy dialog on the smallest depth that holds the estimate once a file is picked, and
+  its Start Wizard starts a funding run that buys a stamp of its own. The panel reads the stamps
+  again each time a run moves on, keeping the list shown meanwhile, and picks the new stamp when
+  the one picked lacks the room or none is picked. With no stamp to write, the panel says so above
+  the button. Publish when done, unticked by default, has the server publish the stream once the
+  video is on Swarm; left unticked, the stream waits as a draft for Publish on its page. While an
+  export or an archive holds the place, the panel names it, and Start upload stays disabled. When
+  an exported file is kept on the server, the panel says a start deletes it, and the start asks
+  first.
+- **Sending the file.** The browser sends it in parts of the size the stream's options give,
+  `IMPORT_PART_MAX_BYTES` until they are read, each at the offset the server holds. A part the
+  server refuses for its offset goes on from the one it names, one it answers as too large is
+  halved, down to 64 KiB, and one the network lost is tried again a few times. A part the server
+  takes no longer, because the upload was paused, cancelled or replaced elsewhere, stops the sending
+  without an error, and the panel shows the upload as the server has it. The panel shows the bytes
+  received, the share, the rate and the time left. Pause stops sending and the server records it,
+  so every user sees it; Resume goes on from what the server holds. Leaving the page while a file
+  is on its way asks first.
+- **After a reload.** The file lives in the tab that picked it. Once the tab is closed or reloaded,
+  the panel comes to front for the user who started the upload and asks for the file again. A file
+  with another name, size or last change is refused; the same one goes on from what the server
+  holds. Any signed-in user can go on the same way, and Replace file sends another file from its
+  first byte.
+- **Processing.** Once the file is whole, the panel shows the check, with why the file's own
+  quality is re-encoded when it is, and each quality: copied or re-encoded, and how far it is
+  prepared, written and synced. A pause that needs a decision comes to front for the user who
+  started it, once per pause: Replace file after a file the admin cannot take, another stamp after
+  a stamp without the room, with Buy an archive stamp on the smallest depth that holds the whole
+  recording, Try again after the rest. Cancel upload asks first, and says how many chunks already
+  posted stay on the stamp.
+- **Publish when done.** While an upload whose start ticked it runs, the panel and the indicator
+  say "Published when done". Once it is done they say "Published" while the stream is on the
+  catalogue, and otherwise "Not published: publish it on its page", in orange, the panel with a
+  link to the stream's page (`publishLine` in `components/upload/uploadText.ts`).
+- **The indicator.** It shows in the header of every page for every signed-in user, as the
+  export's does: the stream and the file, the share uploaded or how far the processing is, how long
+  it has waited for a part once one is late, and once done, a close button for each user.
+
+The console reads the import every two seconds while one runs, and every ten seconds otherwise.
+
 ### Funding runs
 
 Each use of the funding wizard is a run on the admin server, at most five open at once for the
@@ -885,7 +982,7 @@ reads the runs and offers them and their steps to every page through `useFunding
 open over whichever page is shown.
 
 - **The indicator.** While there is a run, it shows in the header of every page for every
-  signed-in user, after the export's and the archive's: how many runs there are, and where they
+  signed-in user, after the export's, the archive's and the upload's: how many runs there are, and where they
   stand, one run in its own words and several by how many wait for a person, have failed, are under
   way and are done. It turns orange while a run waits for a person, at What's needed or at its
   confirm with its turn free, or at a slow arrival, and when a run has failed. It turns green when

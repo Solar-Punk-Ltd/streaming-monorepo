@@ -52,10 +52,16 @@ export class FakeRenditions {
 export class InMemoryExportStore implements ExportStore {
   row: ExportRow | null = null;
   readonly dismissals = new Set<string>();
+  /** The import whose row holds a folder in the buffer, which `keptFolders` names beside the export's. */
+  importId: string | null = null;
   constructor(private readonly streams: FakeStreams) {}
 
   async get(): Promise<ExportRow | null> {
     return this.row ? { ...this.row } : null;
+  }
+
+  async keptFolders(): Promise<string[]> {
+    return [this.row?.id ?? null, this.importId].filter((id): id is string => id !== null);
   }
 
   async view(userId: string | null): Promise<ExportView | null> {

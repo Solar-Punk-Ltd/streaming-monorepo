@@ -3,29 +3,36 @@ import {
   type ArchiveListingRequest,
   type ArchiveStartRequest,
   type ExportStartRequest,
+  type ImportStartRequest,
   type Stream,
   type StreamFinishAnswer,
   type StreamListResponse,
   type TestStreamInput,
   type ViewerUrlInput,
+  UPLOAD_STREAMS_PATH,
 } from '@streaming-monorepo/web2-admin-common';
 import express, { Request, RequestHandler, Response, Router } from 'express';
 
 import type { ArchiveService } from '../../domain/archive/ArchiveService.js';
 import { UnsupportedMediaTypeError } from '../../domain/errors/index.js';
 import type { ExportService } from '../../domain/export/ExportService.js';
+import type { ImportReceiving } from '../../domain/import/ImportReceiving.js';
+import type { ImportService } from '../../domain/import/ImportService.js';
 import { IngestService } from '../../domain/IngestService.js';
 import { PublishService } from '../../domain/PublishService.js';
 import { StreamFinishService } from '../../domain/StreamFinishService.js';
 import { normaliseThumbnailMime, StreamService } from '../../domain/StreamService.js';
 import { archiveListingSchema, archiveStartSchema } from '../../schemas/archive.js';
 import { exportStartSchema } from '../../schemas/export.js';
+import { importStartSchema } from '../../schemas/import.js';
 import {
   StreamInputBody,
   streamIdParamSchema,
   streamInputSchema,
   testStreamInputSchema,
+  uploadStreamInputSchema,
   viewerUrlInputSchema,
+  type UploadStreamInputBody,
 } from '../../schemas/stream.js';
 import { THUMBNAIL_MIME_TYPES, type StreamRow } from '../../types/index.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
@@ -47,6 +54,13 @@ export interface StreamRoutesDeps {
    * not about it, and then streams carry no `archive` and these routes answer 404.
    */
   archiveService?: ArchiveService;
+  /**
+   * Uploading a video: an upload stream's import options. The import itself lives under `/api/import`. Absent in the
+   * tests that are not about it, and then the route answers 404.
+   */
+  importService?: ImportService;
+  /** Receiving an upload: its start, under the stream. Its parts are under `/api/import`. */
+  importReceiving?: ImportReceiving;
   requireAuth: RequestHandler;
 }
 
@@ -79,6 +93,8 @@ export function createStreamsRouter(deps: StreamRoutesDeps): Router {
     streamFinishService,
     exportService,
     archiveService,
+    importService,
+    importReceiving,
     requireAuth,
   } = deps;
   /** The stream as the console reads it, with its archive when anything of it was copied. */
@@ -117,6 +133,18 @@ export function createStreamsRouter(deps: StreamRoutesDeps): Router {
     validateBody(testStreamInputSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const created = await streamService.createTest(actorOf(req), req.body as TestStreamInput);
+      const response: Stream = toStream(created);
+      res.status(201).json(response);
+    }),
+  );
+
+  // An upload stream: created from a title, a description, tags and a date, marked for good, with no stage. An
+  // import gives it its recording. docs/architecture/vod-upload.md.
+  router.post(
+    UPLOAD_STREAMS_PATH.slice('/api/streams'.length),
+    validateBody(uploadStreamInputSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const created = await streamService.createUpload(actorOf(req), req.body as UploadStreamInputBody);
       const response: Stream = toStream(created);
       res.status(201).json(response);
     }),
@@ -274,6 +302,35 @@ export function createStreamsRouter(deps: StreamRoutesDeps): Router {
       res.status(201).json(await exportService.start(actorOf(req), streamId(req), rendition));
     }),
   );
+
+  if (importService) {
+    // Uploading a video into an upload stream. GET answers what the upload panel offers: the largest file a start takes
+    // now, the qualities it may name, whether it deletes a kept export file, why none can start now if so, and the
+    // import on the server.
+    router.get(
+      '/:id/import',
+      validateParams(streamIdParamSchema),
+      asyncHandler(async (req: Request, res: Response) => {
+        res.set('Cache-Control', 'no-store');
+        res.json(await importService.optionsFor(streamId(req), actorOf(req).userId));
+      }),
+    );
+
+    // POST starts one: the file, the archive stamp and the qualities. The answer is the import, receiving, with nothing
+    // received; the file's parts go to `PUT /api/import/:id/file`.
+    if (importReceiving) {
+      router.post(
+        '/:id/import',
+        validateParams(streamIdParamSchema),
+        validateBody(importStartSchema),
+        asyncHandler(async (req: Request, res: Response) => {
+          const started = await importReceiving.start(actorOf(req), streamId(req), req.body as ImportStartRequest);
+          if (!started) throw new Error('the import started cannot be read back');
+          res.status(201).json(started);
+        }),
+      );
+    }
+  }
 
   if (archiveService) {
     // Archiving the recording onto an archive stamp. GET answers what the panel and the stream's archive card offer:

@@ -70,6 +70,7 @@ export function toStream(row: StreamRow, archive?: StreamArchiveSummary): Stream
     restartUntil: iso(restartUntilOf(row, restartWindowMinutes)),
     hasUnpublishedEdits: hasUnpublishedEdits(row),
     test: row.test,
+    upload: row.upload,
     viewerUrl: row.viewer_url,
     stageId: row.stage_id,
     ...(archive ? { archive } : {}),

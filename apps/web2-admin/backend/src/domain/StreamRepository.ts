@@ -43,6 +43,8 @@ export interface StreamInsertData {
   stage_id: string | null;
   /** True for a test stream (migration 032). Written here alone: nothing else sets or clears the mark. */
   test?: boolean;
+  /** True for an upload stream (migration 040). Written here alone: nothing else sets or clears the mark. */
+  upload?: boolean;
 }
 
 export interface StreamUpdateData {
@@ -137,9 +139,9 @@ export class StreamRepository {
     const result = await this.pool.query<StreamRow>(
       `INSERT INTO streams (
          user_id, topic, owner, title, description, tags, media_type,
-         scheduled_start_time, publish_key, stage_id, test, links
+         scheduled_start_time, publish_key, stage_id, test, upload, links
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb)
        RETURNING ${STREAM_COLUMNS}`,
       [
         data.user_id,
@@ -153,6 +155,7 @@ export class StreamRepository {
         data.publish_key,
         data.stage_id,
         data.test ?? false,
+        data.upload ?? false,
         linksJson(data.links),
       ],
     );
@@ -398,7 +401,7 @@ export class StreamRepository {
           SET publish_key = $2,
               publish_key_rotated_at = NOW(),
               updated_at = NOW()
-        WHERE id = $1
+        WHERE id = $1 AND NOT upload
         RETURNING ${STREAM_COLUMNS}`,
       [id, publishKey],
     );
@@ -418,7 +421,7 @@ export class StreamRepository {
               publish_key_rotated_at = NOW(),
               finished_at = NOW(),
               updated_at = NOW()
-        WHERE id = $1 AND status = 'vod' AND finished_at IS NULL
+        WHERE id = $1 AND status = 'vod' AND finished_at IS NULL AND NOT upload
         RETURNING ${STREAM_COLUMNS}`,
       [id, publishKey],
     );
@@ -434,7 +437,7 @@ export class StreamRepository {
   async listRestartWindowRunOut(windowMinutes: number): Promise<string[]> {
     const result = await this.pool.query<{ id: string }>(
       `SELECT id FROM streams
-        WHERE status = 'vod' AND finished_at IS NULL
+        WHERE status = 'vod' AND finished_at IS NULL AND NOT upload
           AND (ended_at IS NULL OR ended_at <= NOW() - make_interval(mins => $1))
         ORDER BY ended_at NULLS FIRST, id`,
       [windowMinutes],
@@ -454,7 +457,7 @@ export class StreamRepository {
               publish_key_rotated_at = NOW(),
               finished_at = NOW(),
               updated_at = NOW()
-        WHERE id = $1 AND status = 'vod' AND finished_at IS NULL
+        WHERE id = $1 AND status = 'vod' AND finished_at IS NULL AND NOT upload
           AND (ended_at IS NULL OR ended_at <= NOW() - make_interval(mins => $3))
         RETURNING ${STREAM_COLUMNS}`,
       [id, publishKey, windowMinutes],
@@ -716,7 +719,7 @@ export class StreamRepository {
               END,
               updated_at = NOW()
         WHERE id = $1 AND status = ANY($2::text[])
-          AND (NOT $3 OR status <> 'draft' OR stage_id IS NOT NULL)
+          AND (NOT $3 OR status <> 'draft' OR stage_id IS NOT NULL OR (upload AND manifest_index IS NOT NULL))
           AND (
             NOT $3 OR status <> 'draft' OR manifest_index IS NULL OR stage_id IS NULL
             OR EXISTS (

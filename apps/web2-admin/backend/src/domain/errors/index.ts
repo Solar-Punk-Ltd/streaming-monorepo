@@ -22,6 +22,7 @@ export { FundingManagerUnavailableError } from './FundingManagerUnavailableError
 export { FundingRefusedError, type FundingRefusalProblem } from './FundingRefusedError.js';
 export { FundingRunNotFoundError } from './FundingRunNotFoundError.js';
 export { FundingRunRefusedError } from './FundingRunRefusedError.js';
+export { ImportNotFoundError, ImportRefusedError } from './ImportRefusedError.js';
 export { InvalidStateError } from './InvalidStateError.js';
 export { InvalidStateTransitionError } from './InvalidStateTransitionError.js';
 export { MediaTypeLockedError } from './MediaTypeLockedError.js';
@@ -43,6 +44,7 @@ export { StreamNotStartedError } from './StreamNotStartedError.js';
 export { StreamNotFoundError } from './StreamNotFoundError.js';
 export { StreamPublishedError } from './StreamPublishedError.js';
 export { TestStreamError } from './TestStreamError.js';
+export { UploadStreamError } from './UploadStreamError.js';
 export { ThumbnailCheckError } from './ThumbnailCheckError.js';
 export { ThumbnailNotAnImageError } from './ThumbnailNotAnImageError.js';
 export { ThumbnailNotFoundError } from './ThumbnailNotFoundError.js';

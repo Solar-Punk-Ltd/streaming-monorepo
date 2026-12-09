@@ -32,7 +32,7 @@ import type {
   StreamStatus,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { holdsFinishedRecording, watchPagePath } from '@streaming-monorepo/web2-admin-common';
+import { holdsFinishedRecording, UPLOAD_STREAM_REFUSALS, watchPagePath } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../api';
 import { errorMessage, FINALIZE_WHILE_LIVE } from '../errors';
@@ -44,6 +44,7 @@ import { ArchiveCard } from '../components/archive/ArchiveCard';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { IngestPanel } from '../components/IngestPanel';
 import { useExport } from '../components/export/ExportProvider';
+import { UploadStreamCard } from '../components/upload/UploadStreamCard';
 import { KeptExportCard } from '../components/export/KeptExportCard';
 import { MEDIA_TYPE_LABEL, StatusChip } from '../components/StatusChip';
 import { useSnackbar } from '../components/Snackbar';
@@ -229,23 +230,30 @@ export function StreamDetailsPage() {
     const current = () => requestId.current === request;
 
     setError(null);
+    // An upload stream has no stage and no encoder, so it has no ingest details: they are read once the stream says
+    // it is a broadcast stream.
     api
       .fetchStream(id)
       .then((s) => {
-        if (current()) setStream(s);
+        if (!current()) return;
+        setStream(s);
+        if (s.upload === true) {
+          setIngest(null);
+          return;
+        }
+        api
+          .fetchIngest(id)
+          .then((i) => {
+            if (current()) setIngest(i);
+          })
+          .catch((e: unknown) => {
+            if (current()) {
+              snackbar.error(errorMessage(e, 'Failed to load the ingest details'));
+            }
+          });
       })
       .catch((e: unknown) => {
         if (current()) setError(errorMessage(e, 'Failed to load the stream'));
-      });
-    api
-      .fetchIngest(id)
-      .then((i) => {
-        if (current()) setIngest(i);
-      })
-      .catch((e: unknown) => {
-        if (current()) {
-          snackbar.error(errorMessage(e, 'Failed to load the ingest details'));
-        }
       });
     // The player link is optional: a missing viewer base URL is not an error.
     api
@@ -381,14 +389,18 @@ export function StreamDetailsPage() {
   // on the catalogue has something to republish only while the console holds
   // an edit its entry lacks, or after a failed attempt, which may have left the
   // catalogue behind the row: otherwise the API writes nothing.
-  const needsStage = stream.status === 'draft' && stream.stageId === null;
+  // An upload stream has no stage and needs none: the API refuses its publish only while it holds no video.
+  const isUpload = stream.upload === true;
+  const needsVideo = isUpload && stream.status === 'draft' && stream.manifestIndex == null;
+  const needsStage = stream.status === 'draft' && stream.stageId === null && !isUpload;
   const upToDate = ON_CATALOGUE.includes(stream.status) && !stream.hasUnpublishedEdits && !stream.publishError;
-  const canPublish = stream.status !== 'publishing' && !needsStage && !upToDate;
+  const canPublish = stream.status !== 'publishing' && !needsStage && !needsVideo && !upToDate;
   // `publishing` keeps saying Publish: a first publish is in flight, and the
   // button is disabled anyway.
   const publishLabel = stream.status === 'draft' || stream.status === 'publishing' ? 'Publish' : 'Republish';
   const canUnpublish = stream.status === 'published' || stream.status === 'vod';
-  const notice = statusNoticeOf(stream);
+  // Finalize changes a key, and an upload stream has none: no encoder connects to it.
+  const notice = isUpload ? null : statusNoticeOf(stream);
   const viewerBaseUrl = config?.viewerBaseUrl ?? null;
 
   const header = (
@@ -420,7 +432,8 @@ export function StreamDetailsPage() {
           Edit
         </Button>
       )}
-      {stream.test ? null : (
+      {/* An upload stream is broadcast on no stage, so it has no setup to test. */}
+      {stream.test || isUpload ? null : (
         <Button size="small" startIcon={<ScienceOutlinedIcon />} onClick={() => navigate(testSetupPath(stream))}>
           Test this setup
         </Button>
@@ -643,7 +656,13 @@ export function StreamDetailsPage() {
                   <Field label="Stage">
                     {/* Named by the OBS details, which are read from the stage. */}
                     <Typography variant="body2">
-                      {ingest?.stage ? ingest.stage.name : stream.stageId ? '—' : 'No stage'}
+                      {isUpload
+                        ? 'None: an uploaded video'
+                        : ingest?.stage
+                          ? ingest.stage.name
+                          : stream.stageId
+                            ? '—'
+                            : 'No stage'}
                     </Typography>
                   </Field>
                 </Grid>
@@ -770,6 +789,11 @@ export function StreamDetailsPage() {
             {UP_TO_DATE_HINT}
           </Typography>
         ) : null}
+        {needsVideo ? (
+          <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 1 }}>
+            {UPLOAD_STREAM_REFUSALS.publish}
+          </Typography>
+        ) : null}
 
         <Stack direction="row" spacing={0.5} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
           <Typography variant="caption" sx={{ color: 'text.secondary' }}>
@@ -796,7 +820,9 @@ export function StreamDetailsPage() {
       {/* The file exported from this stream and kept on the server, above the OBS details. */}
       <KeptExportCard streamId={stream.id} />
 
-      {ingest ? <IngestPanel streamId={stream.id} details={ingest} onRotated={setIngest} /> : null}
+      {/* An upload stream shows its upload where a broadcast stream shows its encoder details. */}
+      {isUpload ? <UploadStreamCard stream={stream} onFinished={load} /> : null}
+      {ingest && !isUpload ? <IngestPanel streamId={stream.id} details={ingest} onRotated={setIngest} /> : null}
 
       <ConfirmDialog
         open={unpublishOpen}

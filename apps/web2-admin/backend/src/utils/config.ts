@@ -137,6 +137,10 @@ export interface AppConfig {
   exportDir: string;
   /** `EXPORT_PARALLEL_READS`: how many segments an export reads from the node at once, 6 unless set, 1 to 32. */
   exportParallelReads: number;
+  /** `IMPORT_FFMPEG_THREADS`: the threads ffmpeg takes to cut an uploaded video, 0 unless set, which leaves it to ffmpeg. */
+  importFfmpegThreads: number;
+  /** `IMPORT_MAX_BYTES`: the largest file an upload takes, or null unless set, when the free disk alone decides. */
+  importMaxBytes: number | null;
   /** The `ARCHIVE_*` settings of archiving a recording (`archiveSettings.ts`). */
   archive: ArchiveSettings;
   /**
@@ -247,6 +251,32 @@ function exportParallelReads(): number {
   return reads;
 }
 
+/** The most threads `IMPORT_FFMPEG_THREADS` gives ffmpeg. */
+export const IMPORT_FFMPEG_THREADS_MAX = 64;
+
+/** IMPORT_FFMPEG_THREADS, or the start stops with a sentence that names it. 0 unless set: ffmpeg decides. */
+function importFfmpegThreads(): number {
+  const name = 'IMPORT_FFMPEG_THREADS';
+  const raw = optional(name, '0').trim();
+  const threads = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(threads >= 0 && threads <= IMPORT_FFMPEG_THREADS_MAX)) {
+    throw new Error(`Env var ${name} must be a whole number from 0 to ${IMPORT_FFMPEG_THREADS_MAX}, got: ${raw}`);
+  }
+  return threads;
+}
+
+/** IMPORT_MAX_BYTES, or the start stops with a sentence that names it. Null unless set: the free disk alone decides. */
+function importMaxBytes(): number | null {
+  const name = 'IMPORT_MAX_BYTES';
+  const raw = optional(name, '').trim();
+  if (raw === '') return null;
+  const bytes = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!(Number.isSafeInteger(bytes) && bytes >= 1)) {
+    throw new Error(`Env var ${name} must be a whole number of bytes, 1 or more, got: ${raw}`);
+  }
+  return bytes;
+}
+
 export const config: AppConfig = {
   port: optionalNumber('WEB2_ADMIN_PORT', 9877),
   host: optional('WEB2_ADMIN_HOST', '0.0.0.0'),
@@ -262,6 +292,8 @@ export const config: AppConfig = {
   streamRestartWindowMinutes: streamRestartWindowMinutes(),
   exportDir: optional('EXPORT_DIR', path.join(os.tmpdir(), 'web2-admin-exports')),
   exportParallelReads: exportParallelReads(),
+  importFfmpegThreads: importFfmpegThreads(),
+  importMaxBytes: importMaxBytes(),
   archive: archiveSettingsFrom(process.env),
   version: versionFrom(process.env),
 };

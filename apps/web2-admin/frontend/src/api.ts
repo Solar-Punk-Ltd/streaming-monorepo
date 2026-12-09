@@ -50,6 +50,22 @@ import {
   type ExportSummary,
 } from '@streaming-monorepo/web2-admin-common';
 import {
+  IMPORT_PATH,
+  importActionPath,
+  importFilePath,
+  importPartSearch,
+  streamImportPath,
+  UPLOAD_STREAMS_PATH,
+  type ImportActionRequest,
+  type ImportCurrentResponse,
+  type ImportOffsetAnswer,
+  type ImportOptionsResponse,
+  type ImportPartAnswer,
+  type ImportStartRequest,
+  type ImportSummary,
+  type UploadStreamInput,
+} from '@streaming-monorepo/web2-admin-common';
+import {
   ARCHIVE_STAMP_PURCHASES_PATH,
   ARCHIVE_STAMPS_PATH,
   ARCHIVE_STREAMS_PATH,
@@ -168,6 +184,7 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import { SIGN_IN_MESSAGES, tooManyAttempts } from './authMessages';
+
 import {
   apiFetch,
   extractApiError,
@@ -914,6 +931,82 @@ export async function fetchCurrentExport(options: { background?: boolean } = {})
 export async function actOnExport(exportId: string, action: ExportAction): Promise<ExportSummary | null> {
   const body: ExportActionRequest = { action };
   return (await sendJson<ExportCurrentResponse>('POST', exportActionPath(exportId), body)).export;
+}
+
+// --- uploading a video into a stream ---------------------------------------------
+
+/** Creates an upload stream: a draft with the upload mark and no stage, which takes one import. */
+export function createUploadStream(input: UploadStreamInput): Promise<Stream> {
+  return sendJson<Stream>('POST', UPLOAD_STREAMS_PATH, input);
+}
+
+/**
+ * The import on the server, which every signed-in user sees, or null. A `background` look, the widget's timer, says
+ * so in a header, and the gate leaves the session's idle clock alone for it.
+ */
+export async function fetchCurrentImport(options: { background?: boolean } = {}): Promise<ImportSummary | null> {
+  const headers = options.background ? { [BACKGROUND_READ_HEADER]: BACKGROUND_READ_VALUE } : undefined;
+  return (await getJson<ImportCurrentResponse>(IMPORT_PATH, headers)).import;
+}
+
+/** What the upload panel needs for one stream: the qualities, the largest file, and why none can start now. */
+export function fetchImportOptions(streamId: string): Promise<ImportOptionsResponse> {
+  return getJson<ImportOptionsResponse>(streamImportPath(streamId));
+}
+
+/** Starts an import of this file into the stream; the answer is the import, receiving, with nothing received. */
+export function startImport(streamId: string, start: ImportStartRequest): Promise<ImportSummary> {
+  return sendJson<ImportSummary>('POST', streamImportPath(streamId), start);
+}
+
+/** Pause, resume, another file, another stamp, cancel, or close the widget; null once the import is gone. */
+export async function actOnImport(importId: string, request: ImportActionRequest): Promise<ImportSummary | null> {
+  return (await sendJson<ImportCurrentResponse>('POST', importActionPath(importId), request)).import;
+}
+
+/** The server holds another amount of the file than the part assumed: go on from `bytesReceived`. */
+export class ImportOffsetError extends Error {
+  constructor(public readonly bytesReceived: number) {
+    super(`The server holds ${bytesReceived} bytes of the file.`);
+    this.name = 'ImportOffsetError';
+  }
+}
+
+/**
+ * Sends one part of the file at `offset`, and answers how much of the file the server holds now. A part the server
+ * refuses for its offset throws {@link ImportOffsetError} with where the server's copy ends. Not a background read:
+ * a file being sent is the operator's own work, so it keeps their session awake.
+ */
+export async function sendImportPart(
+  importId: string,
+  offset: number,
+  part: Blob,
+  signal?: AbortSignal,
+): Promise<number> {
+  const res = await apiFetch(`${importFilePath(importId)}${importPartSearch(offset)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: part,
+    signal,
+  });
+  if (res.status === 409) {
+    let answer: Partial<ImportOffsetAnswer> | null = null;
+    try {
+      answer = (await res.json()) as Partial<ImportOffsetAnswer>;
+    } catch {
+      answer = null;
+    }
+    if (answer?.error === 'import_offset' && typeof answer.bytesReceived === 'number') {
+      throw new ImportOffsetError(answer.bytesReceived);
+    }
+    throw new ApiError(
+      (answer as { message?: string } | null)?.message ?? 'The server did not take that part of the file.',
+      answer?.error ?? null,
+      409,
+    );
+  }
+  if (!res.ok) await failWith(res, 'The server did not take that part of the file.');
+  return ((await res.json()) as ImportPartAnswer).bytesReceived;
 }
 
 // --- archive stamps and the Archive page ----------------------------------------
