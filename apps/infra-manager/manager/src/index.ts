@@ -38,7 +38,10 @@ import { CatalogueDesignationRepository } from './domain/stages/CatalogueDesigna
 import { CatalogueDesignationService } from './domain/stages/CatalogueDesignationService.js';
 import { FundingInventoryService } from './domain/funding/FundingInventoryService.js';
 import { createFundingInventoryRouter } from './api/routes/adminFunding.js';
+import { createFundingAddedRouter } from './api/routes/fundingAdded.js';
 import { createFundingChainRouter } from './api/routes/fundingChain.js';
+import { PostgresFundingAddedStore } from './domain/funding/FundingAddedRepository.js';
+import { FundingAddedService } from './domain/funding/FundingAddedService.js';
 import { FundingChainService } from './domain/funding/FundingChainService.js';
 import { PostgresFundingTransferJournal } from './domain/funding/FundingTransferJournal.js';
 import { createFundingStampRouter } from './api/routes/fundingStamps.js';
@@ -552,14 +555,28 @@ async function main(): Promise<void> {
     chainState: (apiUrl) => new BeeClient(apiUrl, FUNDING_NODE_READ_MS).getChainState(),
     chequebookAddress: (apiUrl) => new BeeClient(apiUrl, FUNDING_NODE_READ_MS).getChequebookAddress(),
     chequebookBalance: (apiUrl) => new BeeClient(apiUrl, FUNDING_NODE_READ_MS).getChequebookBalance(),
+    // Read late: the added lists check additions against this inventory.
+    added: {
+      batches: () => fundingAdded.batches(),
+      chequebooks: () => fundingAdded.chequebooks(),
+    },
   });
   // The funding API's chain side: the brand account the admin signs from, the transfers it signs, and their state,
   // journalled in funding_transfers before anything is broadcast.
   const fundingRpc = config.fundingRpcUrl ?? config.beeRpcEndpoint;
+  // The batches and chequebooks the web2 admin added by hand, kept in funding_added_batches and
+  // funding_added_chequebooks and read from the chain through the funding endpoint. The brand wallet tops them up
+  // by contract calls the chain service relays.
+  const fundingAdded = new FundingAddedService({
+    store: new PostgresFundingAddedStore(database.pool),
+    chain: fundingRpc ? new ChainRpc(fundingRpc) : null,
+    inventory: fundingInventory,
+  });
   const fundingChain = new FundingChainService({
     chain: fundingRpc ? new ChainRpc(fundingRpc) : null,
     journal: new PostgresFundingTransferJournal(database.pool),
     inventory: fundingInventory,
+    added: fundingAdded,
   });
   // The funding API's stamp operations: a top-up or a dilution of a node's batch, or of one of the catalogue node's
   // archive batches, checked against the inventory and the postage contract read now, journalled in
@@ -716,6 +733,7 @@ async function main(): Promise<void> {
           createFundingBatchPurchaseRouter(fundingPurchases),
           createFundingChequebookRouter(fundingChequebooks),
           createFundingArchiveBatchRouter(archiveBatchPorts),
+          createFundingAddedRouter(fundingAdded),
         ],
       },
       managerVersion: config.managerVersion,

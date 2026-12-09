@@ -3,6 +3,21 @@ import { describe, it } from 'node:test';
 
 import {
   ADMIN_FUNDING_PATH,
+  FUNDING_ADDED_BATCHES_PATH,
+  FUNDING_ADDED_CHEQUEBOOKS_PATH,
+  FUNDING_CHEQUEBOOK_FACTORY,
+  FUNDING_CONTRACT_CALL_KINDS,
+  FUNDING_POSTAGE_STAMP,
+  fundingAddedBatchAddSchema,
+  fundingAddedBatchPath,
+  fundingAddedBatchSchema,
+  fundingAddedChequebookAddSchema,
+  fundingAddedChequebookPath,
+  fundingAddedChequebookSchema,
+  fundingAddedRemovalSchema,
+  fundingContractCallRequestSchema,
+  fundingRelayRequestSchema,
+  isFundingContractCall,
   FUNDING_ARCHIVE_BATCHES_PATH,
   FUNDING_BATCH_PURCHASE_PURPOSES,
   FUNDING_BATCH_PURCHASES_PATH,
@@ -246,6 +261,7 @@ describe('the closed lists', () => {
       'stamp_refused',
       'node_unreachable',
       'chequebook_refused',
+      'added_refused',
     ]);
     assert.deepEqual(Object.keys(FUNDING_ERROR_STATUS).sort(), [...FUNDING_ERROR_CODES].sort());
     assert.equal(FUNDING_ERROR_STATUS.funding_off, 404, 'an API that is off looks like no API');
@@ -254,6 +270,8 @@ describe('the closed lists', () => {
     assert.equal(FUNDING_ERROR_STATUS.stamp_refused, 422, 'a stamp operation a check refused');
     assert.equal(FUNDING_ERROR_STATUS.node_unreachable, 502, 'a node whose Bee API did not answer');
     assert.equal(FUNDING_ERROR_STATUS.chequebook_refused, 422, 'a chequebook operation a check refused');
+    assert.equal(FUNDING_ERROR_STATUS.added_refused, 422, 'an added batch or chequebook a check refused');
+    assert.deepEqual(FUNDING_CONTRACT_CALL_KINDS, ['postage_approve', 'postage_topup', 'chequebook_deposit']);
   });
 });
 
@@ -1274,5 +1292,120 @@ describe('what the inventory says for a purchase', () => {
       fundingNodeSchema.safeParse({ ...node(), replacement: { depth: 41, immutable: true } }).success,
       false,
     );
+  });
+});
+
+describe('added batches and chequebooks', () => {
+  const ADDED_AT = '2026-12-09T10:00:00.000Z';
+  const addedBatch = () => ({
+    batchId: BATCH_ID,
+    label: 'Chat batch',
+    owner: WALLET,
+    depth: 20,
+    immutable: false,
+    ttlSeconds: 86_400,
+    state: 'active',
+    readError: null,
+    addedAt: ADDED_AT,
+  });
+  const addedChequebook = () => ({
+    address: CHEQUEBOOK,
+    label: 'Viewer chequebook',
+    totalPlur: '10000000000000000',
+    readError: null,
+    addedAt: ADDED_AT,
+  });
+
+  it('names its paths under the prefix, in lower case, and refuses an id that is not one', () => {
+    assert.equal(FUNDING_ADDED_BATCHES_PATH, `${ADMIN_FUNDING_PATH}/added-batches`);
+    assert.equal(FUNDING_ADDED_CHEQUEBOOKS_PATH, `${ADMIN_FUNDING_PATH}/added-chequebooks`);
+    assert.equal(
+      fundingAddedBatchPath(BATCH_ID.toUpperCase().replace('0X', '0x')),
+      `${FUNDING_ADDED_BATCHES_PATH}/${BATCH_ID}`,
+    );
+    assert.equal(fundingAddedChequebookPath(CHEQUEBOOK), `${FUNDING_ADDED_CHEQUEBOOKS_PATH}/${CHEQUEBOOK}`);
+    assert.throws(() => fundingAddedBatchPath(CHEQUEBOOK));
+    assert.throws(() => fundingAddedChequebookPath(BATCH_ID));
+  });
+
+  it('pins the postage contract and the chequebook factory in lower case', () => {
+    assert.equal(FUNDING_POSTAGE_STAMP, '0x45a1502382541cd610cc9068e88727426b696293');
+    assert.equal(FUNDING_CHEQUEBOOK_FACTORY, '0xc2d5a532cf69aa9a1378737d8ccdef884b6e7420');
+  });
+
+  it('takes an addition with a trimmed label, and refuses no label, a long one and a requester it cannot log', () => {
+    const parsed = fundingAddedBatchAddSchema.parse({ batchId: BATCH_ID, label: '  Chat  ', requestedBy: 'alice' });
+    assert.equal(parsed.label, 'Chat');
+    const refused = (over: Record<string, unknown>) =>
+      !fundingAddedChequebookAddSchema.safeParse({ address: CHEQUEBOOK, label: 'x', requestedBy: 'alice', ...over })
+        .success;
+    assert.ok(refused({ label: '   ' }));
+    assert.ok(refused({ label: 'x'.repeat(65) }));
+    assert.ok(refused({ requestedBy: 'a b' }));
+    assert.ok(refused({ address: BATCH_ID }));
+    assert.ok(fundingAddedRemovalSchema.safeParse({ requestedBy: 'alice' }).success);
+  });
+
+  it('lists an added batch and an added chequebook in the inventory, and parses one without them', () => {
+    const parsed = fundingInventorySchema.parse({
+      ...inventory(),
+      addedBatches: [addedBatch()],
+      addedChequebooks: [addedChequebook()],
+    });
+    assert.equal(parsed.addedBatches?.[0]?.label, 'Chat batch');
+    assert.equal(parsed.addedChequebooks?.[0]?.totalPlur, '10000000000000000');
+    assert.equal(fundingInventorySchema.parse(inventory()).addedBatches, undefined);
+  });
+
+  it('takes an added batch the chain could not be read about, with null readings and the reason', () => {
+    const unread = { ...addedBatch(), owner: null, depth: null, immutable: null, ttlSeconds: null, state: 'unknown' };
+    assert.ok(fundingAddedBatchSchema.safeParse({ ...unread, readError: 'The chain did not answer.' }).success);
+    assert.ok(
+      fundingAddedChequebookSchema.safeParse({ ...addedChequebook(), totalPlur: null, readError: 'x' }).success,
+    );
+  });
+
+  it('takes the three contract calls, each with its own fields, and tells them from a transfer', () => {
+    const raw = '0x02f8';
+    const approve = {
+      requestId: REQUEST_ID,
+      kind: 'postage_approve',
+      batchId: BATCH_ID,
+      amountPerChunkPlur: '5',
+      amount: '5242880',
+      rawTransaction: raw,
+    };
+    const topUp = {
+      requestId: REQUEST_ID,
+      kind: 'postage_topup',
+      batchId: BATCH_ID,
+      amountPerChunkPlur: '5',
+      rawTransaction: raw,
+    };
+    const deposit = {
+      requestId: REQUEST_ID,
+      kind: 'chequebook_deposit',
+      to: CHEQUEBOOK,
+      amount: '7',
+      rawTransaction: raw,
+    };
+    for (const call of [approve, topUp, deposit]) {
+      const parsed = fundingRelayRequestSchema.parse(call);
+      assert.ok(isFundingContractCall(parsed), call.kind);
+    }
+    assert.equal(isFundingContractCall(fundingRelayRequestSchema.parse(transferRequest())), false);
+    assert.ok(!fundingContractCallRequestSchema.safeParse({ ...approve, amount: undefined }).success);
+    assert.ok(!fundingContractCallRequestSchema.safeParse({ ...topUp, amountPerChunkPlur: '0' }).success);
+    assert.ok(!fundingContractCallRequestSchema.safeParse({ ...deposit, to: BATCH_ID }).success);
+  });
+
+  it('takes the gas of an approval and a top-up on the account, and an account without them', () => {
+    const parsed = fundingAccountAnswerSchema.parse({
+      ...account(),
+      gasBzzApprove: '65000',
+      gasPostageTopUp: '250000',
+    });
+    assert.equal(parsed.gasPostageTopUp, '250000');
+    assert.equal(fundingAccountAnswerSchema.parse(account()).gasBzzApprove, undefined);
   });
 });
