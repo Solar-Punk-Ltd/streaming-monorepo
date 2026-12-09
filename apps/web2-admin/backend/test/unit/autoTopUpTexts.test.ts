@@ -274,7 +274,7 @@ describe('the warnings, each as its first notice shows it', () => {
     );
   });
 
-  it("a gateway's low chequebook: deposited through its own Bee API, since the admin can't move it", () => {
+  it("a gateway's low chequebook: deposited on the Chequebooks tab, where the brand wallet pays by contract", () => {
     const message = chequebookLowWarningText({
       nodeLabel: 'gateway-1',
       gateway: true,
@@ -285,10 +285,9 @@ describe('the warnings, each as its first notice shows it', () => {
       first('chequebook_low', message),
       lines(
         '[Funding] Chequebook low: gateway-1',
-        "0.75 xBZZ left (warning at 1.00). Deposit through the gateway's own Bee API; the admin can't move it.",
+        '0.75 xBZZ left (warning at 1.00). Deposit on Funding → Chequebooks; the brand wallet pays by contract.',
       ),
     );
-    assert.doesNotMatch(message, /Chequebooks/);
   });
 
   it('a message kept in the old one-paragraph form is named by its kind', () => {

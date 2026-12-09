@@ -12,8 +12,10 @@ import { NOT_TOPPED_UP_YET, xbzzText } from '../components/funding/autoTopUp';
 import { formatDateTime } from '../dateUtil';
 import { FundingPage } from '../pages/FundingPage';
 import {
+  ADDED_BATCH_ID,
   BATCH,
   DAY,
+  makeAddedBatch,
   makeArchiveStamps,
   makeAutoTopUpView,
   makeBatch,
@@ -107,6 +109,21 @@ describe('the Auto top-up switch on the Stamps tab', () => {
     await waitFor(() => expect(switchOf('pool-360p')).toBeChecked());
     expect(markBodies(fetchMock)).toEqual([{ marked: true, items: [{ nodeId: 'stage-2:360p', batchId: BATCH.rung }] }]);
     expect(rowOf('Batches of Second stage', 'pool-360p').getByText(NOT_TOPPED_UP_YET)).toBeInTheDocument();
+  });
+
+  it('marks an added batch for auto top-up under its added id', async () => {
+    const fetchMock = serve(
+      () => makeStampView({ addedBatches: [makeAddedBatch()] }),
+      () => makeAutoTopUpView(),
+    );
+    await openStamps();
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'Auto top-up for the added batch Partner batch' }));
+    await waitFor(() =>
+      expect(markBodies(fetchMock)).toEqual([
+        { marked: true, items: [{ nodeId: `added:${ADDED_BATCH_ID}`, batchId: ADDED_BATCH_ID }] },
+      ]),
+    );
   });
 
   it("shows a marked row's last automatic top-up, its next one, and what stopped the last attempt", async () => {

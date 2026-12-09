@@ -74,6 +74,7 @@ export interface AutoControls {
 
 /** The switch's name, which says which batch it marks, as the row's tick box names it. */
 function switchLabel(row: BatchRow): string {
+  if (row.added) return `Auto top-up for the added batch ${row.added.label}`;
   return row.archive
     ? `Auto top-up for the archive stamp ${row.archive.label ?? shortHex(row.batch.batchId)}`
     : `Auto top-up for the batch of ${row.node.label}`;
@@ -220,7 +221,7 @@ export function useAutoTopUpMarks(
 
 /** What the bar says the switch does. */
 export const AUTO_TOP_UP_CAPTION =
-  'Auto top-up keeps a marked batch alive: under the threshold, its node tops it up to the level, and the brand wallet sends a short node what it lacks a day after an alert. The Auto top-up tab holds the numbers.';
+  'Auto top-up keeps a marked batch alive: under the threshold, its node tops it up to the level, and the brand wallet sends a short node what it lacks a day after an alert, or tops an added batch up itself. The Auto top-up tab holds the numbers.';
 
 /**
  * Auto top-up for the ticked batches: on for those not marked yet, off for those that are, as Select all and the
