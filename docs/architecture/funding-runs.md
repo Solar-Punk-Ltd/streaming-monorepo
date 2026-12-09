@@ -135,6 +135,10 @@ Runs share the brand wallet and the manager, each of which carries one thing at 
 - **The admin buys one archive stamp at a time.** While an archive stamp's purchase is under way,
   from the Stamps tab or for an archive, another archive stamp's run at Run waits and says so.
   Several such runs fund the catalogue node meanwhile.
+- **The brand wallet's contract calls take its turn too.** The top-up of an added batch and the
+  deposit into an added or a gateway's chequebook are signed by the brand wallet
+  ([funding.md](funding.md#one-top-up-two-routes)), one at a time, behind any other send or call of
+  the brand wallet that is on its way.
 - **Buy new waits for nothing.** One purchase runs on a node's row at a time, and a row is in one
   run.
 - **A wait is a step held, never a step queued.** The admin stores no password and no confirm. Once
@@ -145,20 +149,24 @@ They take their turn at the brand wallet and the manager as a run does.
 
 ## The steps a user takes
 
-| Step                  | When it is offered                                                       | What the admin does                                                                                                                                           |
-| --------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Send                  | At What's needed, and at Arrival once it is slow, while the turn is free | Checks the acting user's own password, then makes one send: each node's need at What's needed, and what each node still lacks of its target at a slow arrival |
-| Fix the needs afresh  | At Run, before the operation is asked for                                | Replaces the needs with what the console read, and fixes the targets from its own reading                                                                     |
-| Ask for the operation | At Run, while the turn is free                                           | Checks that the request names what the run chose and nothing else, then asks the operation's own service                                                      |
-| Cancel run            | While nothing has moved: no send made and no operation asked for         | Gives the run up. It leaves the list at once and frees its place and what it held                                                                             |
-| End run               | Once a send was made and has settled, before the operation is asked for  | Ends the run as failed. What was sent stays on the nodes. It frees its place and what it held                                                                 |
-| Dismiss               | Once the run has finished, done or failed                                | Takes it off the list, for everyone                                                                                                                           |
+| Step                  | When it is offered                                                       | What the admin does                                                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Send                  | At What's needed, and at Arrival once it is slow, while the turn is free | Checks the acting user's own password, then makes one send: each node's need at What's needed, and what each node still lacks of its target at a slow arrival                                                    |
+| Fix the needs afresh  | At Run, before the operation is asked for                                | Replaces the needs with what the console read, and fixes the targets from its own reading                                                                                                                        |
+| Ask for the operation | At Run, while the turn is free                                           | Checks the acting user's own password when the run holds an item the brand wallet pays for by contract, checks that the request names what the run chose and nothing else, then asks the operation's own service |
+| Cancel run            | While nothing has moved: no send made and no operation asked for         | Gives the run up. It leaves the list at once and frees its place and what it held                                                                                                                                |
+| End run               | Once a send was made and has settled, before the operation is asked for  | Ends the run as failed. What was sent stays on the nodes. It frees its place and what it held                                                                                                                    |
+| Dismiss               | Once the run has finished, done or failed                                | Takes it off the list, for everyone                                                                                                                                                                              |
 
 - The operation's request is the one its confirm step built at the price read then. It carries the
   same batches, each once, with the same days or steps; the same target, and the chosen chequebooks
   that still move; the same node, purpose, depth, kind and days; the same archive stamp. The
   operation's own service checks the rest as it does outside a run, and its refusal is said in the
   confirm step: a price that moved, a wallet that is short, a batch whose depth changed.
+- A run of added batches, added chequebooks or gateways' chequebooks has nothing to fund: What's
+  needed, Send and Arrival read "Not needed", and only the brand wallet is checked. A run that holds
+  them beside the nodes' own items funds the nodes as usual. The password asked at Run is not kept:
+  a wrong one is said in the confirm step, and Cancel in its dialog asks for nothing.
 - A run ended by a user says "Ended by" the user "before the operation was asked for. What was sent
   stays on the nodes."
 - Cancel run and End run ask first, "Cancel this run?" and "End this run?". The question's button
