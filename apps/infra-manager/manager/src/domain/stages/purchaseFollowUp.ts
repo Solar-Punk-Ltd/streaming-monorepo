@@ -16,6 +16,7 @@ import {
 import { TRANSITIONAL_STATUSES } from '../../types/index.js';
 import type { Profile } from '../../types/index.js';
 import type { BeeStamp } from '../BeeClient.js';
+import type { AdmissionHold, AdmissionRefusal } from '../deployAttempts.js';
 import {
   CatalogueNodeInputError,
   DeployAttemptRefusedError,
@@ -64,6 +65,11 @@ export interface PurchaseFollowUpPortsDeps {
    * node answered.
    */
   batchOnNode: (profile: Profile, batchId: string) => Promise<BeeStamp>;
+  /**
+   * Why a deploy of the stage would be refused now, with what holds it, or null: the deploy's own admission question,
+   * read only. It claims nothing, writes no attempt and starts no deploy.
+   */
+  admission: (profile: Profile) => Promise<AdmissionRefusal | null>;
   settings: Pick<DeploymentSettingsService, 'catalog' | 'apply'>;
   ingest: Pick<IngestHealthService, 'read'>;
   catalogue: Pick<CatalogueDesignationService, 'read' | 'designate' | 'release'>;
@@ -170,9 +176,18 @@ const SEE_THE_LOG = 'The manager’s log says why.';
 /** Why a stage's restart did not bring the batch, where the stage's own page says what the deploy met. */
 export const UPLOADER_DID_NOT_START = 'The uploader did not start. The manager’s stage page shows why.';
 
-/** Why a stage's restart did not start because an earlier deploy attempt of it is left blocked. */
-export const EARLIER_DEPLOY_BLOCKED =
-  'An earlier deploy of this stage is blocked. Release it on the manager’s stage page, then Try again.';
+/** Why a stage's restart waits: an earlier deploy attempt of its own, blocked or still open, holds it. */
+export const OWN_DEPLOY_HELD =
+  'An earlier deploy of this stage is held. Release it on the manager’s stage page; the restart follows on its own.';
+
+/** Why a stage's restart waits: another stage's build holds the host's shared image tags. */
+export const OTHER_DEPLOY_RUNNING =
+  'A deploy of another stage is running on this host. The restart follows once it ends.';
+
+/** What a stage's line says while a deploy of this kind holds its restart. */
+function deployHeldMessage(hold: AdmissionHold): string {
+  return hold === 'shared' ? OTHER_DEPLOY_RUNNING : OWN_DEPLOY_HELD;
+}
 
 /**
  * Runs one call of a port. A rejection with a sentence of this module's own, or with the catalogue designation's own
@@ -337,10 +352,15 @@ function startedKey(stageId: string, batchId: string): string {
  * the one **Apply now** runs, and the look remembers in this process the Applies it started, so one that ended
  * without the batch answers `failed` until the follow-up is asked to check again. A manager that restarted has
  * forgotten them, and starts the Apply again where one is due.
+ *
+ * A restart a deploy refused waits for that deploy (`waiting_deploy`): each look at such a stage only asks whether a
+ * deploy would be refused now, reading, and goes on as for any stage once none would.
  */
 class StageApplier implements PurchaseStageApplier {
   /** By {@link startedKey}. */
   private readonly started = new Map<string, StartedApply>();
+  /** The sentence of the hold each waiting restart last logged, by {@link startedKey}, so it is logged once a hold. */
+  private readonly holds = new Map<string, string>();
   private readonly pause: (ms: number) => Promise<void>;
   private readonly now: () => number;
 
@@ -354,12 +374,13 @@ class StageApplier implements PurchaseStageApplier {
     batchId: string;
     force: boolean;
     retryFailed: boolean;
+    waitingDeploy?: boolean;
   }): Promise<PurchaseStageLook> {
     const batchId = normalBatchId(input.batchId);
     const profiles = await this.deps.profiles.list();
     const stage = profiles.find((profile) => profile.instance_id === input.stageId);
     if (!stage) {
-      this.started.delete(startedKey(input.stageId, batchId));
+      this.forget(input.stageId, batchId);
       return { apply: 'stopped', message: 'The stage is no longer on this manager.' };
     }
     if ((TRANSITIONAL_STATUSES as readonly string[]).includes(stage.status)) {
@@ -368,11 +389,11 @@ class StageApplier implements PurchaseStageApplier {
 
     const catalog = await this.deps.settings.catalog(stage.name);
     if (runsWithBatch(catalog.entries, batchId)) {
-      this.started.delete(startedKey(input.stageId, batchId));
+      this.forget(input.stageId, batchId);
       return { apply: 'applied', message: null };
     }
     if (!catalog.running) {
-      this.started.delete(startedKey(input.stageId, batchId));
+      this.forget(input.stageId, batchId);
       return { apply: 'stopped', message: 'The stage does not run. Its next start pays with the new batch.' };
     }
     if (!(await this.follows(stage, batchId, profiles))) {
@@ -409,6 +430,16 @@ class StageApplier implements PurchaseStageApplier {
       this.started.delete(startedKey(input.stageId, batchId));
     }
 
+    // A restart a deploy refused waits while a deploy would still be refused: the look only asks, reading, and
+    // claims, writes and deploys nothing. Once none would, it goes on as for any stage.
+    if (input.waitingDeploy) {
+      const held = await this.deps.admission(stage);
+      if (held) return this.waitForDeploy(stage, batchId, held);
+      if (this.holds.delete(startedKey(input.stageId, batchId))) {
+        logger.info(`[BatchPurchase] ${stage.name}: no deploy holds its restart now`);
+      }
+    }
+
     // The uploader starts only when every rung it pays with has a batch its start check takes: a restart before then
     // leaves it refusing to start, so the stage waits, and every look reads the rungs again.
     const refused = await this.refusedRungs(stage, catalog.entries, null);
@@ -433,6 +464,26 @@ class StageApplier implements PurchaseStageApplier {
     const waitingNow = waitingSettings(now);
     if (waitingNow) return waitingNow;
     return this.apply(stage, batchId);
+  }
+
+  /** Forgets what this process kept of a stage's restart for a batch, once that restart is over. */
+  private forget(stageId: string, batchId: string): void {
+    this.started.delete(startedKey(stageId, batchId));
+    this.holds.delete(startedKey(stageId, batchId));
+  }
+
+  /**
+   * The look of a stage whose restart a deploy holds, `waiting_deploy`, with the sentence for its kind of hold. The
+   * hold's own sentence, which names the attempt, goes to the log when the stage starts to wait and again when the
+   * hold changes, never on every look.
+   */
+  private waitForDeploy(stage: Profile, batchId: string, held: AdmissionRefusal): PurchaseStageLook {
+    const key = startedKey(stage.instance_id, batchId);
+    if (this.holds.get(key) !== held.reason) {
+      this.holds.set(key, held.reason);
+      logger.info(`[BatchPurchase] ${stage.name}: its restart waits for a deploy: ${held.reason}`);
+    }
+    return { apply: 'waiting_deploy', message: deployHeldMessage(held.hold) };
   }
 
   /**
@@ -550,15 +601,16 @@ class StageApplier implements PurchaseStageApplier {
         logger.info(`[BatchPurchase] ${stage.name}: a deploy of it is under way, so it was not applied again`);
         return { apply: 'applying', message: null };
       }
-      // The engine settings refusal says what to fix, and is passed on unless it names an address; an earlier deploy
-      // left blocked is released on the stage's page; any other refusal can carry a host's, from a deploy or an ssh
-      // failure, and goes to the log alone.
+      // A deploy holds the stage, an earlier attempt of its own or another stage's build: the restart waits for it.
+      // A refusal that names no hold is waited for as the stage's own, and the next look's question finds none.
+      if (err instanceof DeployAttemptRefusedError) {
+        this.started.delete(startedKey(stage.instance_id, batchId));
+        return this.waitForDeploy(stage, batchId, { hold: err.hold ?? 'own', reason: err.reason });
+      }
+      // The engine settings refusal says what to fix, and is passed on unless it names an address; any other refusal
+      // can carry a host's, from a deploy or an ssh failure, and goes to the log alone.
       const passed = err instanceof EngineSettingsRefusedError && !namesAnAddress(err.reason);
-      const error = passed
-        ? `The Apply did not start: ${err.reason}`
-        : err instanceof DeployAttemptRefusedError
-          ? EARLIER_DEPLOY_BLOCKED
-          : UPLOADER_DID_NOT_START;
+      const error = passed ? `The Apply did not start: ${err.reason}` : UPLOADER_DID_NOT_START;
       this.started.set(startedKey(stage.instance_id, batchId), { at, error, logged: true });
       logger.warn(`[BatchPurchase] ${stage.name}: the Apply did not start: ${getErrorMessage(err)}`);
       return { apply: 'failed', message: error };

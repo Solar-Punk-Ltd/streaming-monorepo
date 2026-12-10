@@ -26,8 +26,10 @@ import {
 } from '@streaming-infra-manager/common';
 
 import type { BeeStamp } from '../../src/domain/BeeClient.js';
+import type { AdmissionRefusal } from '../../src/domain/deployAttempts.js';
 import { BeeHttpError } from '../../src/domain/errors/BeeHttpError.js';
 import { DeployAttemptRefusedError, ProfileBusyError, ProfileConfigError } from '../../src/domain/errors/index.js';
+import { Logger } from '../../src/domain/Logger.js';
 import { IngestHealthService, type MarkedLogLines } from '../../src/domain/ingestHealth/IngestHealthService.js';
 import { CatalogueDesignationService } from '../../src/domain/stages/CatalogueDesignationService.js';
 import {
@@ -117,6 +119,10 @@ class World {
   batches = new Map<string, BeeStamp | Error>();
   /** The batch reads, `<node> <batch>`, in order. */
   batchReads: string[] = [];
+  /** What the read-only admission question answers: the hold, none, or the error it throws. */
+  admission: AdmissionRefusal | null | Error = null;
+  /** The deployments the admission question was asked for, in order. */
+  admissionReads: string[] = [];
 
   deps(catalogue: PurchaseFollowUpPortsDeps['catalogue'] = unusedCatalogue): PurchaseFollowUpPortsDeps {
     return {
@@ -162,6 +168,11 @@ class World {
         },
       },
       ingest: { read: async () => this.readings.shift() ?? idle },
+      admission: async (profile) => {
+        this.admissionReads.push(profile.name);
+        if (this.admission instanceof Error) throw this.admission;
+        return this.admission;
+      },
       catalogue,
       pause: async (ms) => {
         this.pauses.push(ms);
@@ -811,15 +822,6 @@ describe('the rungs before a restart', () => {
     assert.deepEqual(world.applied, ['main:main-instance', 'main:main-instance']);
   });
 
-  it('answers failed, saying where to release it, when an earlier deploy of the stage is left blocked', async () => {
-    world.applyError = new DeployAttemptRefusedError('main', 'deploy attempt 12 on 203.0.113.9 is blocked');
-
-    assert.deepEqual(await look(), {
-      apply: 'failed',
-      message: 'An earlier deploy of this stage is blocked. Release it on the manager’s stage page, then Try again.',
-    });
-  });
-
   it('says whether every other rung passes, for a stage that waits for the bought one, without applying', async () => {
     const ready = (rungProfileName: string) =>
       world.ports().stages.othersReady({ stageId: 'main-instance', rungProfileName });
@@ -829,6 +831,130 @@ describe('the rungs before a restart', () => {
     world.batches.set(`pool-1080p ${R1080}`, absent());
     assert.equal(await ready('pool-360p'), false);
     assert.deepEqual(world.applied, []);
+  });
+});
+
+describe('a restart a held deploy refuses', () => {
+  const OWN_HELD =
+    'An earlier deploy of this stage is held. Release it on the manager’s stage page; the restart follows on its own.';
+  const OTHER_RUNNING = 'A deploy of another stage is running on this host. The restart follows once it ends.';
+  const blocked: AdmissionRefusal = {
+    hold: 'own',
+    reason:
+      'main has a blocked deploy attempt, job-12: srs was never seen. A person releases it after checking the host.',
+  };
+  const shared: AdmissionRefusal = {
+    hold: 'shared',
+    reason: 'A deploy of other (attempt job-34) is building on this daemon, and this version builds shared image tags.',
+  };
+  const refusal = (held: AdmissionRefusal) => new DeployAttemptRefusedError('main', held.reason, held.hold);
+  let ports: PurchaseFollowUpPorts;
+  const look = (over: Partial<{ force: boolean; retryFailed: boolean; waitingDeploy: boolean }> = {}) =>
+    ports.stages.look({ stageId: 'main-instance', batchId: BOUGHT, force: false, retryFailed: false, ...over });
+
+  beforeEach(() => {
+    world.profiles = [{ ...RUNG, stamp_id: BOUGHT }, stageProfile('main')];
+    world.followers.set('pool-360p', [{ stage: stageProfile('main'), following: true }]);
+    world.catalogs.set('main', catalogOf({}));
+    ports = world.ports();
+  });
+
+  it('waits instead of failing, and restarts on a later pass once admission passes', async () => {
+    world.applyError = refusal(blocked);
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OWN_HELD });
+
+    world.applyError = null;
+    world.admission = blocked;
+    assert.deepEqual(await look({ waitingDeploy: true }), { apply: 'waiting_deploy', message: OWN_HELD });
+    assert.deepEqual(world.applied, []);
+
+    world.admission = null;
+    assert.deepEqual(await look({ waitingDeploy: true }), { apply: 'applying', message: null });
+    assert.deepEqual(world.applied, ['main:main-instance']);
+  });
+
+  it("says to release the stage's own attempt, blocked or still open", async () => {
+    world.applyError = refusal(blocked);
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OWN_HELD });
+
+    world.applyError = new DeployAttemptRefusedError('main', 'main has a deploy attempt still running, job-12.', 'own');
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OWN_HELD });
+
+    world.admission = blocked;
+    assert.deepEqual(await look({ waitingDeploy: true }), { apply: 'waiting_deploy', message: OWN_HELD });
+  });
+
+  it("says that another stage's build runs, and that the restart follows once it ends", async () => {
+    world.applyError = refusal(shared);
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OTHER_RUNNING });
+
+    world.admission = shared;
+    assert.deepEqual(await look({ waitingDeploy: true }), { apply: 'waiting_deploy', message: OTHER_RUNNING });
+  });
+
+  it('only asks about admission while the hold stays: no rung read, no broadcast read, no Apply', async () => {
+    world.admission = blocked;
+    world.pools.set(`360p@http://192.0.2.10:10025<${BOUGHT}>`, [
+      { rung: '360p', batchId: BOUGHT, node: world.profiles[0]! },
+    ]);
+
+    for (let pass = 0; pass < 3; pass += 1) {
+      assert.equal((await look({ waitingDeploy: true })).apply, 'waiting_deploy');
+    }
+    assert.deepEqual(world.admissionReads, ['main', 'main', 'main']);
+    assert.deepEqual(world.batchReads, [], 'no rung was read');
+    assert.deepEqual(world.pauses, [], 'no broadcast was read');
+    assert.deepEqual(world.applyOnly, [], 'no Apply was started');
+  });
+
+  it('goes through the whole look once admission passes: a rung refused now waits for its batch', async () => {
+    world.admission = null;
+    world.pools.set(`360p@http://192.0.2.10:10025<${BOUGHT}>`, [
+      { rung: '360p', batchId: BOUGHT, node: world.profiles[0]! },
+    ]);
+    world.batches.set(`pool-360p ${BOUGHT}`, usableBatch(BOUGHT, { usable: false }));
+
+    assert.equal((await look({ waitingDeploy: true })).apply, 'waiting_batches');
+    assert.deepEqual(world.applied, []);
+  });
+
+  it('logs the hold once when the stage starts to wait, and again only when the hold changes', async (t) => {
+    const lines: string[] = [];
+    for (const level of ['info', 'warn', 'debug'] as const) {
+      t.mock.method(Logger.prototype, level, (...args: unknown[]) => void lines.push(args.map(String).join(' ')));
+    }
+    world.applyError = refusal(blocked);
+    await look();
+    world.admission = blocked;
+    for (let pass = 0; pass < 3; pass += 1) await look({ waitingDeploy: true });
+    const held = lines.filter((line) => line.includes('waits for a deploy'));
+    assert.equal(held.length, 1, held.join('\n'));
+    assert.match(held[0]!, /job-12/);
+
+    world.admission = shared;
+    for (let pass = 0; pass < 3; pass += 1) await look({ waitingDeploy: true });
+    const changed = lines.filter((line) => line.includes('waits for a deploy'));
+    assert.equal(changed.length, 2, changed.join('\n'));
+    assert.match(changed[1]!, /job-34/);
+  });
+
+  it('leaves the stage as it was when the admission question cannot be answered', async () => {
+    world.admission = new Error('ssh: connect to host 203.0.113.9 port 22: timed out');
+
+    await assert.rejects(look({ waitingDeploy: true }), (err: unknown) => {
+      assert.ok(err instanceof PurchaseFollowUpError);
+      assert.equal(namesAnAddress(err.message), false);
+      return true;
+    });
+    assert.deepEqual(world.applyOnly, []);
+  });
+
+  it('waits the same way for a refusal that names no hold', async () => {
+    world.applyError = new DeployAttemptRefusedError(
+      'main',
+      'The prepared deploy attempt changed. No deploy was started.',
+    );
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OWN_HELD });
   });
 });
 

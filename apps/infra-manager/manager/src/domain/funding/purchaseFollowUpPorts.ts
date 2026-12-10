@@ -80,6 +80,10 @@ export interface PurchaseStageApplier {
    * - a rung the uploader pays with after the Apply has a batch the uploader's start check refuses, read on the rung's
    *   node before the broadcast is: `waiting_batches`, naming the rungs. An Apply that ended without the batch answers
    *   it as well while a rung is refused, and the stage is applied again once every rung passes;
+   * - the Apply was refused because a deploy holds the stage, an earlier attempt of its own, blocked or still open, or
+   *   another stage's build on the same host: `waiting_deploy`, saying which. With `waitingDeploy`, for a stage that
+   *   waits so, the look first asks whether a deploy would be refused now, reading and claiming nothing, answers
+   *   `waiting_deploy` again while one would, and goes on as for any stage once none would;
    * - otherwise it starts the stage's settings Apply, the one the manager's console runs, and answers `applying`.
    *
    * With `force`, a live broadcast and one that cannot be told are passed over and the Apply starts: the admin's
@@ -90,7 +94,13 @@ export interface PurchaseStageApplier {
    * manager that restarted starts the Apply once more where one is due. It never rejects for a stage's own trouble; it rejects only when the stage
    * could not be read at all, and the follow-up then looks again at its next turn.
    */
-  look(input: { stageId: string; batchId: string; force: boolean; retryFailed: boolean }): Promise<PurchaseStageLook>;
+  look(input: {
+    stageId: string;
+    batchId: string;
+    force: boolean;
+    retryFailed: boolean;
+    waitingDeploy?: boolean;
+  }): Promise<PurchaseStageLook>;
 
   /**
    * Whether the stage's uploader would start once the batch bought for the rung on `rungProfileName` is usable: every

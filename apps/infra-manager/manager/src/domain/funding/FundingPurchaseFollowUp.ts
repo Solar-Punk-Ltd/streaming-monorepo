@@ -471,8 +471,8 @@ export class FundingPurchaseFollowUp {
   }
 
   /**
-   * The admin's Skip restart: one stage of a rung purchase that waits for its rungs' batches or whose restart failed
-   * becomes `skipped`, which is settled, and the purchase is `done` once every stage is. The batch stays set on the
+   * The admin's Skip restart: one stage of a rung purchase that waits for its rungs' batches or for a deploy that holds
+   * it, or whose restart failed, becomes `skipped`, which is settled, and the purchase is `done` once every stage is. The batch stays set on the
    * rung, and nothing else changes. Taken only while that stage is skippable (`fundingPurchaseSkippable`); refused with
    * `stamp_refused` otherwise.
    */
@@ -497,7 +497,8 @@ export class FundingPurchaseFollowUp {
 
   /**
    * The admin's Check again: takes up a purchase that stopped as `failed` after its batch was bought, reading the node
-   * once, and a rung purchase's stages whose Apply failed or that wait for their rungs' batches. It records the ask and
+   * once, and a rung purchase's stages whose Apply failed or that wait for their rungs' batches or for a deploy that
+   * holds them. It records the ask and
    * answers at once: the work runs behind it, after this purchase's work under way and before any later one, so the
    * answer never waits for a pass that reads a stage's broadcast. Refused with `stamp_refused` when nothing stopped.
    */
@@ -514,8 +515,8 @@ export class FundingPurchaseFollowUp {
         return;
       }
       if (row.purpose === 'rung' && row.step === 'set') {
-        const asked = (await this.deps.journal.stagesOf(requestId)).filter(
-          (stage) => stage.apply === 'failed' || stage.apply === 'waiting_batches',
+        const asked = (await this.deps.journal.stagesOf(requestId)).filter((stage) =>
+          fundingPurchaseSkippable(stage.apply),
         );
         if (asked.length > 0) {
           for (const stage of asked) this.retryAsked.add(`${requestId} ${stage.stageId}`);
@@ -807,7 +808,7 @@ export class FundingPurchaseFollowUp {
   /**
    * One pass over a rung purchase's stages, at most one Apply at a time: an Apply under way is looked at first and ends
    * the pass while it still runs; then each unsettled stage in order, until a look starts an Apply. A stage the check
-   * asked for is looked at with `retryFailed`. A look that rejects leaves its stage as it was for the next pass.
+   * asked for is looked at with `retryFailed`, and one that waits for a deploy with `waitingDeploy`. A look that rejects leaves its stage as it was for the next pass.
    */
   private async passStages(row: FundingStampPurchaseRow): Promise<void> {
     if (row.batchId === null) return;
@@ -820,7 +821,13 @@ export class FundingPurchaseFollowUp {
       const retryFailed = this.retryAsked.has(key);
       let look;
       try {
-        look = await this.deps.stages.look({ stageId: stage.stageId, batchId, force: false, retryFailed });
+        look = await this.deps.stages.look({
+          stageId: stage.stageId,
+          batchId,
+          force: false,
+          retryFailed,
+          waitingDeploy: stage.apply === 'waiting_deploy',
+        });
       } catch (err) {
         logger.debug(
           `[Funding] batch purchase ${row.requestId} could not look at stage ${stage.name} this time: ${getErrorMessage(err)}`,
