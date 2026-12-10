@@ -112,15 +112,15 @@ export function isPurchaseOpen(state: BatchPurchaseState): boolean {
 }
 
 /**
- * Whether Check again is offered: the purchase failed with its batch bought, a stage's restart failed, or the move of
- * the catalogue onto it failed.
+ * Whether Check again is offered: the purchase failed with its batch bought, a stage's restart failed or waits for its
+ * rungs' batches, or the move of the catalogue onto it failed.
  */
 export function purchaseCanCheckAgain(
   row: Pick<BatchPurchaseRow, 'state' | 'batchId' | 'stages'>,
   move: Pick<PurchasedMoveReading, 'state'> | null,
 ): boolean {
   if (row.state === 'failed') return row.batchId !== null;
-  if (row.stages.some((stage) => stage.apply === 'failed')) return true;
+  if (row.stages.some((stage) => fundingPurchaseSkippable(stage.apply))) return true;
   return row.state === 'moving' && move?.state === 'failed';
 }
 

@@ -430,6 +430,22 @@ describe("BatchPurchaseService: a rung's purchase", () => {
     assert.equal(await service.skip(TEST_OPERATOR, '99999999-0000-4000-8000-000000000000', FOLLOWING_STAGE), null);
   });
 
+  it('offers Check again for a stage that waits for its rungs’ batches, and takes it to the manager', async () => {
+    const started = await service.start(TEST_OPERATOR, rung());
+    const waiting = {
+      stageId: FOLLOWING_STAGE,
+      name: 'Main stage',
+      apply: 'waiting_batches' as const,
+      message: '480p has no usable batch.',
+    };
+    managerSays(started, { step: 'set', usable: true, stages: [waiting] });
+    assert.equal((await read(started.id)).canCheckAgain, true);
+
+    await service.check(TEST_OPERATOR, started.id);
+
+    assert.deepEqual(manager.checks, [started.id]);
+  });
+
   it("carries the manager's refusal of a restart as the admin's", async () => {
     const started = await service.start(TEST_OPERATOR, rung());
     managerSays(started, {
