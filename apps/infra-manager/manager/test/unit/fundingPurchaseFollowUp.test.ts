@@ -173,6 +173,7 @@ class FakePorts {
       const queue = this.answers.get(input.stageId) ?? [{ apply: 'applying', message: null }];
       return queue.length > 1 ? queue.shift()! : queue[0]!;
     },
+    othersReady: async () => true,
   };
 
   readonly catalogue: PurchasedCatalogueBatches = {

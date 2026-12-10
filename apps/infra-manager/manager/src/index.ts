@@ -604,6 +604,8 @@ async function main(): Promise<void> {
     settings: deploymentSettingsService,
     ingest: ingestHealthService,
     catalogue: catalogueService,
+    // Each rung's batch is read before a stage restarts, on its node's Bee API, as the follow-up reads a bought batch.
+    batchOnNode: (profile, batchId) => new BeeClient(beeApiUrlFor(profile), FUNDING_NODE_READ_MS).getStamp(batchId),
   });
   // What follows a batch purchase, in the background every 30 seconds and at boot, from the step its row holds: a
   // usable batch set on its rung and the stages that follow it applied one at a time, designated for the catalogue, or

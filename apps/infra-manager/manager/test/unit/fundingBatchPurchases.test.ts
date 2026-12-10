@@ -292,7 +292,7 @@ function setup(options: SetupOptions = {}) {
     catalogue: { read: async () => designation },
     designator,
     rungs: { current: unreachable, set: unreachable },
-    stages: { look: unreachable },
+    stages: { look: unreachable, othersReady: unreachable },
     catalogueBatches: { current: unreachable, designate: unreachable, release: unreachable },
     now: () => now,
   });
@@ -1103,7 +1103,7 @@ describe('a purchase through the real BeeClient', () => {
       catalogue: { read: async () => emptyCatalogueDesignationRow() },
       designator: new FakeDesignator(),
       rungs: { current: unreachable, set: unreachable },
-      stages: { look: unreachable },
+      stages: { look: unreachable, othersReady: unreachable },
       catalogueBatches: { current: unreachable, designate: unreachable, release: unreachable },
       now: () => START,
     });

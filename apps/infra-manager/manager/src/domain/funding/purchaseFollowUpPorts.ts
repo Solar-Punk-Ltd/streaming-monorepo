@@ -71,6 +71,9 @@ export interface PurchaseStageApplier {
    * - the running uploader is behind on another saved setting beside the batch: `waiting_settings`, naming the keys;
    * - a broadcast is live, read twice `PURCHASE_LIVE_READ_GAP_MS` apart: `waiting_live`;
    * - whether one is live cannot be told: `waiting_unknown`;
+   * - a rung the uploader pays with after the Apply has a batch the uploader's start check refuses, read on the rung's
+   *   node before the broadcast is: `waiting_batches`, naming the rungs. An Apply that ended without the batch answers
+   *   it as well while a rung is refused, and the stage is applied again once every rung passes;
    * - otherwise it starts the stage's settings Apply, the one the manager's console runs, and answers `applying`.
    *
    * With `force`, a live broadcast and one that cannot be told are passed over and the Apply starts: the admin's
@@ -82,6 +85,13 @@ export interface PurchaseStageApplier {
    * could not be read at all, and the follow-up then looks again at its next turn.
    */
   look(input: { stageId: string; batchId: string; force: boolean; retryFailed: boolean }): Promise<PurchaseStageLook>;
+
+  /**
+   * Whether the stage's uploader would start once the batch bought for the rung on `rungProfileName` is usable: every
+   * other rung it pays with has a batch the uploader's start check takes, read on its node now. It applies nothing.
+   * False for a stage that is gone or does not run. Rejects only when the stage could not be read.
+   */
+  othersReady(input: { stageId: string; rungProfileName: string }): Promise<boolean>;
 }
 
 /** What the funding side asks about the catalogue batch, and tells of one it bought. */

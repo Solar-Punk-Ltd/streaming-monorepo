@@ -443,6 +443,22 @@ describe(
       }
     });
 
+    it('writes a stage that waits for its rungs’ batches, and one whose restart was skipped', async () => {
+      await journal.insert(purchase({ purpose: 'rung', immutable: false }));
+      await journal.addStages(REQUEST, [
+        stage(STAGE_ONE, 'stage-one', 0, { apply: 'waiting_batches', message: '480p has no usable batch.' }),
+        stage(STAGE_TWO, 'stage-two', 1, { apply: 'skipped' }),
+      ]);
+
+      assert.deepEqual(
+        (await journal.stagesOf(REQUEST)).map((each) => [each.name, each.apply]),
+        [
+          ['stage-one', 'waiting_batches'],
+          ['stage-two', 'skipped'],
+        ],
+      );
+    });
+
     it('refuses a stage in a state there is none of', async () => {
       await journal.insert(purchase({ purpose: 'rung', immutable: false }));
       await assert.rejects(
