@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import type { AttemptSnapshotToken, NewDeployAttempt } from './DeployAttemptRepository.js';
-import { type DeployAttempt, whyAdmissionIsRefused } from './deployAttempts.js';
+import { admissionRefusalOf, type DeployAttempt } from './deployAttempts.js';
 import { DeployAttemptRefusedError } from './errors/index.js';
 
 export const ATTEMPT_COLUMNS = `
@@ -96,8 +96,8 @@ export async function openDeployAttempt(client: PoolClient, input: NewDeployAtte
     `SELECT ${ATTEMPT_COLUMNS} FROM deploy_attempts WHERE daemon_id = $1 AND state <> 'released'`,
     [attempt.daemonId],
   );
-  const refusal = whyAdmissionIsRefused(attempt, unresolved.rows.map(toAttempt));
-  if (refusal) throw new DeployAttemptRefusedError(attempt.project, refusal);
+  const refusal = admissionRefusalOf(attempt, unresolved.rows.map(toAttempt));
+  if (refusal) throw new DeployAttemptRefusedError(attempt.project, refusal.reason, refusal.hold);
   const inserted = await client.query<AttemptRow>(
     `INSERT INTO deploy_attempts (daemon_id, project, job_id, kind, services, pre_job_container_ids, target)
      VALUES ($1, $2, $3, $4, $5::text[], $6::text[], $7) RETURNING ${ATTEMPT_COLUMNS}`,

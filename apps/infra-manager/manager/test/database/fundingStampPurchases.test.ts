@@ -459,6 +459,19 @@ describe(
       );
     });
 
+    it('writes a stage that waits for a deploy, and moves it on from there', async () => {
+      await journal.insert(purchase({ purpose: 'rung', immutable: false }));
+      const held = 'A deploy of another stage is running on this host. The restart follows once it ends.';
+      await journal.addStages(REQUEST, [stage(STAGE_ONE, 'stage-one', 0, { apply: 'waiting_deploy', message: held })]);
+      assert.deepEqual(
+        (await journal.stagesOf(REQUEST)).map((each) => [each.name, each.apply, each.message]),
+        [['stage-one', 'waiting_deploy', held]],
+      );
+
+      await journal.updateStage(REQUEST, STAGE_ONE, { apply: 'applying', message: null, updatedAt: new Date() });
+      assert.equal((await journal.stagesOf(REQUEST))[0]?.apply, 'applying');
+    });
+
     it('keeps the stages that restart once a rung’s batch is usable, only while that batch waits', async () => {
       await journal.insert(purchase({ purpose: 'rung', immutable: false }));
       assert.equal(await journal.readyStagesOf(REQUEST), null, 'none read yet');

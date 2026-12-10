@@ -377,7 +377,8 @@ export class ManagerFundingClient {
 
   /**
    * `POST /api/admin-funding/batch-purchases/:requestId/skip`: skips the restart of one stage of a rung purchase that
-   * waits for its rungs' batches or whose restart failed, and answers the purchase's status. The batch stays set on the
+   * waits for its rungs' batches or for a deploy that holds it, or whose restart failed, and answers the purchase's
+   * status. The batch stays set on the
    * rung. Throws, asking nothing, for a request id that is not a UUID.
    */
   async batchPurchaseSkip(requestId: string, stageId: string): Promise<FundingBatchPurchaseStatus> {
@@ -386,8 +387,8 @@ export class ManagerFundingClient {
 
   /**
    * `POST /api/admin-funding/batch-purchases/:requestId/check`: takes up again the follow-up of a purchase that
-   * stopped after its batch was bought, and a stage whose Apply failed or that waits for its rungs' batches, and
-   * answers the purchase's status at once: the manager does the work behind its answer. Nothing is bought a second
+   * stopped after its batch was bought, and a stage whose Apply failed or that waits for its rungs' batches or for a
+   * deploy that holds it, and answers the purchase's status at once: the manager does the work behind its answer. Nothing is bought a second
    * time. Throws, asking nothing, for a request id that is not a UUID.
    */
   async batchPurchaseCheck(requestId: string): Promise<FundingBatchPurchaseStatus> {

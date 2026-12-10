@@ -1798,7 +1798,7 @@ dialog shows.
 | POST   | `/api/funding/batch-purchases`             | `{ purpose, nodeId, depth, immutable, days, costPlur, replacesBatchId }` in: `rung` or `catalogue`, the node of the row, the dialog's choice and the cost it showed, and the batch the row showed, `0x` and 64 hex digits, or null. `202` with the `BatchPurchase` out. The refusals below                        |
 | GET    | `/api/funding/batch-purchases/:id`         | the `BatchPurchase`, read from the manager first. `400` for an id that is not a UUID, `404 purchase_not_found` for one never written                                                                                                                                                                              |
 | POST   | `/api/funding/batch-purchases/:id/restart` | `{ stageId }` in: restarts now a stage that waits for a broadcast to end. The `BatchPurchase` out. `409 funding_refused` with `problem: "batch"` for a stage that does not wait, or the manager's refusal                                                                                                         |
-| POST   | `/api/funding/batch-purchases/:id/skip`    | `{ stageId }` in: skips the restart of a stage that waits for its rungs' batches or whose restart failed; the batch stays on the rung. The `BatchPurchase` out. `409 funding_refused` with `problem: "batch"` for any other stage, or the manager's refusal                                                       |
+| POST   | `/api/funding/batch-purchases/:id/skip`    | `{ stageId }` in: skips the restart of a stage that waits for its rungs' batches or for a deploy, or whose restart failed; the batch stays on the rung. The `BatchPurchase` out. `409 funding_refused` with `problem: "batch"` for any other stage, or the manager's refusal                                      |
 | POST   | `/api/funding/batch-purchases/:id/check`   | no body: takes up again what stopped after the batch was bought. The `BatchPurchase` out. `409 funding_refused` with `problem: "batch"` when nothing stopped                                                                                                                                                      |
 
 A start's body is checked first, `400 validation_error`. It is then refused,
@@ -1859,10 +1859,10 @@ release is asked again at the next look.
 **Restart now** goes to the manager for a stage in `waiting_live` or
 `waiting_unknown`, **Skip restart** (`POST /api/funding/batch-purchases/:id/skip`
 with `{ stageId }`, behind the same session, role and same-site check) for a
-stage in `waiting_batches` or `failed`, which the manager settles as
-`skipped` with the batch left on the rung, and **Check again** for a purchase
-that failed with its batch bought or a stage whose restart failed or that
-waits for its rungs' batches; the manager answers a check at once and does the
+stage in `waiting_batches`, `waiting_deploy` or `failed`, which the manager
+settles as `skipped` with the batch left on the rung, and **Check again** for a
+purchase that failed with its batch bought or a stage whose restart failed or
+that waits for its rungs' batches or for a deploy; the manager answers a check at once and does the
 work behind its answer. For a catalogue move that failed, Check again starts
 the move again from where it stopped, through the port, and asks the manager
 nothing. A check that would put a purchase under

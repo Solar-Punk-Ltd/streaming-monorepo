@@ -113,7 +113,7 @@ export function isPurchaseOpen(state: BatchPurchaseState): boolean {
 
 /**
  * Whether Check again is offered: the purchase failed with its batch bought, a stage's restart failed or waits for its
- * rungs' batches, or the move of the catalogue onto it failed.
+ * rungs' batches or for a deploy that holds it, or the move of the catalogue onto it failed.
  */
 export function purchaseCanCheckAgain(
   row: Pick<BatchPurchaseRow, 'state' | 'batchId' | 'stages'>,
@@ -485,7 +485,7 @@ export class BatchPurchaseService {
 
   /**
    * `POST /api/funding/batch-purchases/:id/skip`: skips, through the manager, the restart of a stage that waits for
-   * its rungs' batches or whose restart failed, and answers the purchase. The batch stays set on the rung. Null for no
+   * its rungs' batches or for a deploy that holds it, or whose restart failed, and answers the purchase. The batch stays set on the rung. Null for no
    * such purchase.
    */
   async skip(actor: OperatorActor, id: string, stageId: string): Promise<BatchPurchase | null> {

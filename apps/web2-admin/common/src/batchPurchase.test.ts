@@ -175,13 +175,14 @@ describe("a stage's line", () => {
     assert.deepEqual(offered, ['waiting_live', 'waiting_unknown']);
   });
 
-  it('offers Try again and Skip restart only while it waits for its rungs’ batches, or once it failed', () => {
+  it('offers Try again and Skip restart only while it waits for its rungs’ batches or a deploy, or once it failed', () => {
     const offered = FUNDING_PURCHASE_APPLY_STATES.filter((apply) => batchPurchaseStageSkippable({ apply }));
-    assert.deepEqual(offered, ['waiting_batches', 'failed']);
+    assert.deepEqual(offered, ['waiting_batches', 'waiting_deploy', 'failed']);
   });
 
   it('says the new states in the words the console shows', () => {
     assert.equal(BATCH_PURCHASE_APPLY_TEXT.waiting_batches, 'Waiting for the other rungs’ batches.');
+    assert.equal(BATCH_PURCHASE_APPLY_TEXT.waiting_deploy, 'Waiting for an earlier deploy.');
     assert.equal(BATCH_PURCHASE_APPLY_TEXT.skipped, 'Restart skipped.');
   });
 });

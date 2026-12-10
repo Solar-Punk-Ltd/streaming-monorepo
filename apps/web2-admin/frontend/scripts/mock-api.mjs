@@ -2995,7 +2995,7 @@ function batchPurchaseAnswer(purchase) {
     },
     canCheckAgain:
       (purchase.phase === 'failed' && purchase.batchId !== null && !boughtBatchRanOut(purchase)) ||
-      purchase.stages.some((line) => line.apply === 'failed' || line.apply === 'waiting_batches'),
+      purchase.stages.some((line) => ['failed', 'waiting_batches', 'waiting_deploy'].includes(line.apply)),
     // The bought batch's state, which the admin reads for a failed purchase that holds its node.
     ...(purchase.phase === 'failed' && purchase.batchId !== null
       ? { batchState: purchase.batchState ?? 'active' }
@@ -3146,6 +3146,12 @@ function purchaseMoveSummary() {
         'Waiting stage',
         'waiting_batches',
         '1080p has no usable batch, and the uploader starts only when every rung has one. The manager restarts it once it does.',
+      ),
+      line(
+        randomUUID(),
+        'Held stage',
+        'waiting_deploy',
+        'An earlier deploy of this stage is held. Release it on the manager’s stage page; the restart follows on its own.',
       ),
       line(randomUUID(), 'Hand-set stage', 'not_following'),
       line(randomUUID(), 'Quiet stage', 'stopped'),
@@ -4578,7 +4584,7 @@ async function handle(req, res) {
         purchase.purpose === 'rung' && purchase.phase === 'restarting'
           ? purchase.stages.find((candidate) => candidate.stageId === stageId)
           : undefined;
-      if (!line || !['waiting_batches', 'failed'].includes(line.apply)) {
+      if (!line || !['waiting_batches', 'waiting_deploy', 'failed'].includes(line.apply)) {
         return send(res, 409, {
           error: 'funding_refused',
           problem: 'batch',
@@ -4602,7 +4608,7 @@ async function handle(req, res) {
         Object.assign(purchase, { phase: 'waiting_usable', phaseSince: Date.now(), error: null });
       }
       for (const line of purchase.stages) {
-        if (line.apply === 'failed' || line.apply === 'waiting_batches') {
+        if (['failed', 'waiting_batches', 'waiting_deploy'].includes(line.apply)) {
           Object.assign(line, { apply: 'applying', since: Date.now(), message: null });
         }
       }

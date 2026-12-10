@@ -311,6 +311,7 @@ that restarts goes on from the step it had reached (`step`: `buying`, `waiting_u
 | `waiting_unknown`  | The manager cannot tell: an engine other than SRS, a log it could not read, an ingest read that failed, RTMP reports that name no vhost                                         |
 | `waiting_settings` | Other saved settings wait for an Apply beside the batch. An operator applies the stage here                                                                                     |
 | `waiting_batches`  | A rung the uploader pays with has a batch its start check refuses, and the message names the rungs. Each look reads them again, and the stage is applied once every rung passes |
+| `waiting_deploy`   | The Apply was refused because a deploy holds the stage, and the message says which. Each look asks again, reading only, and the stage goes on once nothing holds it             |
 | `failed`           | The Apply did not go through, with its reason, or the saved settings do not name the batch. A check starts it again                                                             |
 | `skipped`          | The admin skipped the restart. The batch stays on the rung, and the uploader takes it at its next restart                                                                       |
 | `not_following`    | The stage's pool string is a pasted one that names this rung's node. The manager leaves it                                                                                      |
@@ -325,8 +326,8 @@ the Applies it started while it runs, for each stage and batch, so each purchase
 stage keeps its own. One that ended without the batch is `waiting_batches` while a rung is refused
 now, and is applied again once every rung passes; otherwise it is `failed` until a check, and reads
 "The uploader did not start. The manager's stage page shows why." where the deploy left an error,
-which goes to the manager's log once. An Apply refused because an earlier deploy attempt of the
-stage is left blocked is `failed` with where to release it, on the stage's page. A manager that restarted starts the Apply again where one is due. An Apply
+which goes to the manager's log once. A manager that restarted starts the Apply again where one is
+due. An Apply
 refused because a deploy of the stage started meanwhile, another purchase's Apply among them, is
 `applying`: that deploy writes the pool's current string, so the next look finds the batch applied
 without a second Apply. A batch that works, set on the rung or designated as the catalogue batch by
@@ -338,6 +339,18 @@ failure that can carry one go to the manager's log, and the admin reads where to
 Apply refused for the stored engine settings passes on that refusal's own sentence, which says what
 to fix, unless it names an address.
 
+An Apply refused because a deploy holds the stage leaves it `waiting_deploy`, never `failed`. The
+message says which hold. An earlier deploy attempt of the stage, blocked or still open, reads "An
+earlier deploy of this stage is held. Release it on the manager's stage page; the restart follows on
+its own.": the stage page's held attempt card releases it. Another stage's build on the same host,
+on a version that builds shared image tags, reads "A deploy of another stage is running on this
+host. The restart follows once it ends." Every pass, every 30 seconds, asks a `waiting_deploy` stage
+the deploy's own admission question and nothing more: it claims nothing, writes no attempt and
+starts no deploy, and reads no rung and no broadcast. Once a deploy would be admitted, the look goes
+on as for any stage: the rungs, the wait for a live broadcast, then the Apply, which waits again if
+a deploy holds the stage by then. The manager's log names the attempt that holds the stage when the
+stage starts to wait and again when the hold changes, never on every pass.
+
 What the admin reads of a port's sentence, a stage's error and a refused release leaves every node
 address out: a URL, a host and its port, and an IP address each read `<address>`
 (`manager/src/domain/funding/addressFree.ts`). The manager's log keeps the words whole.
@@ -348,11 +361,12 @@ a stage with other settings waiting is in `waiting_settings`, and it waits for t
 Apply does. The manager applies a stage for the admin for nothing but a purchase. A look at a stage
 that could not be made leaves the stage as it was, never `failed`, and the next pass looks again.
 
-The admin's **Skip restart** settles a stage in `waiting_batches` or `failed` as `skipped`
+The admin's **Skip restart** settles a stage in `waiting_batches`, `waiting_deploy` or `failed` as
+`skipped`
 (`POST …/batch-purchases/:requestId/skip`), and the purchase is `done` once every stage is settled.
 The batch stays set on the rung, and nothing else changes. The admin's **Try again**
-(`POST …/batch-purchases/:requestId/check`) records a retry for each stage in `failed` or
-`waiting_batches`, or the recheck of a purchase that stopped as failed, and answers at once: the work
+(`POST …/batch-purchases/:requestId/check`) records a retry for each stage in `failed`,
+`waiting_batches` or `waiting_deploy`, or the recheck of a purchase that stopped as failed, and answers at once: the work
 runs behind the answer, in turn with the purchase's other work.
 
 The admin's buy dialog opens with the inventory's `replacement` for the node: the depth and kind of

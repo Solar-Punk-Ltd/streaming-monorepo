@@ -41,8 +41,8 @@ export function fundingBatchPurchaseRestartAdminPath(purchaseId: string): string
 }
 
 /**
- * POST a {@link BatchPurchaseSkipRequest}: skip the restart of a stage that waits for its rungs' batches or whose
- * restart failed. The batch stays set on the rung.
+ * POST a {@link BatchPurchaseSkipRequest}: skip the restart of a stage that waits for its rungs' batches or for a
+ * deploy that holds it, or whose restart failed. The batch stays set on the rung.
  */
 export function fundingBatchPurchaseSkipAdminPath(purchaseId: string): string {
   return `${fundingBatchPurchaseAdminPath(purchaseId)}/skip`;
@@ -251,6 +251,7 @@ export const BATCH_PURCHASE_APPLY_TEXT: Readonly<Record<FundingPurchaseApplyStat
   waiting_unknown: 'The manager cannot tell whether a broadcast is live, and waits.',
   waiting_settings: 'Other saved settings wait on this stage. Apply them in the manager, and the batch goes with them.',
   waiting_batches: 'Waiting for the other rungs’ batches.',
+  waiting_deploy: 'Waiting for an earlier deploy.',
   applying: 'The uploader is restarting.',
   applied: 'The uploader pays with the new batch.',
   failed: 'The restart did not go through.',
@@ -264,7 +265,10 @@ export function batchPurchaseStageRestartable(stage: Pick<BatchPurchaseStage, 'a
   return fundingPurchaseRestartable(stage.apply);
 }
 
-/** Whether a stage's line offers Try again and Skip restart: while it waits for its rungs' batches, or once it failed. */
+/**
+ * Whether a stage's line offers Try again and Skip restart: while it waits for its rungs' batches or for a deploy that
+ * holds it, or once it failed.
+ */
 export function batchPurchaseStageSkippable(stage: Pick<BatchPurchaseStage, 'apply'>): boolean {
   return fundingPurchaseSkippable(stage.apply);
 }

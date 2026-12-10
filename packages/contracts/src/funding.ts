@@ -99,8 +99,8 @@ export function fundingBatchPurchaseRestartPath(requestId: string): string {
 }
 
 /**
- * `POST`: skip the restart of one stage of a rung purchase, which waits for its rungs' batches or whose restart
- * failed. The batch stays set on the rung.
+ * `POST`: skip the restart of one stage of a rung purchase, which waits for its rungs' batches or for a deploy that
+ * holds it, or whose restart failed. The batch stays set on the rung.
  */
 export function fundingBatchPurchaseSkipPath(requestId: string): string {
   return `${fundingBatchPurchasePath(requestId)}/skip`;
@@ -257,6 +257,10 @@ export type FundingPurchaseStep = (typeof FUNDING_PURCHASE_STEPS)[number];
  * - `waiting_batches`: a rung the stage's uploader pays with has no batch its start check takes, so the uploader would
  *   not start, and `message` names those rungs. The manager reads them again every 30 seconds and restarts the stage
  *   once every rung has one.
+ * - `waiting_deploy`: the restart was refused because a deploy holds the stage: an earlier deploy attempt of its own,
+ *   blocked or still open, which a person releases on the manager's stage page, or another stage's build on the same
+ *   host, which ends on its own. `message` says which. The manager asks again every 30 seconds, reading only, and
+ *   restarts the stage once nothing holds it.
  * - `applying`: the Apply runs, and the uploader is being recreated.
  * - `applied`: the uploader runs and pays with the new batch, whoever applied it.
  * - `failed`: the Apply did not go through, and `message` says why. A check takes it up again, and so does a manager
@@ -272,6 +276,7 @@ export const FUNDING_PURCHASE_APPLY_STATES = [
   'waiting_unknown',
   'waiting_settings',
   'waiting_batches',
+  'waiting_deploy',
   'applying',
   'applied',
   'failed',
@@ -286,9 +291,12 @@ export function fundingPurchaseRestartable(apply: FundingPurchaseApplyState): bo
   return apply === 'waiting_live' || apply === 'waiting_unknown';
 }
 
-/** Whether a stage's restart can be skipped now: while it waits for its rungs' batches, or once it failed. */
+/**
+ * Whether a stage's restart can be skipped now: while it waits for its rungs' batches or for a deploy that holds it,
+ * or once it failed.
+ */
 export function fundingPurchaseSkippable(apply: FundingPurchaseApplyState): boolean {
-  return apply === 'waiting_batches' || apply === 'failed';
+  return apply === 'waiting_batches' || apply === 'waiting_deploy' || apply === 'failed';
 }
 
 /** Whether a stage's restart is over: nothing more happens on it for this purchase. */
@@ -853,7 +861,8 @@ export type FundingBatchPurchaseStatus = z.infer<typeof fundingBatchPurchaseStat
  * recording is kept. The answer is the purchase's status.
  *
  * `POST .../check` takes no body: it takes up again the follow-up of a purchase whose step is `failed` after the batch
- * was bought, and a stage whose apply is `failed` or `waiting_batches`. It answers the status at once, and the work
+ * was bought, and a stage whose apply is `failed`, `waiting_batches` or `waiting_deploy`. It answers the status at
+ * once, and the work
  * it asked for runs behind the answer, in turn with the purchase's other work. `POST .../release` takes no body: for a
  * `catalogue` purchase whose step is `set`, it releases the batch the catalogue moved from, as the manager's own
  * Release does, and answers the status with `released` true and the step `done`. The admin calls it once its move
@@ -867,8 +876,8 @@ export type FundingBatchPurchaseRestartRequest = z.infer<typeof fundingBatchPurc
 
 /**
  * `POST /api/admin-funding/batch-purchases/:requestId/skip`: skip the restart of one stage of a rung purchase. It is
- * taken only while that stage's `apply` is `waiting_batches` or `failed` ({@link fundingPurchaseSkippable}); any other
- * state is refused with `stamp_refused`. The stage becomes `skipped`, which is settled, and the purchase is `done`
+ * taken only while that stage's `apply` is `waiting_batches`, `waiting_deploy` or `failed`
+ * ({@link fundingPurchaseSkippable}); any other state is refused with `stamp_refused`. The stage becomes `skipped`, which is settled, and the purchase is `done`
  * once every stage is. Nothing else changes: the batch stays set on the rung, and the uploader takes it at its next
  * restart. The answer is the purchase's status.
  */
