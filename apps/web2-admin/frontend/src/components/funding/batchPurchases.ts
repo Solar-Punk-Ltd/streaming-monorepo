@@ -27,8 +27,11 @@ export const BATCH_PURCHASE_POLL_MS = 10_000;
 /** Said in a row while a purchase on its node is under way, in place of Buy new. */
 export const PURCHASE_UNDER_WAY = 'A new batch is being bought for this node.';
 
-/** Said in a row whose last purchase stopped after its batch was bought: Check again takes it up, and buys nothing. */
-export const PURCHASE_TO_CHECK = 'Its new batch is bought. Check again below puts it to use.';
+/** Said in a row whose last purchase stopped after its batch was bought: Try again takes it up, and buys nothing. */
+export const PURCHASE_TO_CHECK = 'Its new batch is bought. Try again below puts it to use.';
+
+/** What a done rung purchase says when a stage's restart was skipped. */
+export const SET_FOR_NEXT_RESTART = 'Set on the rung. It goes into use at the uploader’s next restart.';
 
 /** Said under a stopped purchase whose bought batch has run out since: no check can put it to use. */
 export const BOUGHT_BATCH_RAN_OUT = 'Its bought batch is no longer on the node, so a new one can be bought.';
@@ -68,8 +71,9 @@ export function purchaseStateText(purchase: BatchPurchase): string {
     case 'moving':
       return 'Designated as the catalogue batch. The catalogue is being moved onto it.';
     case 'done':
-      return purchase.purpose === 'catalogue'
-        ? 'The catalogue is written with the new batch.'
+      if (purchase.purpose === 'catalogue') return 'The catalogue is written with the new batch.';
+      return purchase.stages.some((stage) => stage.apply === 'skipped')
+        ? SET_FOR_NEXT_RESTART
         : 'The new batch pays for uploads on every stage that takes it.';
     case 'failed':
       return `Stopped: ${purchase.error ?? 'the purchase did not go through.'}`;

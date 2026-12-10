@@ -298,7 +298,7 @@ function ArchiveLines({
 
 /**
  * What the tab gives a group for Buy new: the offer a node's row makes, the latest purchase of a node, whether the
- * catalogue move is switched off, and what Buy new, Restart now and Check again ask for.
+ * catalogue move is switched off, and what Buy new, Restart now, Skip restart and Try again ask for.
  */
 export interface BuyControls {
   offerOf: (node: AdminFundingNode) => BuyOffer | null;
@@ -307,6 +307,7 @@ export interface BuyControls {
   moveOff: boolean;
   onBuy: (offer: BuyOffer) => void;
   onRestart: (purchaseId: string, stageId: string) => Promise<void>;
+  onSkip: (purchaseId: string, stageId: string) => Promise<void>;
   onCheck: (purchaseId: string) => Promise<void>;
 }
 
@@ -412,7 +413,7 @@ function PurchaseRow({ node, buy, columns }: { node: AdminFundingNode; buy: BuyC
     <TableRow>
       <TableCell />
       <TableCell colSpan={columns - 1}>
-        <BatchPurchaseLines purchase={purchase} onRestart={buy.onRestart} onCheck={buy.onCheck} />
+        <BatchPurchaseLines purchase={purchase} onRestart={buy.onRestart} onSkip={buy.onSkip} onCheck={buy.onCheck} />
       </TableCell>
     </TableRow>
   );
@@ -598,7 +599,7 @@ function tableLabel(group: BatchGroup): string {
  *
  * With `buy`, a row whose batch no longer pays offers Buy new beside why it has no tick box, as does the row of a node
  * with no batch, which the group lists after the rest; and under a node's row comes its latest purchase, with a line
- * for each stage, Restart now, Check again and the catalogue's move.
+ * for each stage, Restart now, Try again, Skip restart and the catalogue's move.
  *
  * With `onRemove`, the row of an archive stamp that has run out has a trash button at the end of why it has no tick
  * box, which asks for the stamp's removal from the manager's list.
