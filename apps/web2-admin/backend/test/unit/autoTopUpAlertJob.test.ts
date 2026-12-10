@@ -800,6 +800,7 @@ describe("a node's chequebook as the alert job reads it", () => {
       {
         address: '0x1234567890123456789012345678901234567890',
         label: 'Partner chequebook',
+        comment: null,
         totalPlur: '7',
         readError: null,
         addedAt: '2026-12-09T10:00:00.000Z',
@@ -807,6 +808,7 @@ describe("a node's chequebook as the alert job reads it", () => {
       {
         address: '0x2222222222222222222222222222222222222222',
         label: 'Unread chequebook',
+        comment: null,
         totalPlur: null,
         readError: 'The chain did not answer.',
         addedAt: '2026-12-09T10:00:00.000Z',

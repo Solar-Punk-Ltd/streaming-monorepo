@@ -5,6 +5,7 @@ import {
   ADMIN_FUNDING_PATH,
   FUNDING_ADDED_BATCHES_PATH,
   FUNDING_ADDED_CHEQUEBOOKS_PATH,
+  FUNDING_ADDED_COMMENT_MAX_LENGTH,
   FUNDING_CHEQUEBOOK_FACTORY,
   FUNDING_CONTRACT_CALL_KINDS,
   FUNDING_POSTAGE_STAMP,
@@ -14,6 +15,7 @@ import {
   fundingAddedChequebookAddSchema,
   fundingAddedChequebookPath,
   fundingAddedChequebookSchema,
+  fundingAddedCommentSchema,
   fundingAddedRemovalSchema,
   fundingContractCallRequestSchema,
   fundingRelayRequestSchema,
@@ -1344,6 +1346,52 @@ describe('added batches and chequebooks', () => {
     assert.ok(refused({ requestedBy: 'a b' }));
     assert.ok(refused({ address: BATCH_ID }));
     assert.ok(fundingAddedRemovalSchema.safeParse({ requestedBy: 'alice' }).success);
+  });
+
+  it('takes an optional comment with an addition, trimmed, and reads none, null or empty as null', () => {
+    const add = (comment?: unknown) =>
+      fundingAddedBatchAddSchema.safeParse({
+        batchId: BATCH_ID,
+        label: 'Chat',
+        requestedBy: 'alice',
+        ...(comment === undefined ? {} : { comment }),
+      });
+    assert.equal(add('  Paid by the events team  ').data?.comment, 'Paid by the events team');
+    assert.equal(add().data?.comment, null);
+    assert.equal(add(null).data?.comment, null);
+    assert.equal(add('   ').data?.comment, null);
+    assert.equal(add(` ${'x'.repeat(FUNDING_ADDED_COMMENT_MAX_LENGTH)} `).data?.comment?.length, 120);
+    assert.ok(!add('x'.repeat(FUNDING_ADDED_COMMENT_MAX_LENGTH + 1)).success);
+    assert.ok(!add(7).success);
+    const cheque = fundingAddedChequebookAddSchema.parse({
+      address: CHEQUEBOOK,
+      label: 'x',
+      comment: 'Viewer',
+      requestedBy: 'a',
+    });
+    assert.equal(cheque.comment, 'Viewer');
+  });
+
+  it('takes a comment change that sets or clears the comment, and refuses one without its comment', () => {
+    assert.equal(FUNDING_ADDED_COMMENT_MAX_LENGTH, 120);
+    assert.deepEqual(fundingAddedCommentSchema.parse({ comment: ' New ', requestedBy: 'alice' }), {
+      comment: 'New',
+      requestedBy: 'alice',
+    });
+    assert.equal(fundingAddedCommentSchema.parse({ comment: null, requestedBy: 'alice' }).comment, null);
+    assert.equal(fundingAddedCommentSchema.parse({ comment: '', requestedBy: 'alice' }).comment, null);
+    assert.ok(!fundingAddedCommentSchema.safeParse({ requestedBy: 'alice' }).success);
+    assert.ok(!fundingAddedCommentSchema.safeParse({ comment: 'x'.repeat(121), requestedBy: 'alice' }).success);
+    assert.ok(!fundingAddedCommentSchema.safeParse({ comment: 'x', requestedBy: 'a b' }).success);
+  });
+
+  it('lists an item with its comment, and reads one a manager sent without a comment as having none', () => {
+    assert.equal(fundingAddedBatchSchema.parse({ ...addedBatch(), comment: 'Gateway batch' }).comment, 'Gateway batch');
+    assert.equal(fundingAddedBatchSchema.parse(addedBatch()).comment, null);
+    assert.equal(fundingAddedChequebookSchema.parse(addedChequebook()).comment, null);
+    assert.equal(fundingAddedChequebookSchema.parse({ ...addedChequebook(), comment: null }).comment, null);
+    assert.ok(!fundingAddedChequebookSchema.safeParse({ ...addedChequebook(), comment: '' }).success);
+    assert.ok(!fundingAddedBatchSchema.safeParse({ ...addedBatch(), comment: 'x'.repeat(121) }).success);
   });
 
   it('lists an added batch and an added chequebook in the inventory, and parses one without them', () => {

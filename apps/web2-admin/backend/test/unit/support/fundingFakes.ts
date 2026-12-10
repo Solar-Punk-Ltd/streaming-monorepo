@@ -440,6 +440,7 @@ export class FakeFundingManager implements FundingManager, FundingStampManager, 
     return {
       batchId,
       label,
+      comment: null,
       owner: null,
       depth: 20,
       immutable: false,
@@ -459,7 +460,7 @@ export class FakeFundingManager implements FundingManager, FundingStampManager, 
     this.addedCalls.push(`add chequebook ${address} ${label} by ${requestedBy}`);
     await Promise.resolve();
     if (this.addedError) throw this.addedError;
-    return { address, label, totalPlur: '0', readError: null, addedAt: '2026-12-09T10:00:00.000Z' };
+    return { address, label, comment: null, totalPlur: '0', readError: null, addedAt: '2026-12-09T10:00:00.000Z' };
   }
 
   async removeChequebook(address: string, requestedBy: string): Promise<void> {

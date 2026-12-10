@@ -86,6 +86,7 @@ function addedBatch(over: Partial<FundingAddedBatch> = {}): FundingAddedBatch {
   return {
     batchId: ADDED_BATCH,
     label: 'Partner batch',
+    comment: null,
     owner: '0x1111111111111111111111111111111111111111',
     depth: 20,
     immutable: false,
@@ -101,6 +102,7 @@ function addedChequebook(over: Partial<FundingAddedChequebook> = {}): FundingAdd
   return {
     address: ADDED_CHEQUEBOOK,
     label: 'Partner chequebook',
+    comment: null,
     totalPlur: (2n * ONE_XBZZ).toString(),
     readError: null,
     addedAt: '2026-12-09T10:00:00.000Z',

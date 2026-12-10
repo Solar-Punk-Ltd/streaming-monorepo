@@ -690,14 +690,17 @@ The admin adds a batch or a chequebook that no node of the manager holds, such a
 gateway the manager does not run, so the brand wallet can top it up by a contract call. The manager
 keeps the list in `funding_added_batches` and `funding_added_chequebooks` and lists each item in
 the inventory, read from the chain through the funding endpoint, `FUNDING_RPC_URL` or else
-`BEE_RPC_ENDPOINT`.
+`BEE_RPC_ENDPOINT`. Each item has a label and an optional comment, which the admin shows in the
+item's row.
 
-| Method | Path                                            | Answer                                                                                                                                                                                   |
-| ------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/api/admin-funding/added-batches`              | 201, the batch as the inventory lists it. Takes `{ batchId, label, requestedBy }`: the label 1 to 64 characters, trimmed, and the admin user who asked, 1 to 64 letters, digits or `._-` |
-| DELETE | `/api/admin-funding/added-batches/:batchId`     | `{ batchId }`, `no-store`. Takes `{ requestedBy }`. A `:batchId` that is not `0x` and 64 hex digits is a 404                                                                             |
-| POST   | `/api/admin-funding/added-chequebooks`          | 201, the chequebook as the inventory lists it. Takes `{ address, label, requestedBy }`                                                                                                   |
-| DELETE | `/api/admin-funding/added-chequebooks/:address` | `{ address }`, `no-store`. Takes `{ requestedBy }`. An `:address` that is not `0x` and 40 hex digits is a 404                                                                            |
+| Method | Path                                            | Answer                                                                                                                                                                                                                                                                                       |
+| ------ | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/admin-funding/added-batches`              | 201, the batch as the inventory lists it. Takes `{ batchId, label, comment?, requestedBy }`: the label 1 to 64 characters, trimmed; the comment at most 120 characters, trimmed, with none, null or empty meaning no comment; and the admin user who asked, 1 to 64 letters, digits or `._-` |
+| DELETE | `/api/admin-funding/added-batches/:batchId`     | `{ batchId }`, `no-store`. Takes `{ requestedBy }`. A `:batchId` that is not `0x` and 64 hex digits is a 404                                                                                                                                                                                 |
+| PATCH  | `/api/admin-funding/added-batches/:batchId`     | 200, the batch as the inventory lists it, `no-store`. Takes `{ comment, requestedBy }`: the comment as for an addition, null or empty clearing it. A `:batchId` that is not `0x` and 64 hex digits is a 404                                                                                  |
+| POST   | `/api/admin-funding/added-chequebooks`          | 201, the chequebook as the inventory lists it. Takes `{ address, label, comment?, requestedBy }`                                                                                                                                                                                             |
+| DELETE | `/api/admin-funding/added-chequebooks/:address` | `{ address }`, `no-store`. Takes `{ requestedBy }`. An `:address` that is not `0x` and 40 hex digits is a 404                                                                                                                                                                                |
+| PATCH  | `/api/admin-funding/added-chequebooks/:address` | 200, the chequebook as the inventory lists it, `no-store`. Takes `{ comment, requestedBy }`. An `:address` that is not `0x` and 40 hex digits is a 404                                                                                                                                       |
 
 - **A batch is added** only when the postage contract holds it, it has not expired, it is none of
   the manager's own (a stage's node's, a rung's, the catalogue node's or an archive batch), and it
@@ -708,15 +711,20 @@ the inventory, read from the chain through the funding endpoint, `FUNDING_RPC_UR
 - **Every refusal**, and a body that does not fit the contract, is 422 `added_refused` with the
   sentence why. A chain that does not answer is 502 `chain_unreachable`, and nothing is added.
 - **A removal** deletes the row, and one not on the list is 422 `added_refused`. Nothing changes on
-  the chain. The log names the admin user of each addition and removal.
-- **In the inventory**, `addedBatches` are `{ batchId, label, owner, depth, immutable, ttlSeconds,
-state, readError, addedAt }`. `ttlSeconds` is the batch's remaining balance per chunk over the
-  contract's `lastPrice`, times 5 seconds a block, 0 once it has expired. `state` is `active`,
-  `expired`, `gone` once the contract holds it no more, or `unknown` with every reading null and
-  `readError` saying why. The fill is not known: only the node that writes with a batch knows it.
-  `addedChequebooks` are `{ address, label, totalPlur, readError, addedAt }`, the total the BZZ
-  token's `balanceOf` gives for the chequebook. The cheques not cashed yet, and so the available
-  balance, are known only to the node that wrote them.
+  the chain.
+- **A comment change** sets or clears the comment, migration 060, and one not on the list is 422
+  `added_refused`. Nothing changes on the chain, and the label stays as it was.
+- **The log** names the admin user of each addition, removal and comment change.
+- **In the inventory**, each of `addedBatches` is
+  `{ batchId, label, comment, owner, depth, immutable, ttlSeconds, state, readError, addedAt }`,
+  with `comment` null when the item has none. `ttlSeconds` is the batch's remaining balance per
+  chunk over the contract's `lastPrice`, times 5 seconds a block, 0 once it has expired. `state` is
+  `active`, `expired`, `gone` once the contract holds it no more, or `unknown` with every reading
+  null and `readError` saying why. The fill is not known: only the node that writes with a batch
+  knows it. Each of `addedChequebooks` is
+  `{ address, label, comment, totalPlur, readError, addedAt }`, with the total the BZZ token's
+  `balanceOf` gives for the chequebook. The cheques not cashed yet, and so the available balance,
+  are known only to the node that wrote them.
 - **The contracts** are pinned in `@streaming-monorepo/contracts`: `FUNDING_POSTAGE_STAMP`, and
   `FUNDING_CHEQUEBOOK_FACTORY`, Bee's own factory address for Gnosis Chain.
 

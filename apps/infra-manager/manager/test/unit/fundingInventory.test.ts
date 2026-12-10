@@ -1396,6 +1396,7 @@ describe('the batches and chequebooks added by hand', () => {
   const ADDED_BATCH: FundingAddedBatch = {
     batchId: `0x${'c3'.repeat(32)}`,
     label: 'Chat',
+    comment: 'Gateway batch',
     owner: '0x1111111111111111111111111111111111111111',
     depth: 20,
     immutable: false,
@@ -1407,6 +1408,7 @@ describe('the batches and chequebooks added by hand', () => {
   const ADDED_CHEQUEBOOK: FundingAddedChequebook = {
     address: '0x3333333333333333333333333333333333333333',
     label: 'Viewer',
+    comment: null,
     totalPlur: '7000',
     readError: null,
     addedAt: OBSERVED.toISOString(),

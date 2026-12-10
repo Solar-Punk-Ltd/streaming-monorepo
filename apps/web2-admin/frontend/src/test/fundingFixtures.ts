@@ -262,6 +262,7 @@ export function makeAddedBatch(over: Partial<FundingAddedBatch> = {}): FundingAd
   return {
     batchId: ADDED_BATCH_ID,
     label: 'Partner batch',
+    comment: null,
     owner: '0x1111111111111111111111111111111111111111',
     depth: 20,
     immutable: false,
@@ -279,6 +280,7 @@ export function makeAddedChequebook(over: Partial<FundingAddedChequebook> = {}):
   return {
     address: ADDED_CHEQUEBOOK_ADDRESS,
     label: 'Partner chequebook',
+    comment: null,
     totalPlur: xbzz('1'),
     readError: null,
     addedAt: '2026-12-09T10:00:00.000Z',

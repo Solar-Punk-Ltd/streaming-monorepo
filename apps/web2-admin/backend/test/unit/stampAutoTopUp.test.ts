@@ -498,6 +498,7 @@ describe('marking an added batch', () => {
   const added = (over: Partial<FundingAddedBatch> = {}): FundingAddedBatch => ({
     batchId: ADDED,
     label: 'Partner batch',
+    comment: null,
     owner: null,
     depth: 20,
     immutable: false,

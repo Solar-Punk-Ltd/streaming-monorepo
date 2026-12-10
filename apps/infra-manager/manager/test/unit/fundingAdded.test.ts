@@ -105,6 +105,9 @@ class MemoryStore implements FundingAddedStore {
     this.batchRows.splice(index, 1);
     return true;
   }
+  async setBatchComment(id: string, comment: string | null) {
+    return commented(this.batchRows, id, comment);
+  }
   async chequebooks() {
     return [...this.chequebookRows];
   }
@@ -119,6 +122,17 @@ class MemoryStore implements FundingAddedStore {
     this.chequebookRows.splice(index, 1);
     return true;
   }
+  async setChequebookComment(id: string, comment: string | null) {
+    return commented(this.chequebookRows, id, comment);
+  }
+}
+
+function commented(rows: FundingAddedRow[], id: string, comment: string | null): FundingAddedRow | null {
+  const index = rows.findIndex((each) => each.id === id);
+  const row = rows[index];
+  if (!row) return null;
+  rows[index] = { ...row, comment };
+  return rows[index] ?? null;
 }
 
 const INVENTORY: FundingInventory = {
@@ -190,8 +204,18 @@ async function refusedWith(promise: Promise<unknown>, code: string, pattern?: Re
   });
 }
 
-const add = (batchId: string, label = 'x') => ({ batchId, label, requestedBy: 'alice' });
-const addCheque = (address: string, label = 'x') => ({ address, label, requestedBy: 'alice' });
+const add = (batchId: string, label = 'x', comment: string | null = null) => ({
+  batchId,
+  label,
+  comment,
+  requestedBy: 'alice',
+});
+const addCheque = (address: string, label = 'x', comment: string | null = null) => ({
+  address,
+  label,
+  comment,
+  requestedBy: 'alice',
+});
 
 describe('adding a batch', () => {
   it('adds a batch the postage contract holds and lists it with its depth, owner and time left', async () => {
@@ -200,6 +224,7 @@ describe('adding a batch', () => {
     assert.deepEqual(added, {
       batchId: BATCH,
       label: 'Chat',
+      comment: null,
       owner: OWNER,
       depth: 20,
       immutable: false,
@@ -256,6 +281,30 @@ describe('adding a batch', () => {
     await refusedWith(service.removeBatch(BATCH, 'alice'), 'added_refused', /not on the list/);
   });
 
+  it('keeps the comment it was added with, and sets and clears it later, answering the batch as listed', async () => {
+    const { service, store, chain } = setup();
+    const added = await service.addBatch(add(BATCH, 'Chat', 'Paid by the events team'));
+    assert.equal(added.comment, 'Paid by the events team');
+    assert.equal(store.batchRows[0]?.comment, 'Paid by the events team');
+    const changed = await service.setBatchComment(BATCH.toUpperCase().replace('0X', '0x'), {
+      comment: 'Gateway batch',
+      requestedBy: 'bob',
+    });
+    assert.deepEqual(changed, { ...added, comment: 'Gateway batch' });
+    assert.equal((await service.batches())[0]?.comment, 'Gateway batch');
+    chain.down = true;
+    const cleared = await service.setBatchComment(BATCH, { comment: null, requestedBy: 'bob' });
+    assert.equal(cleared.comment, null);
+    assert.equal(cleared.state, 'unknown', 'a change answers even when the chain is silent');
+    assert.equal(store.batchRows[0]?.comment, null);
+    assert.equal(store.batchRows[0]?.label, 'Chat');
+    await refusedWith(
+      service.setBatchComment(`0x${'d4'.repeat(32)}`, { comment: 'x', requestedBy: 'bob' }),
+      'added_refused',
+      /not on the list/,
+    );
+  });
+
   it('answers the depth of a listed batch for the relay, and null for one not listed', async () => {
     const { service } = setup();
     assert.equal(await service.addedBatchDepth(BATCH), null);
@@ -271,6 +320,7 @@ describe('adding a chequebook', () => {
     assert.deepEqual(added, {
       address: CHEQUEBOOK,
       label: 'Viewer',
+      comment: null,
       totalPlur: '7000',
       readError: null,
       addedAt: AT.toISOString(),
@@ -298,6 +348,22 @@ describe('adding a chequebook', () => {
     await service.removeChequebook(CHEQUEBOOK, 'alice');
     assert.equal(store.chequebookRows.length, 0);
     await refusedWith(service.removeChequebook(CHEQUEBOOK, 'alice'), 'added_refused');
+  });
+
+  it('keeps the comment it was added with, and sets and clears it later', async () => {
+    const { service, store } = setup();
+    assert.equal((await service.addChequebook(addCheque(CHEQUEBOOK, 'Viewer', 'Viewer node'))).comment, 'Viewer node');
+    const changed = await service.setChequebookComment(CHEQUEBOOK, { comment: 'Second viewer', requestedBy: 'bob' });
+    assert.equal(changed.comment, 'Second viewer');
+    assert.equal(changed.totalPlur, '7000');
+    assert.equal((await service.chequebooks())[0]?.comment, 'Second viewer');
+    assert.equal((await service.setChequebookComment(CHEQUEBOOK, { comment: null, requestedBy: 'bob' })).comment, null);
+    assert.equal(store.chequebookRows[0]?.comment, null);
+    await refusedWith(
+      service.setChequebookComment(OWNER, { comment: 'x', requestedBy: 'bob' }),
+      'added_refused',
+      /not on the list/,
+    );
   });
 });
 
@@ -360,6 +426,36 @@ describe('the routes for added batches and chequebooks', () => {
     assert.deepEqual(removed, { status: 200, body: { address: CHEQUEBOOK } });
     assert.equal(store.chequebookRows.length, 0);
     assert.equal((await call('DELETE', '/added-chequebooks/not-an-address', { requestedBy: 'alice' })).status, 404);
+  });
+
+  it('sets and clears a comment with 200 and the item, and refuses one not listed or a body without comment', async (t) => {
+    const { call, store } = await api(t);
+    await call('POST', '/added-batches', add(BATCH, 'Chat', '  First  '));
+    assert.equal(store.batchRows[0]?.comment, 'First');
+    const set = await call('PATCH', `/added-batches/${BATCH}`, { comment: ' Gateway ', requestedBy: 'alice' });
+    assert.equal(set.status, 200);
+    assert.equal(set.body.batchId, BATCH);
+    assert.equal(set.body.comment, 'Gateway');
+    const cleared = await call('PATCH', `/added-batches/${BATCH}`, { comment: '', requestedBy: 'alice' });
+    assert.equal(cleared.body.comment, null);
+    const noComment = await call('PATCH', `/added-batches/${BATCH}`, { requestedBy: 'alice' });
+    assert.equal(noComment.status, 422);
+    assert.match(String(noComment.body.message), /comment/);
+    const long = await call('PATCH', `/added-batches/${BATCH}`, { comment: 'x'.repeat(121), requestedBy: 'alice' });
+    assert.equal(long.status, 422);
+    await call('POST', '/added-chequebooks', addCheque(CHEQUEBOOK, 'V'));
+    const cheque = await call('PATCH', `/added-chequebooks/${CHEQUEBOOK}`, { comment: 'Viewer', requestedBy: 'alice' });
+    assert.equal(cheque.status, 200);
+    assert.equal(cheque.body.address, CHEQUEBOOK);
+    assert.equal(cheque.body.comment, 'Viewer');
+    const other = await call('PATCH', `/added-chequebooks/${OWNER}`, { comment: 'x', requestedBy: 'alice' });
+    assert.equal(other.status, 422);
+    assert.equal(other.body.error, 'added_refused');
+    assert.equal(
+      (await call('PATCH', '/added-chequebooks/not-an-address', { comment: null, requestedBy: 'a' })).status,
+      404,
+    );
+    assert.equal((await call('PATCH', '/added-batches/not-a-batch', { comment: null, requestedBy: 'a' })).status, 404);
   });
 
   it('removes a batch, and refuses one that is not listed with 422', async (t) => {

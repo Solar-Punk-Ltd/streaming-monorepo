@@ -520,6 +520,7 @@ describe('the wallet job: an added batch, which the brand wallet tops up by cont
       {
         batchId: ADDED,
         label: 'Partner batch',
+        comment: null,
         owner: WALLET_B,
         depth: DEPTH,
         immutable: false,
