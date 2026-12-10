@@ -22,6 +22,7 @@ import {
   fundingBatchPurchasePath,
   fundingBatchPurchaseReleasePath,
   fundingBatchPurchaseRestartPath,
+  fundingBatchPurchaseSkipPath,
   fundingStampPurchasePath,
 } from '@streaming-monorepo/contracts';
 
@@ -108,6 +109,14 @@ async function testApi(t: TestContext) {
       calls.push(`restart ${requestId} ${stageId}`);
       if (stageId !== STAGE) throw new FundingApiError('stamp_refused', 'This purchase follows no stage with this id.');
       return statusOf(requestId, { stages: [{ stageId, name: 'stage-abr', apply: 'applying', message: null }] });
+    },
+    skip: async (requestId: string, stageId: string) => {
+      calls.push(`skip ${requestId} ${stageId}`);
+      if (stageId !== STAGE) throw new FundingApiError('stamp_refused', 'This purchase follows no stage with this id.');
+      return statusOf(requestId, {
+        step: 'done',
+        stages: [{ stageId, name: 'stage-abr', apply: 'skipped', message: null }],
+      });
     },
     check: async (requestId: string) => {
       calls.push(`check ${requestId}`);
@@ -264,7 +273,7 @@ describe('the funding API’s batch purchase route', () => {
   });
 });
 
-describe('the three calls under a batch purchase', () => {
+describe('the four calls under a batch purchase', () => {
   it('restarts a stage named by its id, and answers the status', async (t) => {
     const api = await testApi(t);
     const answer = await api.send(fundingBatchPurchaseRestartPath(REQUEST), 'POST', { stageId: STAGE.toUpperCase() });
@@ -293,6 +302,25 @@ describe('the three calls under a batch purchase', () => {
     assert.equal(answer.body?.error, 'stamp_refused');
   });
 
+  it('skips the restart of a stage named by its id, and answers the status', async (t) => {
+    const api = await testApi(t);
+    const answer = await api.send(fundingBatchPurchaseSkipPath(REQUEST), 'POST', { stageId: STAGE.toUpperCase() });
+    assert.equal(answer.status, 200);
+    assert.equal(answer.cache, 'no-store');
+    assert.deepEqual(answer.body?.stages, [{ stageId: STAGE, name: 'stage-abr', apply: 'skipped', message: null }]);
+    assert.deepEqual(api.calls, [`skip ${REQUEST} ${STAGE}`]);
+  });
+
+  it('refuses a skip with no stage id, or one that is no UUID, before the service', async (t) => {
+    const api = await testApi(t);
+    for (const body of [{}, { stageId: 'stage-abr' }]) {
+      const answer = await api.send(fundingBatchPurchaseSkipPath(REQUEST), 'POST', body);
+      assert.equal(answer.status, 422, JSON.stringify(body));
+      assert.match(String(answer.body?.message), /stageId/);
+    }
+    assert.deepEqual(api.calls, []);
+  });
+
   it('checks a purchase again and releases a catalogue purchase’s previous batch, each with no body', async (t) => {
     const api = await testApi(t);
     const checked = await api.send(fundingBatchPurchaseCheckPath(REQUEST), 'POST');
@@ -306,7 +334,7 @@ describe('the three calls under a batch purchase', () => {
 
   it('answers 404 for a call under a path that names no request id, and never reaches the service', async (t) => {
     const api = await testApi(t);
-    for (const call of ['restart', 'check', 'release']) {
+    for (const call of ['restart', 'skip', 'check', 'release']) {
       assert.equal((await api.send(`${FUNDING_BATCH_PURCHASES_PATH}/one/${call}`, 'POST', {})).status, 404, call);
     }
     assert.deepEqual(api.calls, []);

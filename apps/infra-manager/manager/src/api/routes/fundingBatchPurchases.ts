@@ -4,6 +4,7 @@ import {
   UUID_PATTERN,
   fundingBatchPurchaseRequestSchema,
   fundingBatchPurchaseRestartRequestSchema,
+  fundingBatchPurchaseSkipRequestSchema,
   fundingStampPurchaseRequestSchema,
 } from '@streaming-monorepo/contracts';
 
@@ -50,8 +51,8 @@ function underPurchase(answer: (requestId: string, req: Request) => Promise<unkn
  *
  * - `POST /batch-purchases` and `GET /batch-purchases/:requestId`, for a rung, for the catalogue or as an archive
  *   stamp;
- * - `POST /batch-purchases/:requestId/restart`, `/check` and `/release`, the three calls under a purchase, each
- *   answering its status;
+ * - `POST /batch-purchases/:requestId/restart`, `/skip`, `/check` and `/release`, the four calls under a purchase,
+ *   each answering its status;
  * - `POST /stamp-purchases` and `GET /stamp-purchases/:requestId`, the archive-only routes of an older admin, answered
  *   as a purchase of purpose `archive` in their own shape.
  *
@@ -64,7 +65,7 @@ function underPurchase(answer: (requestId: string, req: Request) => Promise<unkn
 export function createFundingBatchPurchaseRouter(
   service: Pick<
     FundingBatchPurchaseService,
-    'purchase' | 'status' | 'restart' | 'check' | 'release' | 'purchaseArchive' | 'archiveStatus'
+    'purchase' | 'status' | 'restart' | 'skip' | 'check' | 'release' | 'purchaseArchive' | 'archiveStatus'
   >,
 ): Router {
   const router = Router();
@@ -86,6 +87,13 @@ export function createFundingBatchPurchaseRouter(
     '/batch-purchases/:requestId/restart',
     underPurchase((requestId, req) =>
       service.restart(requestId, parsed(fundingBatchPurchaseRestartRequestSchema, req.body).stageId),
+    ),
+  );
+
+  router.post(
+    '/batch-purchases/:requestId/skip',
+    underPurchase((requestId, req) =>
+      service.skip(requestId, parsed(fundingBatchPurchaseSkipRequestSchema, req.body).stageId),
     ),
   );
 

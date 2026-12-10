@@ -17,6 +17,7 @@ import {
   PURCHASE_NOT_USABLE_ERROR,
   PURCHASE_RELEASE_NOT_WAITING_REFUSAL,
   PURCHASE_RESTART_NOT_WAITING_REFUSAL,
+  PURCHASE_SKIP_NOT_WAITING_REFUSAL,
   purchaseNodeLabel,
 } from '@streaming-infra-manager/common';
 import {
@@ -144,6 +145,8 @@ class FakePorts {
   readonly answers = new Map<string, PurchaseStageLook[]>();
   /** The stages whose look rejects, as one that could not be read at all. */
   readonly unreadable = new Set<string>();
+  /** A wait every look sits in before it answers, as the two readings of a broadcast do; none by default. */
+  hold: Promise<void> | null = null;
   readonly designations: Array<{ profileName: string; batchId: string; requestId: string }> = [];
   previous: string | null = PREVIOUS;
   designateFailure: Error | null = null;
@@ -169,6 +172,7 @@ class FakePorts {
   readonly stages: PurchaseStageApplier = {
     look: async (input) => {
       this.looks.push(input);
+      if (this.hold) await this.hold;
       if (this.unreadable.has(input.stageId)) throw new Error('the stage could not be read');
       const queue = this.answers.get(input.stageId) ?? [{ apply: 'applying', message: null }];
       return queue.length > 1 ? queue.shift()! : queue[0]!;
@@ -411,6 +415,7 @@ describe('a rung purchase', () => {
     );
     ports.setFailure = null;
     await followUp.check(REQUEST);
+    await followUp.settled();
     assert.equal(current().step, 'set');
     assert.equal(current().error, null);
     assert.equal(ports.sets.length, 2);
@@ -500,6 +505,7 @@ describe('an archive stamp purchase', () => {
     );
     designator.failure = null;
     await followUp.check(REQUEST);
+    await followUp.settled();
     assert.equal(current().step, 'done');
     assert.ok(current().recordedAt);
   });
@@ -593,6 +599,59 @@ describe('the admin’s restart of a stage', () => {
   });
 });
 
+describe('the admin’s skip of a stage’s restart', () => {
+  function stagesAt(...applies: FundingPurchaseApplyState[]) {
+    const setUp = setup([row('rung', { step: 'set', setAt: new Date(START) })]);
+    setUp.journal.stages.set(
+      REQUEST,
+      applies.map((apply, position) => ({
+        stageId: [STAGE_ONE, STAGE_TWO][position]!,
+        name: ['stage-one', 'stage-two'][position]!,
+        position,
+        apply,
+        message: apply === 'applied' ? null : 'A sentence.',
+        forcedAt: null,
+        updatedAt: new Date(START),
+      })),
+    );
+    return setUp;
+  }
+
+  for (const apply of ['waiting_batches', 'failed'] as const) {
+    it(`settles a stage in ${apply} as skipped, with no sentence, and the purchase is done once every stage is`, async () => {
+      const { applies, current, followUp, journal, ports } = stagesAt(apply, 'applied');
+
+      await followUp.skip(REQUEST, STAGE_ONE);
+
+      assert.deepEqual(applies(), [
+        ['stage-one', 'skipped'],
+        ['stage-two', 'applied'],
+      ]);
+      assert.equal(journal.stages.get(REQUEST)?.[0]?.message, null);
+      assert.equal(current().step, 'done');
+      assert.equal(current().batchId, `0x${BOUGHT}`, 'the batch stays where it was set');
+      assert.deepEqual(ports.looks, [], 'the stage is asked nothing');
+    });
+  }
+
+  it('leaves the purchase set while another stage is not settled', async () => {
+    const { current, followUp } = stagesAt('failed', 'waiting_live');
+
+    await followUp.skip(REQUEST, STAGE_ONE);
+
+    assert.equal(current().step, 'set');
+  });
+
+  it('refuses a stage in any other state, and one the purchase does not follow', async () => {
+    for (const apply of ['pending', 'waiting_live', 'waiting_settings', 'applying', 'applied', 'skipped'] as const) {
+      const { applies, followUp } = stagesAt(apply);
+      await refusedWith(followUp.skip(REQUEST, STAGE_ONE), PURCHASE_SKIP_NOT_WAITING_REFUSAL);
+      assert.deepEqual(applies(), [['stage-one', apply]], apply);
+    }
+    await refusedWith(stagesAt('failed').followUp.skip(REQUEST, STAGE_TWO), /no stage with this id/);
+  });
+});
+
 describe('the admin’s check', () => {
   it('starts again the Apply of each stage that failed, one at a time', async () => {
     const { applies, followUp, journal, ports } = setup([row('rung', { step: 'set', setAt: new Date(START) })]);
@@ -607,6 +666,7 @@ describe('the admin’s check', () => {
     });
     journal.stages.set(REQUEST, [failed(STAGE_ONE, 'stage-one', 0), failed(STAGE_TWO, 'stage-two', 1)]);
     await followUp.check(REQUEST);
+    await followUp.settled();
     assert.deepEqual(ports.looks, [{ stageId: STAGE_ONE, batchId: BOUGHT, force: false, retryFailed: true }]);
     assert.deepEqual(applies(), [
       ['stage-one', 'applying'],
@@ -620,10 +680,63 @@ describe('the admin’s check', () => {
   it('takes up a purchase that stopped for want of a usable batch once its node calls it usable', async () => {
     const { current, followUp, usable } = setup([row('rung', { step: 'failed', error: PURCHASE_NOT_USABLE_ERROR })]);
     await followUp.check(REQUEST);
+    await followUp.settled();
     assert.deepEqual([current().step, current().error], ['failed', PURCHASE_NOT_USABLE_ERROR], 'still not usable');
     usable();
     await followUp.check(REQUEST);
+    await followUp.settled();
     assert.equal(current().step, 'set');
+  });
+
+  it('answers at once, while the pass it asked for still waits on a stage’s broadcast', async () => {
+    const { applies, followUp, journal, ports } = setup([row('rung', { step: 'set', setAt: new Date(START) })]);
+    journal.stages.set(REQUEST, [
+      {
+        stageId: STAGE_ONE,
+        name: 'stage-one',
+        position: 0,
+        apply: 'failed',
+        message: 'The uploader did not start. The manager’s stage page shows why.',
+        forcedAt: null,
+        updatedAt: new Date(START),
+      },
+    ]);
+    let release!: () => void;
+    ports.hold = new Promise<void>((resolve) => (release = resolve));
+
+    const answered = await Promise.race([
+      followUp.check(REQUEST).then(() => 'answered'),
+      new Promise((resolve) => setTimeout(() => resolve('still waiting'), 1_000)),
+    ]);
+
+    const before = applies();
+    release();
+    await followUp.settled();
+    assert.equal(answered, 'answered');
+    assert.deepEqual(before, [['stage-one', 'failed']], 'the pass had not answered yet');
+    assert.deepEqual(ports.looks, [{ stageId: STAGE_ONE, batchId: BOUGHT, force: false, retryFailed: true }]);
+    assert.deepEqual(applies(), [['stage-one', 'applying']]);
+  });
+
+  it('looks again at once at a stage that waits for its rungs’ batches', async () => {
+    const { applies, followUp, journal, ports } = setup([row('rung', { step: 'set', setAt: new Date(START) })]);
+    journal.stages.set(REQUEST, [
+      {
+        stageId: STAGE_ONE,
+        name: 'stage-one',
+        position: 0,
+        apply: 'waiting_batches',
+        message: '480p has no usable batch.',
+        forcedAt: null,
+        updatedAt: new Date(START),
+      },
+    ]);
+
+    await followUp.check(REQUEST);
+    await followUp.settled();
+
+    assert.equal(ports.looks.length, 1);
+    assert.deepEqual(applies(), [['stage-one', 'applying']]);
   });
 
   it('refuses when nothing stopped, and when nothing was bought', async () => {

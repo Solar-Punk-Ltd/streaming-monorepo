@@ -63,7 +63,7 @@ export interface FundingBatchPurchaseDeps {
   /** The follow-up, which settles, reads and puts to use what a purchase bought, and takes the three calls. */
   followUp: Pick<
     FundingPurchaseFollowUp,
-    'settle' | 'onNode' | 'designateArchive' | 'advance' | 'restart' | 'check' | 'release'
+    'settle' | 'onNode' | 'designateArchive' | 'advance' | 'restart' | 'skip' | 'check' | 'release'
   >;
   /** The batch set on a rung's node or a single-node stage now, and its verdict (`purchaseFollowUpPorts.ts`). */
   rungs: Pick<PurchasedRungBatches, 'current'>;
@@ -379,7 +379,16 @@ export class FundingBatchPurchaseService {
     return this.status(requestId);
   }
 
-  /** Check again: the follow-up of a purchase that stopped, taken up again, and the purchase's status after. */
+  /** Skip restart: one stage of a rung purchase settled as skipped, and the purchase's status after. */
+  async skip(requestId: string, stageId: string): Promise<FundingBatchPurchaseStatus> {
+    await this.deps.followUp.skip(requestId, stageId);
+    return this.status(requestId);
+  }
+
+  /**
+   * Check again: the follow-up of a purchase that stopped, taken up again behind the answer, and the purchase's status
+   * as it stands when the ask is recorded.
+   */
   async check(requestId: string): Promise<FundingBatchPurchaseStatus> {
     await this.deps.followUp.check(requestId);
     return this.status(requestId);

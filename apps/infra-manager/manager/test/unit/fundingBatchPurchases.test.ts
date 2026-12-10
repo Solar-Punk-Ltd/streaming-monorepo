@@ -317,6 +317,7 @@ function setup(options: SetupOptions = {}) {
       designateArchive: (row, profileName) => followUp.designateArchive(row, profileName),
       advance: async (requestId) => void advanced.push(requestId),
       restart: async (requestId, stageId) => void calls.push(`restart ${requestId} ${stageId}`),
+      skip: async (requestId, stageId) => void calls.push(`skip ${requestId} ${stageId}`),
       check: async (requestId) => void calls.push(`check ${requestId}`),
       release: async (requestId) => void calls.push(`release ${requestId}`),
     },
@@ -1119,6 +1120,7 @@ describe('a purchase through the real BeeClient', () => {
         designateArchive: (row, profileName) => followUp.designateArchive(row, profileName),
         advance: async () => undefined,
         restart: unreachable,
+        skip: unreachable,
         check: unreachable,
         release: unreachable,
       },
@@ -1393,15 +1395,21 @@ describe('the node’s answer and a status call, settling one row', () => {
   });
 });
 
-describe('the three calls under a purchase', () => {
+describe('the four calls under a purchase', () => {
   it('hand each to the follow-up and answer the purchase’s status after', async () => {
     const journal = new InMemoryFundingStampPurchaseJournal();
     journal.rows.set(REQUEST, journalled({ state: 'confirmed', step: 'done', batchId: `0x${BOUGHT}` }));
     const { calls, service } = setup({ journal });
     assert.equal((await service.restart(REQUEST, ABR_STAGE)).requestId, REQUEST);
+    assert.equal((await service.skip(REQUEST, ABR_STAGE)).step, 'done');
     assert.equal((await service.check(REQUEST)).step, 'done');
     assert.equal((await service.release(REQUEST)).requestId, REQUEST);
-    assert.deepEqual(calls, [`restart ${REQUEST} ${ABR_STAGE}`, `check ${REQUEST}`, `release ${REQUEST}`]);
+    assert.deepEqual(calls, [
+      `restart ${REQUEST} ${ABR_STAGE}`,
+      `skip ${REQUEST} ${ABR_STAGE}`,
+      `check ${REQUEST}`,
+      `release ${REQUEST}`,
+    ]);
   });
 });
 
