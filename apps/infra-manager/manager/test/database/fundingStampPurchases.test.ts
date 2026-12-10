@@ -443,6 +443,54 @@ describe(
       }
     });
 
+    it('writes a stage that waits for its rungs’ batches, and one whose restart was skipped', async () => {
+      await journal.insert(purchase({ purpose: 'rung', immutable: false }));
+      await journal.addStages(REQUEST, [
+        stage(STAGE_ONE, 'stage-one', 0, { apply: 'waiting_batches', message: '480p has no usable batch.' }),
+        stage(STAGE_TWO, 'stage-two', 1, { apply: 'skipped' }),
+      ]);
+
+      assert.deepEqual(
+        (await journal.stagesOf(REQUEST)).map((each) => [each.name, each.apply]),
+        [
+          ['stage-one', 'waiting_batches'],
+          ['stage-two', 'skipped'],
+        ],
+      );
+    });
+
+    it('writes a stage that waits for a deploy, and moves it on from there', async () => {
+      await journal.insert(purchase({ purpose: 'rung', immutable: false }));
+      const held = 'A deploy of another stage is running on this host. The restart follows once it ends.';
+      await journal.addStages(REQUEST, [stage(STAGE_ONE, 'stage-one', 0, { apply: 'waiting_deploy', message: held })]);
+      assert.deepEqual(
+        (await journal.stagesOf(REQUEST)).map((each) => [each.name, each.apply, each.message]),
+        [['stage-one', 'waiting_deploy', held]],
+      );
+
+      await journal.updateStage(REQUEST, STAGE_ONE, { apply: 'applying', message: null, updatedAt: new Date() });
+      assert.equal((await journal.stagesOf(REQUEST))[0]?.apply, 'applying');
+    });
+
+    it('keeps the stages that restart once a rung’s batch is usable, only while that batch waits', async () => {
+      await journal.insert(purchase({ purpose: 'rung', immutable: false }));
+      assert.equal(await journal.readyStagesOf(REQUEST), null, 'none read yet');
+      await journal.setReadyStages(REQUEST, [{ stageId: STAGE_ONE, name: 'stage-one' }]);
+      assert.equal(await journal.readyStagesOf(REQUEST), null, 'not while the purchase is being bought');
+
+      assert.equal(await journal.update(REQUEST, 'unknown', settledAs('confirmed')), true);
+      await journal.setReadyStages(REQUEST, [
+        { stageId: STAGE_TWO, name: 'stage-two' },
+        { stageId: STAGE_ONE, name: 'stage-one' },
+      ]);
+      assert.deepEqual(await journal.readyStagesOf(REQUEST), [
+        { stageId: STAGE_TWO, name: 'stage-two' },
+        { stageId: STAGE_ONE, name: 'stage-one' },
+      ]);
+      await journal.setReadyStages(REQUEST, []);
+      assert.deepEqual(await journal.readyStagesOf(REQUEST), []);
+    });
+
     it('refuses a stage in a state there is none of', async () => {
       await journal.insert(purchase({ purpose: 'rung', immutable: false }));
       await assert.rejects(

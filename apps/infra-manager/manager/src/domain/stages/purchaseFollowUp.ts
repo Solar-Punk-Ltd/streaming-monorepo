@@ -15,7 +15,14 @@ import {
 
 import { TRANSITIONAL_STATUSES } from '../../types/index.js';
 import type { Profile } from '../../types/index.js';
-import { CatalogueNodeInputError, ManagerSettingsChangedError, ProfileBusyError } from '../errors/index.js';
+import type { BeeStamp } from '../BeeClient.js';
+import type { AdmissionHold, AdmissionRefusal } from '../deployAttempts.js';
+import {
+  CatalogueNodeInputError,
+  DeployAttemptRefusedError,
+  ManagerSettingsChangedError,
+  ProfileBusyError,
+} from '../errors/index.js';
 import type {
   PurchasedCatalogueBatches,
   PurchasedRungBatches,
@@ -35,6 +42,7 @@ import {
 import type { StampService } from '../StampService.js';
 
 import type { CatalogueDesignationService } from './CatalogueDesignationService.js';
+import { holdsStart, rungBatchFinding, rungBatchGateOf, waitingBatchesMessage } from './rungBatchGate.js';
 import type { StagePoolStrings } from './StagePoolStrings.js';
 
 /**
@@ -50,7 +58,18 @@ const logger = Logger.getInstance();
 export interface PurchaseFollowUpPortsDeps {
   profiles: Pick<ProfileRepository, 'findByName' | 'list'>;
   stamps: Pick<StampService, 'setStamp' | 'stampHealthFor'>;
-  poolStrings: Pick<StagePoolStrings, 'followersOf'>;
+  poolStrings: Pick<StagePoolStrings, 'followersOf' | 'nodesNamedBy'>;
+  /**
+   * One batch as a deployment's own Bee node answers `GET /stamps/{id}` for it, through its Bee API: the reader the
+   * purchase follow-up reads a bought batch with. It rejects as that read does, with the node's HTTP status where the
+   * node answered.
+   */
+  batchOnNode: (profile: Profile, batchId: string) => Promise<BeeStamp>;
+  /**
+   * Why a deploy of the stage would be refused now, with what holds it, or null: the deploy's own admission question,
+   * read only. It claims nothing, writes no attempt and starts no deploy.
+   */
+  admission: (profile: Profile) => Promise<AdmissionRefusal | null>;
   settings: Pick<DeploymentSettingsService, 'catalog' | 'apply'>;
   ingest: Pick<IngestHealthService, 'read'>;
   catalogue: Pick<CatalogueDesignationService, 'read' | 'designate' | 'release'>;
@@ -88,10 +107,20 @@ export function purchaseFollowUpPorts(deps: PurchaseFollowUpPortsDeps): Purchase
           'The bought batch could not be set on its deployment.',
           () => rungs.set(input),
         ),
+      followers: (profileName) =>
+        guarded(
+          `reading the stages that follow ${profileName}`,
+          'The stages that follow the rung could not be read.',
+          () => rungs.followers(profileName),
+        ),
     },
     stages: {
       look: (input) =>
         guarded(`looking at stage ${input.stageId}`, 'The stage could not be read.', () => stages.look(input)),
+      othersReady: (input) =>
+        guarded(`reading the rungs of stage ${input.stageId}`, 'The stage could not be read.', () =>
+          stages.othersReady(input),
+        ),
     },
     catalogue: {
       current: (profileName) =>
@@ -143,6 +172,22 @@ const ADDRESS_PATTERNS: readonly RegExp[] = [
 
 /** What the admin reads where the manager's log holds the detail. */
 const SEE_THE_LOG = 'The manager’s log says why.';
+
+/** Why a stage's restart did not bring the batch, where the stage's own page says what the deploy met. */
+export const UPLOADER_DID_NOT_START = 'The uploader did not start. The manager’s stage page shows why.';
+
+/** Why a stage's restart waits: an earlier deploy attempt of its own, blocked or still open, holds it. */
+export const OWN_DEPLOY_HELD =
+  'An earlier deploy of this stage is held. Release it on the manager’s stage page; the restart follows on its own.';
+
+/** Why a stage's restart waits: another stage's build holds the host's shared image tags. */
+export const OTHER_DEPLOY_RUNNING =
+  'A deploy of another stage is running on this host. The restart follows once it ends.';
+
+/** What a stage's line says while a deploy of this kind holds its restart. */
+function deployHeldMessage(hold: AdmissionHold): string {
+  return hold === 'shared' ? OTHER_DEPLOY_RUNNING : OWN_DEPLOY_HELD;
+}
 
 /**
  * Runs one call of a port. A rejection with a sentence of this module's own, or with the catalogue designation's own
@@ -271,6 +316,14 @@ class RungBatches implements PurchasedRungBatches {
         `[BatchPurchase] ${purchaseActor(input.requestId)} set batch ${shortBatch(batchId)} on ${profile.name}`,
       );
     }
+    return this.followersOf(profile);
+  }
+
+  async followers(profileName: string): Promise<PurchaseFollower[]> {
+    return this.followersOf(await profileNamed(this.deps, profileName));
+  }
+
+  private async followersOf(profile: Profile): Promise<PurchaseFollower[]> {
     const followers = await this.deps.poolStrings.followersOf(profile.name);
     // A deployment that is no rung of a pool is a stage that uploads to its own Bee node.
     if (followers === null) return [{ stageId: profile.instance_id, name: profile.name, following: true }];
@@ -299,10 +352,15 @@ function startedKey(stageId: string, batchId: string): string {
  * the one **Apply now** runs, and the look remembers in this process the Applies it started, so one that ended
  * without the batch answers `failed` until the follow-up is asked to check again. A manager that restarted has
  * forgotten them, and starts the Apply again where one is due.
+ *
+ * A restart a deploy refused waits for that deploy (`waiting_deploy`): each look at such a stage only asks whether a
+ * deploy would be refused now, reading, and goes on as for any stage once none would.
  */
 class StageApplier implements PurchaseStageApplier {
   /** By {@link startedKey}. */
   private readonly started = new Map<string, StartedApply>();
+  /** The sentence of the hold each waiting restart last logged, by {@link startedKey}, so it is logged once a hold. */
+  private readonly holds = new Map<string, string>();
   private readonly pause: (ms: number) => Promise<void>;
   private readonly now: () => number;
 
@@ -316,12 +374,13 @@ class StageApplier implements PurchaseStageApplier {
     batchId: string;
     force: boolean;
     retryFailed: boolean;
+    waitingDeploy?: boolean;
   }): Promise<PurchaseStageLook> {
     const batchId = normalBatchId(input.batchId);
     const profiles = await this.deps.profiles.list();
     const stage = profiles.find((profile) => profile.instance_id === input.stageId);
     if (!stage) {
-      this.started.delete(startedKey(input.stageId, batchId));
+      this.forget(input.stageId, batchId);
       return { apply: 'stopped', message: 'The stage is no longer on this manager.' };
     }
     if ((TRANSITIONAL_STATUSES as readonly string[]).includes(stage.status)) {
@@ -330,11 +389,11 @@ class StageApplier implements PurchaseStageApplier {
 
     const catalog = await this.deps.settings.catalog(stage.name);
     if (runsWithBatch(catalog.entries, batchId)) {
-      this.started.delete(startedKey(input.stageId, batchId));
+      this.forget(input.stageId, batchId);
       return { apply: 'applied', message: null };
     }
     if (!catalog.running) {
-      this.started.delete(startedKey(input.stageId, batchId));
+      this.forget(input.stageId, batchId);
       return { apply: 'stopped', message: 'The stage does not run. Its next start pays with the new batch.' };
     }
     if (!(await this.follows(stage, batchId, profiles))) {
@@ -355,10 +414,36 @@ class StageApplier implements PurchaseStageApplier {
 
     const earlier = this.started.get(startedKey(input.stageId, batchId));
     if (earlier) {
-      if (!input.retryFailed) return { apply: 'failed', message: earlier.error ?? this.endedWithout(stage, earlier) };
+      if (!input.retryFailed) {
+        // An Apply that ended without the batch, because a rung's batch is refused now, waits for that rung like a
+        // stage never applied: it is applied again once every rung passes.
+        if (earlier.error === null) {
+          const refused = await this.refusedRungs(stage, catalog.entries, null);
+          if (refused.length > 0) {
+            this.started.delete(startedKey(input.stageId, batchId));
+            return { apply: 'waiting_batches', message: waitingBatchesMessage(refused) };
+          }
+        }
+        return { apply: 'failed', message: earlier.error ?? this.endedWithout(stage, earlier) };
+      }
       // Asked to check again: the failure is taken up, and a wait for a broadcast before the Apply is no failure.
       this.started.delete(startedKey(input.stageId, batchId));
     }
+
+    // A restart a deploy refused waits while a deploy would still be refused: the look only asks, reading, and
+    // claims, writes and deploys nothing. Once none would, it goes on as for any stage.
+    if (input.waitingDeploy) {
+      const held = await this.deps.admission(stage);
+      if (held) return this.waitForDeploy(stage, batchId, held);
+      if (this.holds.delete(startedKey(input.stageId, batchId))) {
+        logger.info(`[BatchPurchase] ${stage.name}: no deploy holds its restart now`);
+      }
+    }
+
+    // The uploader starts only when every rung it pays with has a batch its start check takes: a restart before then
+    // leaves it refusing to start, so the stage waits, and every look reads the rungs again.
+    const refused = await this.refusedRungs(stage, catalog.entries, null);
+    if (refused.length > 0) return { apply: 'waiting_batches', message: waitingBatchesMessage(refused) };
 
     if (!input.force) {
       const live = await this.liveness(stage);
@@ -379,6 +464,95 @@ class StageApplier implements PurchaseStageApplier {
     const waitingNow = waitingSettings(now);
     if (waitingNow) return waitingNow;
     return this.apply(stage, batchId);
+  }
+
+  /** Forgets what this process kept of a stage's restart for a batch, once that restart is over. */
+  private forget(stageId: string, batchId: string): void {
+    this.started.delete(startedKey(stageId, batchId));
+    this.holds.delete(startedKey(stageId, batchId));
+  }
+
+  /**
+   * The look of a stage whose restart a deploy holds, `waiting_deploy`, with the sentence for its kind of hold. The
+   * hold's own sentence, which names the attempt, goes to the log when the stage starts to wait and again when the
+   * hold changes, never on every look.
+   */
+  private waitForDeploy(stage: Profile, batchId: string, held: AdmissionRefusal): PurchaseStageLook {
+    const key = startedKey(stage.instance_id, batchId);
+    if (this.holds.get(key) !== held.reason) {
+      this.holds.set(key, held.reason);
+      logger.info(`[BatchPurchase] ${stage.name}: its restart waits for a deploy: ${held.reason}`);
+    }
+    return { apply: 'waiting_deploy', message: deployHeldMessage(held.hold) };
+  }
+
+  /**
+   * Whether every rung the stage pays with, but the one on `rungProfileName`, has a batch the uploader's start check
+   * takes, as {@link refusedRungs} reads them. A stage that is gone or does not run answers false.
+   */
+  async othersReady(input: { stageId: string; rungProfileName: string }): Promise<boolean> {
+    const stage = (await this.deps.profiles.list()).find((profile) => profile.instance_id === input.stageId);
+    if (!stage) return false;
+    const catalog = await this.deps.settings.catalog(stage.name);
+    if (!catalog.running) return false;
+    return (await this.refusedRungs(stage, catalog.entries, input.rungProfileName)).length === 0;
+  }
+
+  /**
+   * The rungs, by name, whose batch the stage's uploader would refuse to start with after an Apply: each batch its
+   * next deploy writes, `BEE_PUBLISHERS` for a stage that pays through a pool and `STAMP` for one that uploads to its
+   * own Bee node, read on its node through Bee's API and judged as the start check judges it under the stage's own
+   * settings (`rungBatchGate.ts`). A rung on `except`, a deployment's name, is left out. One the check would only warn
+   * about holds nothing and is logged: a node that does not answer, or one that is no deployment of this manager.
+   */
+  private async refusedRungs(
+    stage: Profile,
+    entries: readonly DeploymentSettingEntry[],
+    except: string | null,
+  ): Promise<string[]> {
+    const gate = rungBatchGateOf(entries);
+    if (gate.mode === 'warn') return [];
+    const value = (key: string) => entries.find((entry) => entry.key === key)?.value?.trim() || null;
+    const pool = value('BEE_PUBLISHERS');
+    const stamp = value('STAMP');
+    let rungs: { rung: string; batchId: string; node: Profile | null }[];
+    if (pool !== null) {
+      const named = await this.deps.poolStrings.nodesNamedBy(pool);
+      if (!named) return [];
+      rungs = named;
+    } else if (stamp !== null) {
+      rungs = [{ rung: stage.name, batchId: normalBatchId(stamp), node: stage }];
+    } else {
+      return [];
+    }
+    const checked = except === null ? rungs : rungs.filter((rung) => rung.node?.name !== except);
+    const findings = await Promise.all(
+      checked.map(async (rung) => {
+        if (!rung.node)
+          return { rung, finding: 'unreadable' as const, why: 'its node is no deployment of this manager' };
+        try {
+          const read = { stamp: await this.deps.batchOnNode(rung.node, rung.batchId) };
+          return {
+            rung,
+            finding: rungBatchFinding(read, gate),
+            why: 'its node answered without the fields the check reads',
+          };
+        } catch (err) {
+          return { rung, finding: rungBatchFinding({ error: err }, gate), why: getErrorMessage(err) };
+        }
+      }),
+    );
+    const refused: string[] = [];
+    for (const { rung, finding, why } of findings) {
+      if (holdsStart(finding, gate.mode)) {
+        refused.push(rung.rung);
+      } else if (finding === 'unreadable') {
+        logger.info(
+          `[BatchPurchase] ${stage.name}: the batch of rung ${rung.rung} could not be read (${why}), which the uploader's start check only warns about under ${gate.mode}, so it holds no restart`,
+        );
+      }
+    }
+    return refused;
   }
 
   /**
@@ -427,10 +601,16 @@ class StageApplier implements PurchaseStageApplier {
         logger.info(`[BatchPurchase] ${stage.name}: a deploy of it is under way, so it was not applied again`);
         return { apply: 'applying', message: null };
       }
-      // The engine settings refusal says what to fix, and is passed on unless it names an address; any other refusal can
-      // carry a host's, from a deploy or an ssh failure.
+      // A deploy holds the stage, an earlier attempt of its own or another stage's build: the restart waits for it.
+      // A refusal that names no hold is waited for as the stage's own, and the next look's question finds none.
+      if (err instanceof DeployAttemptRefusedError) {
+        this.started.delete(startedKey(stage.instance_id, batchId));
+        return this.waitForDeploy(stage, batchId, { hold: err.hold ?? 'own', reason: err.reason });
+      }
+      // The engine settings refusal says what to fix, and is passed on unless it names an address; any other refusal
+      // can carry a host's, from a deploy or an ssh failure, and goes to the log alone.
       const passed = err instanceof EngineSettingsRefusedError && !namesAnAddress(err.reason);
-      const error = passed ? `The Apply did not start: ${err.reason}` : `The Apply did not start. ${SEE_THE_LOG}`;
+      const error = passed ? `The Apply did not start: ${err.reason}` : UPLOADER_DID_NOT_START;
       this.started.set(startedKey(stage.instance_id, batchId), { at, error, logged: true });
       logger.warn(`[BatchPurchase] ${stage.name}: the Apply did not start: ${getErrorMessage(err)}`);
       return { apply: 'failed', message: error };
@@ -451,7 +631,7 @@ class StageApplier implements PurchaseStageApplier {
       logger.warn(`[BatchPurchase] ${stage.name}: the Apply failed: ${stage.last_error}`);
       started.logged = true;
     }
-    return `The Apply failed. ${SEE_THE_LOG}`;
+    return UPLOADER_DID_NOT_START;
   }
 }
 

@@ -67,11 +67,12 @@ import { stackDeclaredKeys } from './scriptEnv.js';
 import { effectiveEnvOf } from './settings/effectiveEnv.js';
 import { operatorSettingsOf, type SettingOwnerContext } from './settings/settingOwners.js';
 import {
+  type AdmissionRefusal,
   type AttemptOutcome,
   type DeployAttempt,
   type DeployAttemptKind,
+  admissionRefusalOf,
   attemptOutcome,
-  whyAdmissionIsRefused,
 } from './deployAttempts.js';
 import {
   allContainerIds,
@@ -548,12 +549,22 @@ export class DeploymentOrchestrator {
    * starts, under the daemon's lock, which is what decides.
    */
   private async assertAttemptAdmissible(profile: Profile, kind: DeployAttemptKind): Promise<void> {
+    const refusal = await this.attemptRefusal(profile, kind);
+    if (refusal) throw new DeployAttemptRefusedError(profile.name, refusal.reason, refusal.hold);
+  }
+
+  /**
+   * Why a deploy of the profile on its current version would be refused now, with what holds it, or null: the
+   * question a deploy asks before its claim, read only. Nothing is claimed, no attempt is written, no ledger row is
+   * touched and no deploy starts. A batch purchase whose restart waits for a held deploy asks it on every pass.
+   */
+  async admissionRefusal(profile: Profile): Promise<AdmissionRefusal | null> {
+    return this.attemptRefusal(profile, this.attemptKindOf(await this.versions.findById(profile.stack_version_id)));
+  }
+
+  private async attemptRefusal(profile: Profile, kind: DeployAttemptKind): Promise<AdmissionRefusal | null> {
     const daemonId = await this.targetDaemon(targetAlias(profile.host));
-    const refusal = whyAdmissionIsRefused(
-      { daemonId, project: profile.name, kind },
-      await this.attempts.listUnresolved(daemonId),
-    );
-    if (refusal) throw new DeployAttemptRefusedError(profile.name, refusal);
+    return admissionRefusalOf({ daemonId, project: profile.name, kind }, await this.attempts.listUnresolved(daemonId));
   }
 
   private async targetDaemon(target: string): Promise<string> {

@@ -108,10 +108,12 @@ import {
   FUNDING_BATCH_PURCHASES_ADMIN_PATH,
   fundingBatchPurchaseCheckAdminPath,
   fundingBatchPurchaseRestartAdminPath,
+  fundingBatchPurchaseSkipAdminPath,
   LOST_RECORDINGS_REMOVAL_PATH,
   RECORDING_CHECK_PATH,
   type BatchPurchaseRequest,
   type BatchPurchaseRestartRequest,
+  type BatchPurchaseSkipRequest,
   type BatchPurchasesResponse,
   type LostRecordingsRemovalRequest,
   type LostRecordingsRemovalResponse,
@@ -1061,6 +1063,15 @@ export function buyBatch(request: BatchPurchaseRequest): Promise<void> {
 export function restartPurchaseStage(purchaseId: string, stageId: string): Promise<void> {
   const body: BatchPurchaseRestartRequest = { stageId };
   return send('POST', fundingBatchPurchaseRestartAdminPath(purchaseId), body);
+}
+
+/**
+ * Skips the restart of one stage that a purchase waits to restart until its rungs have usable batches, or whose
+ * restart failed. The batch stays set on the rung.
+ */
+export function skipPurchaseStage(purchaseId: string, stageId: string): Promise<void> {
+  const body: BatchPurchaseSkipRequest = { stageId };
+  return send('POST', fundingBatchPurchaseSkipAdminPath(purchaseId), body);
 }
 
 /** Takes up again what stopped after a purchase's batch was bought. Nothing is bought a second time. */

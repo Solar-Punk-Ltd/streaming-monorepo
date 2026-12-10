@@ -19,7 +19,6 @@ import {
   ACTION_LABELS,
   CANCEL_RUN_PROMPT,
   CANCEL_RUN_TITLE,
-  CLOSE_ANY_TIME,
   END_RUN_PROMPT,
   END_RUN_TITLE,
   FundingRunWizard,
@@ -266,7 +265,7 @@ describe('The funding run wizard: the steps', () => {
     expect(activeStepLabel()).toBe(RUN_STEPS[1]);
     expect(wizard.getByLabelText('Send under way')).toBeInTheDocument();
     expect(wizard.getByText(RUN_SENDING)).toBeInTheDocument();
-    expect(wizard.getByText(CLOSE_ANY_TIME)).toBeInTheDocument();
+    expect(wizard.queryByText(/Closing the wizard/)).not.toBeInTheDocument();
     expect(wizard.getByRole('table', { name: 'Transfers sent' })).toBeInTheDocument();
     expect(actionButtons(wizard)).toEqual([]);
 
@@ -376,7 +375,7 @@ describe('The funding run wizard: the steps', () => {
 
     expect(wizard.getByText(RUN_DONE)).toBeInTheDocument();
     expect(wizard.getByRole('table', { name: 'Stamp operations sent' })).toBeInTheDocument();
-    expect(wizard.queryByText(CLOSE_ANY_TIME)).not.toBeInTheDocument();
+    expect(wizard.queryByText(/Closing the wizard/)).not.toBeInTheDocument();
     expect(actionButtons(wizard)).toEqual(['Dismiss']);
     fireEvent.click(wizard.getByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(context.act).toHaveBeenCalledWith(RUN_ID, 'dismiss'));

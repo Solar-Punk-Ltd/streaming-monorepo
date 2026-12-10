@@ -21,8 +21,18 @@ import {
   PURCHASE_TO_CHECK,
   PURCHASE_UNDER_WAY,
   purchasesReadFailed,
+  SET_FOR_NEXT_RESTART,
 } from '../components/funding/batchPurchases';
-import { moveText } from '../components/funding/BatchPurchaseLines';
+import {
+  BatchPurchaseLines,
+  moveText,
+  NOTHING_TO_SKIP_CAPTION,
+  RESTARTS_ONCE_USABLE,
+  SKIP_RESTART_CAPTION,
+  SKIPPED_CAPTION,
+  TRY_AGAIN_FAILED,
+} from '../components/funding/BatchPurchaseLines';
+import { RunRecord } from '../components/funding/RunOperations';
 import { FIRST_STAMP_SELECTION, type StampSelection } from '../components/funding/stamps';
 import { StampsTab } from '../components/funding/StampsTab';
 import { FundingPage } from '../pages/FundingPage';
@@ -52,6 +62,7 @@ const STAMP = '/api/catalogue-stamp';
 const PURCHASE_ID = '7d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6';
 const RESTART = `${PURCHASES}/${PURCHASE_ID}/restart`;
 const CHECK = `${PURCHASES}/${PURCHASE_ID}/check`;
+const SKIP = `${PURCHASES}/${PURCHASE_ID}/skip`;
 
 /** What 30 days cost a batch of depth 18 at the fixtures' price: a quarter of depth 20. */
 const THIRTY_DAYS_DEPTH_18 = (BigInt(THIRTY_DAYS_DEPTH_20) / 4n).toString();
@@ -151,6 +162,7 @@ function serve({ view = buyView, purchases = () => [], moveEnabled = true, buy }
     { path: PURCHASES, method: 'POST', respond: () => (buy ? buy() : jsonOk(makePurchase(), 202)) },
     { path: RESTART, method: 'POST', respond: () => jsonOk(makePurchase()) },
     { path: CHECK, method: 'POST', respond: () => jsonOk(makePurchase()) },
+    { path: SKIP, method: 'POST', respond: () => jsonOk(makePurchase()) },
     {
       path: STAMP,
       respond: () =>
@@ -375,7 +387,8 @@ describe('Buy new on the Stamps tab', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitForPageHandedBack();
 
-    fireEvent.click(lines.getByRole('button', { name: 'Check again' }));
+    expect(lines.getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
+    fireEvent.click(lines.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(callsTo(fetchMock, CHECK, 'POST')).toHaveLength(1));
   });
 
@@ -397,7 +410,7 @@ describe('Buy new on the Stamps tab', () => {
     expect(lines.getAllByRole('button', { name: 'Restart now' })).toHaveLength(1);
     expect(lines.getByText(`: ${BATCH_PURCHASE_APPLY_TEXT.not_following}`)).toBeInTheDocument();
     expect(lines.getByText(`: ${BATCH_PURCHASE_APPLY_TEXT.stopped}`)).toBeInTheDocument();
-    expect(lines.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+    expect(lines.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
   it("shows a catalogue purchase's move, its slots and the thumbnails it cleared", async () => {
@@ -458,7 +471,7 @@ describe('Buy new on the Stamps tab', () => {
       fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
       expect(await screen.findByText(PURCHASE_TO_CHECK)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Buy a new batch for rung-720p' })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
       expect(screen.queryByText(BOUGHT_BATCH_RAN_OUT)).not.toBeInTheDocument();
       unmount();
     }
@@ -479,7 +492,7 @@ describe('Buy new on the Stamps tab', () => {
       const lines = within(screen.getByRole('group', { name: 'Purchase for rung-720p' }));
       expect(lines.getByText('Stopped: The batch did not become usable in an hour.')).toBeInTheDocument();
       expect(lines.getByText(BOUGHT_BATCH_RAN_OUT)).toBeInTheDocument();
-      expect(lines.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+      expect(lines.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
       expect(screen.queryByText(PURCHASE_TO_CHECK)).not.toBeInTheDocument();
       unmount();
     }
@@ -513,6 +526,170 @@ function StampsAlone() {
   const [selection, setSelection] = useState<StampSelection>(FIRST_STAMP_SELECTION);
   return <StampsTab selection={selection} onSelection={setSelection} />;
 }
+
+describe("a purchase's stage lines", () => {
+  const waitingBatches = {
+    stageId: 'st-1',
+    name: 'Main stage',
+    apply: 'waiting_batches' as const,
+    message: '480p has no usable batch, and the uploader starts only when every rung has one.',
+  };
+  const waitingDeploy = {
+    stageId: 'st-4',
+    name: 'Held stage',
+    apply: 'waiting_deploy' as const,
+    message:
+      'An earlier deploy of this stage is held. Release it on the manager’s stage page; the restart follows on its own.',
+  };
+  const failedStage = {
+    stageId: 'st-2',
+    name: 'Side stage',
+    apply: 'failed' as const,
+    message: 'The uploader did not start. The manager’s stage page shows why.',
+  };
+
+  function draw(purchase: BatchPurchase, over: Partial<Parameters<typeof BatchPurchaseLines>[0]> = {}) {
+    const calls = {
+      onRestart: vi.fn(async () => undefined),
+      onSkip: vi.fn(async () => undefined),
+      onCheck: vi.fn(async () => undefined),
+    };
+    renderWithProviders(<BatchPurchaseLines purchase={purchase} {...calls} {...over} />);
+    return { calls, lines: within(screen.getByRole('group', { name: 'Purchase for rung-720p' })) };
+  }
+
+  /** The line of one stage, by its name. */
+  const lineOf = (lines: ReturnType<typeof within>, name: string) =>
+    within(lines.getByText(name).closest('li') as HTMLElement);
+
+  it('offers Try again and Skip restart inside the line of a stage that waits for its rungs or failed, and no second Try again', () => {
+    const { lines } = draw(
+      makePurchase({ state: 'restarting', canCheckAgain: true, stages: [waitingBatches, failedStage] }),
+    );
+
+    for (const stage of [waitingBatches, failedStage]) {
+      const line = lineOf(lines, stage.name);
+      expect(line.getByText(stage.message)).toBeInTheDocument();
+      expect(line.getByRole('button', { name: 'Try again' })).toHaveClass('MuiButton-contained');
+      expect(line.getByRole('button', { name: 'Skip restart' })).toHaveClass('MuiButton-outlined');
+      expect(line.getByText(SKIP_RESTART_CAPTION)).toBeInTheDocument();
+    }
+    expect(lines.getAllByRole('button', { name: 'Try again' })).toHaveLength(2);
+    expect(lines.getByText(`: ${BATCH_PURCHASE_APPLY_TEXT.waiting_batches}`)).toBeInTheDocument();
+  });
+
+  it('shows a stage that waits for a deploy with its headline and message, Try again and Skip restart, in orange', async () => {
+    const live = { stageId: 'st-3', name: 'Late stage', apply: 'waiting_live' as const, message: null };
+    const { calls, lines } = draw(
+      makePurchase({ state: 'restarting', canCheckAgain: true, stages: [waitingDeploy, live] }),
+    );
+
+    const line = lineOf(lines, 'Held stage');
+    const words = line.getByText(': Waiting for an earlier deploy.');
+    expect(BATCH_PURCHASE_APPLY_TEXT.waiting_deploy).toBe('Waiting for an earlier deploy.');
+    expect(line.getByText(waitingDeploy.message)).toBeInTheDocument();
+    expect(line.getByText(SKIP_RESTART_CAPTION)).toBeInTheDocument();
+    expect(getComputedStyle(words).color).toBe(getComputedStyle(lineOf(lines, 'Late stage').getByText(/^: /)).color);
+
+    fireEvent.click(line.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(calls.onCheck).toHaveBeenCalledWith(PURCHASE_ID));
+    fireEvent.click(line.getByRole('button', { name: 'Skip restart' }));
+    await waitFor(() => expect(calls.onSkip).toHaveBeenCalledWith(PURCHASE_ID, 'st-4'));
+  });
+
+  it('skips with no confirm, and takes Try again to the purchase’s check', async () => {
+    const { calls, lines } = draw(
+      makePurchase({ state: 'restarting', canCheckAgain: true, stages: [waitingBatches, failedStage] }),
+    );
+
+    fireEvent.click(lineOf(lines, 'Side stage').getByRole('button', { name: 'Skip restart' }));
+    await waitFor(() => expect(calls.onSkip).toHaveBeenCalledWith(PURCHASE_ID, 'st-2'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(lineOf(lines, 'Main stage').getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(calls.onCheck).toHaveBeenCalledWith(PURCHASE_ID));
+  });
+
+  it('says Try again did not go through when it fails with no sentence of its own', async () => {
+    const { lines } = draw(makePurchase({ state: 'restarting', canCheckAgain: true, stages: [failedStage] }), {
+      onCheck: async () => Promise.reject(new Error('')),
+    });
+
+    fireEvent.click(lines.getByRole('button', { name: 'Try again' }));
+
+    expect(await lines.findByText('Try again did not go through.')).toBeInTheDocument();
+    expect(TRY_AGAIN_FAILED).toBe('Try again did not go through.');
+  });
+
+  it('shows a skipped stage in orange with what happens to the batch, and the purchase done for the next restart', () => {
+    const skipped = { stageId: 'st-1', name: 'Main stage', apply: 'skipped' as const, message: null };
+    const live = { stageId: 'st-3', name: 'Late stage', apply: 'waiting_live' as const, message: null };
+    const { lines } = draw(makePurchase({ state: 'done', stages: [skipped, live] }));
+
+    const line = lineOf(lines, 'Main stage');
+    const words = line.getByText(': Restart skipped.');
+    expect(line.getByText(SKIPPED_CAPTION)).toBeInTheDocument();
+    expect(line.queryByRole('button')).not.toBeInTheDocument();
+    expect(lines.getByText(SET_FOR_NEXT_RESTART)).toBeInTheDocument();
+    const orange = getComputedStyle(lineOf(lines, 'Late stage').getByText(/^: /)).color;
+    expect(getComputedStyle(words).color).toBe(orange);
+  });
+
+  it('shows a stage that waits for its rungs in orange, and one whose restart failed in red', () => {
+    const live = { stageId: 'st-3', name: 'Late stage', apply: 'waiting_live' as const, message: null };
+    const { lines } = draw(makePurchase({ state: 'restarting', stages: [waitingBatches, failedStage, live] }));
+    const colour = (name: string) => getComputedStyle(lineOf(lines, name).getByText(/^: /)).color;
+
+    expect(colour('Main stage')).toBe(colour('Late stage'));
+    expect(colour('Side stage')).not.toBe(colour('Late stage'));
+  });
+
+  it('says a stage restarts once the new batch is usable, with both buttons shown and not to be pressed', () => {
+    const { lines } = draw(
+      makePurchase({
+        state: 'waiting_usable',
+        stages: [{ stageId: 'st-1', name: 'Main stage', apply: 'pending', message: null }],
+      }),
+    );
+
+    const line = lineOf(lines, 'Main stage');
+    expect(line.getByText(`: ${RESTARTS_ONCE_USABLE}`)).toBeInTheDocument();
+    expect(line.getByText(NOTHING_TO_SKIP_CAPTION)).toBeInTheDocument();
+    expect(line.getByRole('button', { name: 'Try again' })).toBeDisabled();
+    expect(line.getByRole('button', { name: 'Skip restart' })).toBeDisabled();
+  });
+
+  it('skips from the Stamps tab', async () => {
+    const fetchMock = serve({
+      purchases: () => [makePurchase({ state: 'restarting', canCheckAgain: true, stages: [waitingBatches] })],
+    });
+    await openStamps();
+    const lines = within(await screen.findByRole('group', { name: 'Purchase for rung-720p' }));
+
+    fireEvent.click(lines.getByRole('button', { name: 'Skip restart' }));
+
+    await waitFor(() => expect(callsTo(fetchMock, SKIP, 'POST')).toHaveLength(1));
+    expect(bodyOf(fetchMock, SKIP)).toEqual({ stageId: 'st-1' });
+  });
+
+  it('skips from a funding run’s record', async () => {
+    const fetchMock = serve();
+    renderWithRuns(
+      <RunRecord
+        record={{
+          kind: 'batch_purchase',
+          purchase: makePurchase({ state: 'restarting', canCheckAgain: true, stages: [waitingBatches] }),
+        }}
+      />,
+      fakeFundingRuns(),
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip restart' }));
+
+    await waitFor(() => expect(callsTo(fetchMock, SKIP, 'POST')).toHaveLength(1));
+    expect(bodyOf(fetchMock, SKIP)).toEqual({ stageId: 'st-1' });
+  });
+});
 
 describe('Start Wizard, in Buy new', () => {
   /** Buy new's dialog for rung-720p, on the Stamps tab alone, under the funding runs `runs`. */

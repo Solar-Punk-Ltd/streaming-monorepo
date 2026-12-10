@@ -123,10 +123,11 @@ as the API works them out, names an open one in `openBulkId`, `openStampBulkId` 
   seconds after the move, which the Stages page shows too. `MOCK_BATCH_PURCHASES` seeds:
   - `fresh`, the default: no purchase yet.
   - `stages`: a 720p purchase restarting, with a stage line in each state: waiting for a broadcast,
-    unknown, other settings waiting, applied, failed (with Check again), set by hand, stopped.
+    unknown, other settings waiting, applied, failed, waiting for the other rungs' batches and
+    waiting for an earlier deploy (each with Try again and Skip restart), set by hand, stopped.
   - `failed`: a 720p purchase whose batch was bought and did not become usable in time.
   - `failed_ran_out`: the same purchase, its bought batch gone from the node since, so the row
-    offers Buy new again and the line says why, with no Check again.
+    offers Buy new again and the line says why, with no Try again.
   - `catalogue`: the catalogue batch has run out, the move is on, and a purchase of its replacement
     is moving the catalogue.
   - `catalogue_off`: the catalogue batch has run out and the move is off, so its row says so.
@@ -570,11 +571,15 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   catalogue's row says the move is switched off instead, while it is.
 - Under a node's row comes its latest purchase: what was bought, where it stands, and for a rung a
   line per stage whose uploader takes the batch, in the common `BATCH_PURCHASE_APPLY_TEXT`. Restart
-  now, on a stage that waits for a broadcast, asks first with `BATCH_PURCHASE_RESTART_CONFIRM`. Check
-  again takes up what stopped, and buys nothing. A catalogue purchase shows its move, the slots
-  done, and the thumbnails it cleared. While a purchase is under way, or waits for Check again with
-  its bought batch still on the node, its row offers no other (the common `batchPurchaseHoldsNode`).
-  Once that batch has expired or left the node, Check again goes, the line says a new one can be
+  now, on a stage that waits for a broadcast, asks first with `BATCH_PURCHASE_RESTART_CONFIRM`. A
+  stage that waits for its rungs' batches or for an earlier deploy, or whose restart failed, offers
+  Try again and Skip restart inside its own line, Skip with no confirm; a skipped stage says the
+  uploader takes the batch at its next restart. While the bought batch waits to become usable, each
+  stage the manager names says it restarts once the batch is usable, its two buttons disabled. Try again takes up what stopped, and
+  buys nothing; the purchase offers it only when no stage line does. A catalogue purchase shows its
+  move, the slots done, and the thumbnails it cleared. While a purchase is under way, or waits for
+  Try again with its bought batch still on the node, its row offers no other (the common
+  `batchPurchaseHoldsNode`). Once that batch has expired or left the node, Try again goes, the line says a new one can be
   bought, and the row offers Buy new again. The purchases are read again every 10 seconds while one is under way, and
   the view once one ends.
 - **Archive stamps** are the immutable batches that recordings are archived onto, from

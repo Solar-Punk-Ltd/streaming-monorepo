@@ -111,6 +111,7 @@ export type AuditAction =
   | 'funding.purchase.request'
   | 'funding.purchase.bought'
   | 'funding.purchase.restart'
+  | 'funding.purchase.skip'
   | 'funding.purchase.check'
   | 'funding.purchase.release'
   | 'funding.purchase.done'

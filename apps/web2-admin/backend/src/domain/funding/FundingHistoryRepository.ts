@@ -451,6 +451,8 @@ function stepText(action: string, details: Row): string {
       return `Bought the batch ${shortBatch(details.batchId)}.`;
     case 'funding.purchase.restart':
       return `Restarted the stage "${String(details.stageName)}".`;
+    case 'funding.purchase.skip':
+      return `Skipped the restart of the stage "${String(details.stageName)}".`;
     case 'funding.purchase.check':
       return 'Checked again.';
     case 'funding.purchase.release':

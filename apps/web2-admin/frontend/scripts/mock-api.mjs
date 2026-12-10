@@ -2834,7 +2834,8 @@ function seedArchivedRecording(title, description, endedMinutesAgo) {
  * the move ends. MOCK_BATCH_PURCHASES seeds them:
  *
  * - `fresh`, the default: none. The 720p rung's batch has run out and the 480p rung has none, so both offer Buy new.
- * - `stages`: a 720p purchase restarting, with a stage line in each state Restart now and Check again act on.
+ * - `stages`: a 720p purchase restarting, with a stage line in each state Restart now, Try again and Skip restart act
+ *   on.
  * - `failed`: a 720p purchase whose batch was bought and did not become usable in time; Check again takes it up.
  * - `failed_ran_out`: the same purchase, its bought batch gone from the node since, so the row offers Buy new again.
  * - `catalogue`: the catalogue batch has run out, and a purchase of its replacement is moving the catalogue.
@@ -2937,7 +2938,7 @@ function settleRestarts(purchase, now) {
     }
     if (line.apply === 'applying' && now - line.since >= BATCH_APPLY_MS) line.apply = 'applied';
   }
-  if (purchase.stages.every((line) => ['applied', 'not_following', 'stopped'].includes(line.apply))) {
+  if (purchase.stages.every((line) => ['applied', 'not_following', 'stopped', 'skipped'].includes(line.apply))) {
     purchase.phase = 'done';
   }
 }
@@ -3008,7 +3009,7 @@ function batchPurchaseAnswer(purchase) {
     },
     canCheckAgain:
       (purchase.phase === 'failed' && purchase.batchId !== null && !boughtBatchRanOut(purchase)) ||
-      purchase.stages.some((line) => line.apply === 'failed'),
+      purchase.stages.some((line) => ['failed', 'waiting_batches', 'waiting_deploy'].includes(line.apply)),
     // The bought batch's state, which the admin reads for a failed purchase that holds its node.
     ...(purchase.phase === 'failed' && purchase.batchId !== null
       ? { batchState: purchase.batchState ?? 'active' }
@@ -3153,7 +3154,19 @@ function purchaseMoveSummary() {
       line(randomUUID(), 'Remote stage', 'waiting_unknown'),
       line(randomUUID(), 'Side stage', 'waiting_settings', 'The ingest port waits to be applied as well.'),
       line(randomUUID(), 'Night stage', 'applied'),
-      line(randomUUID(), 'Late stage', 'failed', 'The uploader did not come back within two minutes.'),
+      line(randomUUID(), 'Late stage', 'failed', 'The uploader did not start. The manager’s stage page shows why.'),
+      line(
+        randomUUID(),
+        'Waiting stage',
+        'waiting_batches',
+        '1080p has no usable batch, and the uploader starts only when every rung has one. The manager restarts it once it does.',
+      ),
+      line(
+        randomUUID(),
+        'Held stage',
+        'waiting_deploy',
+        'An earlier deploy of this stage is held. Release it on the manager’s stage page; the restart follows on its own.',
+      ),
       line(randomUUID(), 'Hand-set stage', 'not_following'),
       line(randomUUID(), 'Quiet stage', 'stopped'),
     ];
@@ -5167,7 +5180,7 @@ async function handle(req, res) {
     if (asked.refusal) return send(res, ...asked.refusal);
     return send(res, 202, batchPurchaseAnswer(asked.purchase));
   }
-  const purchaseRoute = path.match(/^\/api\/funding\/batch-purchases\/([^/]+)(\/(restart|check))?$/);
+  const purchaseRoute = path.match(/^\/api\/funding\/batch-purchases\/([^/]+)(\/(restart|skip|check))?$/);
   if (purchaseRoute) {
     const id = decodeURIComponent(purchaseRoute[1]).toLowerCase();
     const purchase = batchPurchases.get(id);
@@ -5193,6 +5206,24 @@ async function handle(req, res) {
       Object.assign(line, { apply: 'applying', since: Date.now() });
       return send(res, 200, batchPurchaseAnswer(purchase));
     }
+    if (purchaseRoute[3] === 'skip' && method === 'POST') {
+      const { stageId } = await readJson(req);
+      const line =
+        purchase.purpose === 'rung' && purchase.phase === 'restarting'
+          ? purchase.stages.find((candidate) => candidate.stageId === stageId)
+          : undefined;
+      if (!line || !['waiting_batches', 'waiting_deploy', 'failed'].includes(line.apply)) {
+        return send(res, 409, {
+          error: 'funding_refused',
+          problem: 'batch',
+          message:
+            'This stage neither waits for its rungs’ batches nor failed its restart, so there is no restart to skip.',
+        });
+      }
+      Object.assign(line, { apply: 'skipped', since: Date.now(), message: null });
+      settleRestarts(purchase, Date.now());
+      return send(res, 200, batchPurchaseAnswer(purchase));
+    }
     if (purchaseRoute[3] === 'check' && method === 'POST') {
       if (!batchPurchaseAnswer(purchase).canCheckAgain) {
         return send(res, 409, {
@@ -5205,7 +5236,9 @@ async function handle(req, res) {
         Object.assign(purchase, { phase: 'waiting_usable', phaseSince: Date.now(), error: null });
       }
       for (const line of purchase.stages) {
-        if (line.apply === 'failed') Object.assign(line, { apply: 'applying', since: Date.now(), message: null });
+        if (['failed', 'waiting_batches', 'waiting_deploy'].includes(line.apply)) {
+          Object.assign(line, { apply: 'applying', since: Date.now(), message: null });
+        }
       }
       return send(res, 200, batchPurchaseAnswer(purchase));
     }

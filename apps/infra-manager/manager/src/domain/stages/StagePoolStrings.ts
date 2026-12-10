@@ -136,6 +136,22 @@ export class StagePoolStrings {
   }
 
   /**
+   * Each entry of a pool string with the deployment whose node it names, a rung of a node pool of this manager, by
+   * the address the pool's own string gives it; null for an entry no rung here has. Null when the value is no pool
+   * string. The batch id is 64 hex digits without `0x`, in lower case.
+   */
+  async nodesNamedBy(value: string): Promise<{ rung: string; batchId: string; node: Profile | null }[] | null> {
+    const entries = parseBeePublishers(value);
+    if (!entries) return null;
+    const rungs = (await this.pools()).flatMap((pool) => pool.rungs);
+    return entries.map((entry) => ({
+      rung: entry.rung,
+      batchId: entry.batchId.replace(/^0x/i, '').toLowerCase(),
+      node: rungs.find((rung) => rung.url === entry.url)?.member ?? null,
+    }));
+  }
+
+  /**
    * One stage, from what is stored now. A write that loses to another writer reads the stage again and decides
    * again, because the string it lost to may name another pool or none.
    */

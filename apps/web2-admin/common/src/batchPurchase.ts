@@ -10,6 +10,7 @@ import {
   type FundingPurchaseApplyState,
   type StageStampState,
   fundingPurchaseRestartable,
+  fundingPurchaseSkippable,
 } from '@streaming-monorepo/contracts';
 
 import { FUNDING_PATH } from './funding.js';
@@ -37,6 +38,14 @@ export function fundingBatchPurchaseAdminPath(purchaseId: string): string {
 /** POST a {@link BatchPurchaseRestartRequest}: restart now a stage that waits for a broadcast to end. */
 export function fundingBatchPurchaseRestartAdminPath(purchaseId: string): string {
   return `${fundingBatchPurchaseAdminPath(purchaseId)}/restart`;
+}
+
+/**
+ * POST a {@link BatchPurchaseSkipRequest}: skip the restart of a stage that waits for its rungs' batches or for a
+ * deploy that holds it, or whose restart failed. The batch stays set on the rung.
+ */
+export function fundingBatchPurchaseSkipAdminPath(purchaseId: string): string {
+  return `${fundingBatchPurchaseAdminPath(purchaseId)}/skip`;
 }
 
 /** POST, no body: take up again what stopped after the batch was bought. Nothing is bought a second time. */
@@ -241,16 +250,27 @@ export const BATCH_PURCHASE_APPLY_TEXT: Readonly<Record<FundingPurchaseApplyStat
   waiting_live: 'A broadcast is live. The uploader restarts when it ends.',
   waiting_unknown: 'The manager cannot tell whether a broadcast is live, and waits.',
   waiting_settings: 'Other saved settings wait on this stage. Apply them in the manager, and the batch goes with them.',
+  waiting_batches: 'Waiting for the other rungs’ batches.',
+  waiting_deploy: 'Waiting for an earlier deploy.',
   applying: 'The uploader is restarting.',
   applied: 'The uploader pays with the new batch.',
   failed: 'The restart did not go through.',
   not_following: "This stage's pool string is set by hand. Set the new batch on it in the manager.",
   stopped: 'The stage is stopped. It takes the new batch at its next start.',
+  skipped: 'Restart skipped.',
 };
 
 /** Whether a stage's line offers Restart now: only while it waits for a broadcast, live or untold. */
 export function batchPurchaseStageRestartable(stage: Pick<BatchPurchaseStage, 'apply'>): boolean {
   return fundingPurchaseRestartable(stage.apply);
+}
+
+/**
+ * Whether a stage's line offers Try again and Skip restart: while it waits for its rungs' batches or for a deploy that
+ * holds it, or once it failed.
+ */
+export function batchPurchaseStageSkippable(stage: Pick<BatchPurchaseStage, 'apply'>): boolean {
+  return fundingPurchaseSkippable(stage.apply);
 }
 
 /** What the confirm of Restart now says. */
@@ -259,6 +279,11 @@ export const BATCH_PURCHASE_RESTART_CONFIRM =
 
 /** `POST /api/funding/batch-purchases/:id/restart`. */
 export interface BatchPurchaseRestartRequest {
+  stageId: string;
+}
+
+/** `POST /api/funding/batch-purchases/:id/skip`. */
+export interface BatchPurchaseSkipRequest {
   stageId: string;
 }
 

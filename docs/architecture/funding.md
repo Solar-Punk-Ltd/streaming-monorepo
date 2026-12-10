@@ -249,29 +249,51 @@ offers no purchase, the wizard says so and buys nothing.
 
 1. The manager buys the batch on the rung's node and reads the node until it calls the batch
    usable, which takes some minutes. After an hour without it the purchase stops as failed, and
-   **Check again** takes it up from there. Nothing is bought a second time.
+   **Try again** takes it up from there. Nothing is bought a second time.
 2. The manager sets the batch on the rung, as its own buy form does, which writes the pool string
    of every uploader that follows the rung.
 3. The manager restarts those uploaders one stage at a time with the stage's settings Apply, the one
-   its own console runs. It applies a stage when the batch is the only setting the running uploader
-   is behind on and no broadcast is live. Live is read twice, 15 seconds apart.
+   its own console runs. Before it restarts a stage it reads the batch of every rung that stage's
+   uploader pays with, on each rung's node, and judges it as the uploader's start check does, under
+   the stage's own `STAMP_MIN_TTL_HOURS`, `STAMP_MAX_UTILIZATION` and `UPLOADER_START_GATES`. An
+   uploader restarted while one of its rungs has a batch that check refuses does not start, so the
+   stage waits instead, naming those rungs, and the manager reads them again every 30 seconds. Once
+   every rung passes, it applies the stage when the batch is the only setting the running uploader is
+   behind on and no broadcast is live. Live is read twice, 15 seconds apart.
+
+While the bought batch waits to become usable, the row already shows each stage whose other rungs
+all have usable batches, as "Restarts once the new batch is usable.", with its two buttons shown and
+disabled, since there is nothing to skip. A stage another of whose rungs has no usable batch shows
+once the batch is set, waiting for the other rungs.
 
 The row shows a line for each stage:
 
-| Line                           | What it means                                                                              | What to do                                |
-| ------------------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| Restarting, then restarted     | The Apply runs, and then the uploader pays with the new batch                              | nothing                                   |
-| A broadcast is live            | The manager looks again every 30 seconds and restarts the uploader when the broadcast ends | wait, or **Restart now**                  |
-| Cannot tell whether one is     | The manager could not read the engine, and waits as if a broadcast were live               | wait, or **Restart now**                  |
-| Other saved settings wait      | An Apply would carry more than the batch, so the manager applies nothing                   | apply the stage in the manager            |
-| The restart did not go through | The Apply failed, with the reason                                                          | **Check again**                           |
-| Stopped                        | The stage does not run. It takes the batch at its next start                               | nothing                                   |
-| Pool string set by hand        | The stage's pool string is another than the pool's own, so the manager leaves it           | set the batch on the stage in the manager |
+| Line                                 | What it means                                                                                                                                                                                                              | What to do                                |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Restarting, then restarted           | The Apply runs, and then the uploader pays with the new batch                                                                                                                                                              | nothing                                   |
+| A broadcast is live                  | The manager looks again every 30 seconds and restarts the uploader when the broadcast ends                                                                                                                                 | wait, or **Restart now**                  |
+| Cannot tell whether one is           | The manager could not read the engine, and waits as if a broadcast were live                                                                                                                                               | wait, or **Restart now**                  |
+| Other saved settings wait            | An Apply would carry more than the batch, so the manager applies nothing                                                                                                                                                   | apply the stage in the manager            |
+| Waiting for the other rungs' batches | A rung the uploader pays with has no batch its start check takes, and the reason names the rungs. The manager restarts the stage on its own once every rung has one                                                        | wait, **Try again** or **Skip restart**   |
+| Waiting for an earlier deploy        | A deploy holds the stage: an earlier one of its own, which is released on the manager's stage page, or another stage's on the host, which ends on its own. The manager restarts the stage on its own once nothing holds it | wait, **Try again** or **Skip restart**   |
+| The restart did not go through       | The uploader did not start, and the manager's stage page shows why                                                                                                                                                         | **Try again** or **Skip restart**         |
+| Restart skipped                      | The batch stays set on the rung, and the uploader takes it at its next restart                                                                                                                                             | nothing                                   |
+| Stopped                              | The stage does not run. It takes the batch at its next start                                                                                                                                                               | nothing                                   |
+| Pool string set by hand              | The stage's pool string is another than the pool's own, so the manager leaves it                                                                                                                                           | set the batch on the stage in the manager |
 
-**Restart now** asks first and then restarts the uploader although a broadcast is live. The
-broadcast pauses while the uploader is recreated, seconds for a short one and up to about five
-minutes for a long one, and the recording is kept. After the restart a stream's feed goes on from
-where the uploader finds its head, and from the start where the network holds none of it.
+**Restart now** asks first and then restarts the uploader although a broadcast is live, once every
+rung has a batch the uploader starts with. The broadcast pauses while the uploader is recreated,
+seconds for a short one and up to about five minutes for a long one, and the recording is kept.
+After the restart a stream's feed goes on from where the uploader finds its head, and from the start
+where the network holds none of it.
+
+**Try again** and **Skip restart** sit in the line of a stage that waits for its rungs' batches or
+for an earlier deploy, or whose restart did not go through. Try again asks the manager to look at
+the stage again at once; the manager answers straight away and does the work behind its answer. Skip
+restart asks nothing first. It ends the purchase once every other stage is settled, and the batch
+stays on the rung and goes into use with the uploader's next restart. The purchase then reads "Set
+on the rung. It goes into use at the uploader's next restart." When a stage line offers Try again,
+the purchase offers none of its own.
 
 **The catalogue batch**:
 
@@ -290,7 +312,7 @@ purchase and says so.
 One purchase runs on a node at a time. Every purchase, restart and release gets an audit entry.
 
 A purchase that failed after its batch was bought holds its row, whatever its age: the batch was
-paid for and never put to use, so the row offers **Check again** in place of **Buy new**, until a
+paid for and never put to use, so the row offers **Try again** in place of **Buy new**, until a
 later purchase of that node is done. The hold lasts only while the bought batch is still on its node
 with time left:
 

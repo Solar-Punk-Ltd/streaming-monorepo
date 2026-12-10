@@ -6,6 +6,7 @@ import {
   PURCHASE_NOT_USABLE_ERROR,
   PURCHASE_RELEASE_NOT_WAITING_REFUSAL,
   PURCHASE_RESTART_NOT_WAITING_REFUSAL,
+  PURCHASE_SKIP_NOT_WAITING_REFUSAL,
   PURCHASE_USABLE_POLL_MS,
   purchaseStepOnceSet,
   type StampState,
@@ -15,6 +16,7 @@ import {
   type FundingPurchaseStep,
   fundingPurchaseApplySettled,
   fundingPurchaseRestartable,
+  fundingPurchaseSkippable,
 } from '@streaming-monorepo/contracts';
 
 import type { Profile } from '../../types/index.js';
@@ -28,6 +30,7 @@ import { FundingApiError } from './FundingApiError.js';
 import { FUNDING_STATUS_READ_MS } from './FundingChainService.js';
 import { batchFrom, saysNotHeld } from './FundingInventoryService.js';
 import type {
+  FundingPurchaseReadyStage,
   FundingPurchaseStageRow,
   FundingPurchaseStepPatch,
   FundingStampPurchaseJournal,
@@ -168,7 +171,9 @@ function stepPatch(
  *   {@link ARCHIVE_PURCHASE_SETTLE_MS} after the request makes it `failed`.
  * - **`waiting_usable`.** The bought batch is read every {@link PURCHASE_USABLE_POLL_MS} until its node calls it
  *   usable, and the follow-up stops as `failed` once {@link FUNDING_PURCHASE_USABLE_WAIT_SECONDS} have passed since it
- *   was bought. An archive stamp is made an archive batch as soon as it is `confirmed`.
+ *   was bought. An archive stamp is made an archive batch as soon as it is `confirmed`. For a rung, the stages that
+ *   follow it and whose every other rung has a batch the uploader starts with are read at most every
+ *   {@link PURCHASE_FOLLOW_UP_MS} meanwhile and kept, as the stages that restart once the batch is usable.
  * - **Usable.** A rung's batch is set through {@link PurchasedRungBatches.set}, which answers the stages that follow
  *   the rung, kept in `funding_purchase_stages`; the catalogue's is designated as a move through
  *   {@link PurchasedCatalogueBatches.designate}; an archive stamp is done once it is recorded. A port's refusal stops
@@ -178,8 +183,9 @@ function stepPatch(
  *   a broadcast or for other settings, does not hold the later ones back. Once every stage is settled the purchase is
  *   `done`.
  *
- * Restart, check and release are the admin's three calls under a purchase, each run in turn with the follow-up of the
- * same purchase. One purchase's follow-up never runs twice at once.
+ * Restart, skip, check and release are the admin's four calls under a purchase, each run in turn with the follow-up of
+ * the same purchase. A check records what it asks for and answers at once; the work it asks for runs behind it, in the
+ * same turn. One purchase's follow-up never runs twice at once.
  */
 export class FundingPurchaseFollowUp {
   private readonly now: () => number;
@@ -195,6 +201,8 @@ export class FundingPurchaseFollowUp {
   private readonly lastSettleRead = new Map<string, number>();
   /** The stages a check asked to take up again, `<requestId> <stageId>`, until the next look at each. */
   private readonly retryAsked = new Set<string>();
+  /** When each rung purchase's following stages were last read ready while its batch waited, for the sweep's pace. */
+  private readonly lastReadyRead = new Map<string, number>();
   /** The request ids whose batch the archive batches refused, logged once each while the manager runs. */
   private readonly refusalLogged = new Set<string>();
   private interval: NodeJS.Timeout | null = null;
@@ -463,8 +471,36 @@ export class FundingPurchaseFollowUp {
   }
 
   /**
+   * The admin's Skip restart: one stage of a rung purchase that waits for its rungs' batches or for a deploy that holds
+   * it, or whose restart failed, becomes `skipped`, which is settled, and the purchase is `done` once every stage is. The batch stays set on the
+   * rung, and nothing else changes. Taken only while that stage is skippable (`fundingPurchaseSkippable`); refused with
+   * `stamp_refused` otherwise.
+   */
+  skip(requestId: string, stageId: string): Promise<void> {
+    return this.exclusive(requestId, async () => {
+      const row = await this.found(requestId);
+      const stages = row.purpose === 'rung' ? await this.deps.journal.stagesOf(requestId) : [];
+      const stage = stages.find((each) => each.stageId === stageId);
+      if (!stage) throw refused(NO_SUCH_STAGE);
+      if (row.step !== 'set' || !fundingPurchaseSkippable(stage.apply))
+        throw refused(PURCHASE_SKIP_NOT_WAITING_REFUSAL);
+      this.retryAsked.delete(`${requestId} ${stageId}`);
+      await this.deps.journal.updateStage(requestId, stageId, {
+        apply: 'skipped',
+        message: null,
+        updatedAt: new Date(this.now()),
+      });
+      logger.info(`[Funding] batch purchase ${requestId}: the admin skipped the restart of stage ${stage.name}`);
+      await this.finishIfSettled(row);
+    });
+  }
+
+  /**
    * The admin's Check again: takes up a purchase that stopped as `failed` after its batch was bought, reading the node
-   * once, and a rung purchase's stages whose Apply failed. Refused with `stamp_refused` when nothing stopped.
+   * once, and a rung purchase's stages whose Apply failed or that wait for their rungs' batches or for a deploy that
+   * holds them. It records the ask and
+   * answers at once: the work runs behind it, after this purchase's work under way and before any later one, so the
+   * answer never waits for a pass that reads a stage's broadcast. Refused with `stamp_refused` when nothing stopped.
    */
   check(requestId: string): Promise<void> {
     return this.exclusive(requestId, async () => {
@@ -472,21 +508,36 @@ export class FundingPurchaseFollowUp {
       if (row.step === 'failed') {
         if (row.state !== 'confirmed' || row.batchId === null) throw refused(PURCHASE_CHECK_NOTHING_REFUSAL);
         logger.info(`[Funding] batch purchase ${requestId}: the admin asked to check it again`);
-        await this.putToUseIfUsable(row, 'failed');
+        this.behind(requestId, async () => {
+          const current = await this.deps.journal.find(requestId);
+          if (current?.step === 'failed') await this.putToUseIfUsable(current, 'failed');
+        });
         return;
       }
       if (row.purpose === 'rung' && row.step === 'set') {
-        const failed = (await this.deps.journal.stagesOf(requestId)).filter((stage) => stage.apply === 'failed');
-        if (failed.length > 0) {
-          for (const stage of failed) this.retryAsked.add(`${requestId} ${stage.stageId}`);
+        const asked = (await this.deps.journal.stagesOf(requestId)).filter((stage) =>
+          fundingPurchaseSkippable(stage.apply),
+        );
+        if (asked.length > 0) {
+          for (const stage of asked) this.retryAsked.add(`${requestId} ${stage.stageId}`);
           logger.info(
-            `[Funding] batch purchase ${requestId}: the admin asked to apply again ${failed.map((stage) => stage.name).join(', ')}`,
+            `[Funding] batch purchase ${requestId}: the admin asked to try again ${asked.map((stage) => stage.name).join(', ')}`,
           );
-          await this.passStages(row);
+          this.behind(requestId, async () => {
+            const current = await this.deps.journal.find(requestId);
+            if (current?.purpose === 'rung' && current.step === 'set') await this.passStages(current);
+          });
           return;
         }
       }
       throw refused(PURCHASE_CHECK_NOTHING_REFUSAL);
+    });
+  }
+
+  /** Runs `task` in this purchase's turn without waiting for it. A failure is logged, and the next sweep goes on. */
+  private behind(requestId: string, task: () => Promise<void>): void {
+    void this.exclusive(requestId, task).catch((err: unknown) => {
+      logger.warn(`[Funding] batch purchase ${requestId} could not be taken up again: ${getErrorMessage(err)}`);
     });
   }
 
@@ -574,7 +625,10 @@ export class FundingPurchaseFollowUp {
       row = (await this.settle(row, deployment ? this.deps.uploaderApiUrl(deployment) : null)).row;
     }
     if (row.step === 'waiting_usable') {
-      if (!(await this.putToUseIfUsable(row, 'waiting_usable'))) this.later(requestId);
+      if (!(await this.putToUseIfUsable(row, 'waiting_usable'))) {
+        if (row.purpose === 'rung') await this.readReadyStages(row);
+        this.later(requestId);
+      }
       return;
     }
     if (row.step === 'set' && row.purpose === 'rung') await this.passStages(row);
@@ -636,6 +690,35 @@ export class FundingPurchaseFollowUp {
     }
     await this.putToUse(current, deployment, from);
     return true;
+  }
+
+  /**
+   * Keeps the stages that follow a rung purchase's rung and whose every other rung passes the uploader's start check,
+   * read at most every {@link PURCHASE_FOLLOW_UP_MS} while the batch waits to become usable. Each such stage restarts
+   * once the batch is usable. Never throws: a read that fails leaves what was kept for the next one.
+   */
+  private async readReadyStages(row: FundingStampPurchaseRow): Promise<void> {
+    const now = this.now();
+    const last = this.lastReadyRead.get(row.requestId);
+    if (last !== undefined && now - last < this.sweepMs) return;
+    this.lastReadyRead.set(row.requestId, now);
+    try {
+      const deployment = await this.deps.deployment(row.nodeId);
+      if (!deployment) return;
+      const following = (await this.deps.rungs.followers(deployment.name)).filter((follower) => follower.following);
+      const ready: FundingPurchaseReadyStage[] = [];
+      // One stage at a time, as the pass takes them, so the rungs' nodes are read a few at a time.
+      for (const follower of following) {
+        if (await this.deps.stages.othersReady({ stageId: follower.stageId, rungProfileName: deployment.name })) {
+          ready.push({ stageId: follower.stageId, name: follower.name });
+        }
+      }
+      await this.deps.journal.setReadyStages(row.requestId, ready);
+    } catch (err) {
+      logger.debug(
+        `[Funding] batch purchase ${row.requestId} could not read which stages restart once its batch is usable: ${getErrorMessage(err)}`,
+      );
+    }
   }
 
   /** Whether the hour of waiting for a usable batch, counted from the purchase's confirmation, is over. */
@@ -725,7 +808,7 @@ export class FundingPurchaseFollowUp {
   /**
    * One pass over a rung purchase's stages, at most one Apply at a time: an Apply under way is looked at first and ends
    * the pass while it still runs; then each unsettled stage in order, until a look starts an Apply. A stage the check
-   * asked for is looked at with `retryFailed`. A look that rejects leaves its stage as it was for the next pass.
+   * asked for is looked at with `retryFailed`, and one that waits for a deploy with `waitingDeploy`. A look that rejects leaves its stage as it was for the next pass.
    */
   private async passStages(row: FundingStampPurchaseRow): Promise<void> {
     if (row.batchId === null) return;
@@ -738,7 +821,13 @@ export class FundingPurchaseFollowUp {
       const retryFailed = this.retryAsked.has(key);
       let look;
       try {
-        look = await this.deps.stages.look({ stageId: stage.stageId, batchId, force: false, retryFailed });
+        look = await this.deps.stages.look({
+          stageId: stage.stageId,
+          batchId,
+          force: false,
+          retryFailed,
+          waitingDeploy: stage.apply === 'waiting_deploy',
+        });
       } catch (err) {
         logger.debug(
           `[Funding] batch purchase ${row.requestId} could not look at stage ${stage.name} this time: ${getErrorMessage(err)}`,

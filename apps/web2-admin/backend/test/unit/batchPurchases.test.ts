@@ -399,6 +399,67 @@ describe("BatchPurchaseService: a rung's purchase", () => {
     assert.equal(manager.restarts.length, 1);
   });
 
+  it('skips through the manager the restart of a stage that waits for its rungs or a deploy or failed, and refuses any other', async () => {
+    const started = await service.start(TEST_OPERATOR, rung());
+    const waiting = {
+      stageId: FOLLOWING_STAGE,
+      name: 'Main stage',
+      apply: 'waiting_batches' as const,
+      message: '480p has no usable batch.',
+    };
+    for (const apply of ['waiting_live', 'applying', 'applied', 'skipped'] as const) {
+      managerSays(started, { step: 'set', usable: true, stages: [{ ...waiting, apply }] });
+      await read(started.id);
+      const refused = await refusal(() => service.skip(TEST_OPERATOR, started.id, FOLLOWING_STAGE));
+      assert.match(refused.message, /no restart to skip/, apply);
+    }
+    assert.deepEqual(manager.skips, []);
+
+    for (const apply of ['waiting_batches', 'waiting_deploy', 'failed'] as const) {
+      managerSays(started, { step: 'set', usable: true, stages: [{ ...waiting, apply }] });
+      await read(started.id);
+      await service.skip(TEST_OPERATOR, started.id, FOLLOWING_STAGE);
+    }
+
+    assert.deepEqual(manager.skips, [
+      { requestId: started.id, stageId: FOLLOWING_STAGE },
+      { requestId: started.id, stageId: FOLLOWING_STAGE },
+      { requestId: started.id, stageId: FOLLOWING_STAGE },
+    ]);
+    const [entry] = audit.withAction('funding.purchase.skip');
+    assert.deepEqual([entry?.details?.stageId, entry?.details?.stageName], [FOLLOWING_STAGE, 'Main stage']);
+    assert.equal(await service.skip(TEST_OPERATOR, '99999999-0000-4000-8000-000000000000', FOLLOWING_STAGE), null);
+  });
+
+  it('offers Check again for a stage that waits for its rungs’ batches or for a deploy, and takes it to the manager', async () => {
+    const started = await service.start(TEST_OPERATOR, rung());
+    const waiting = {
+      stageId: FOLLOWING_STAGE,
+      name: 'Main stage',
+      apply: 'waiting_batches' as const,
+      message: '480p has no usable batch.',
+    };
+    managerSays(started, { step: 'set', usable: true, stages: [waiting] });
+    assert.equal((await read(started.id)).canCheckAgain, true);
+    await service.check(TEST_OPERATOR, started.id);
+
+    managerSays(started, {
+      step: 'set',
+      usable: true,
+      stages: [
+        {
+          ...waiting,
+          apply: 'waiting_deploy',
+          message: 'A deploy of another stage is running on this host. The restart follows once it ends.',
+        },
+      ],
+    });
+    assert.equal((await read(started.id)).canCheckAgain, true);
+    await service.check(TEST_OPERATOR, started.id);
+
+    assert.deepEqual(manager.checks, [started.id, started.id]);
+  });
+
   it("carries the manager's refusal of a restart as the admin's", async () => {
     const started = await service.start(TEST_OPERATOR, rung());
     managerSays(started, {

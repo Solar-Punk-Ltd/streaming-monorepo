@@ -1,4 +1,4 @@
-import { type AttemptOutcome, type DeployAttempt, whyAdmissionIsRefused } from '../../src/domain/deployAttempts.js';
+import { admissionRefusalOf, type AttemptOutcome, type DeployAttempt } from '../../src/domain/deployAttempts.js';
 import {
   containerIdsByService,
   type DaemonObserver,
@@ -38,8 +38,8 @@ export class InMemoryDeployAttempts implements DeployAttemptRepository {
         );
       }
     }
-    const refusal = whyAdmissionIsRefused(attempt, this.rows);
-    if (refusal) throw new DeployAttemptRefusedError(attempt.project, refusal);
+    const refusal = admissionRefusalOf(attempt, this.rows);
+    if (refusal) throw new DeployAttemptRefusedError(attempt.project, refusal.reason, refusal.hold);
     const row: DeployAttempt = {
       id: this.nextId++,
       ...attempt,

@@ -22,7 +22,7 @@ import {
   FundingRefusedError,
 } from '../../src/domain/errors/index.js';
 import { FundingChequebookService } from '../../src/domain/funding/FundingChequebookService.js';
-import { FUNDING_SYSTEM, FundingService } from '../../src/domain/funding/FundingService.js';
+import { FUNDING_SYSTEM, FundingService, managerProblem } from '../../src/domain/funding/FundingService.js';
 import { FundingStampService } from '../../src/domain/funding/FundingStampService.js';
 
 import { TEST_OPERATOR, InMemoryAuditLog } from './support/fakes.js';
@@ -300,6 +300,13 @@ describe('the Funding page view', () => {
   });
 });
 
+describe('why the manager could not be read', () => {
+  it('says the manager did not answer in time for a timeout, and could not be reached when it was out of reach', () => {
+    assert.equal(managerProblem(managerFailure('timeout', null)), 'The manager did not answer in time.');
+    assert.equal(managerProblem(managerFailure('unreachable', null)), 'The manager could not be reached.');
+  });
+});
+
 describe('pinning node wallets', () => {
   it('pins the address each node answers now, and the view shows it pinned', async () => {
     const answer = await service.pin(TEST_OPERATOR, [NODE_A, NODE_CATALOGUE, NODE_A]);
@@ -515,7 +522,7 @@ describe('refusing a send, in order', () => {
     const error = await refusal(service.send(TEST_OPERATOR, [xdai(NODE_A, 1n)]));
 
     assert.ok(error instanceof FundingManagerUnavailableError);
-    assert.equal(error.message, 'The manager could not be reached. Nothing was sent.');
+    assert.equal(error.message, 'The manager did not answer in time. Nothing was sent.');
     assert.equal(wallet.signed.length, 0);
     assert.equal(transfers.rows.size, 0);
   });

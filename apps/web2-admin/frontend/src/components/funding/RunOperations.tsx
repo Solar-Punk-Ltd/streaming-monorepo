@@ -525,7 +525,7 @@ function ArchiveJobLines({ record }: { record: Extract<FundingRunRecord, { kind:
   );
 }
 
-/** A batch purchase as the run holds it, with Restart and Check again as the Stamps tab offers them. */
+/** A batch purchase as the run holds it, with Restart now, Skip restart and Try again as the Stamps tab offers them. */
 function RunBatchPurchaseLines({ record }: { record: Extract<FundingRunRecord, { kind: 'batch_purchase' }> }) {
   const { refresh } = useFundingRuns();
   return (
@@ -533,6 +533,10 @@ function RunBatchPurchaseLines({ record }: { record: Extract<FundingRunRecord, {
       purchase={record.purchase}
       onRestart={async (purchaseId, stageId) => {
         await api.restartPurchaseStage(purchaseId, stageId);
+        await refresh();
+      }}
+      onSkip={async (purchaseId, stageId) => {
+        await api.skipPurchaseStage(purchaseId, stageId);
         await refresh();
       }}
       onCheck={async (purchaseId) => {

@@ -67,6 +67,7 @@ const fundingService: FundingRoutesDeps['fundingService'] = {
   startBatchPurchase: notReached,
   batchPurchase: notReached,
   restartBatchPurchase: notReached,
+  skipBatchPurchase: notReached,
   checkBatchPurchase: notReached,
 };
 

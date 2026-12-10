@@ -3,6 +3,7 @@ import type {
   BatchPurchase,
   BatchPurchaseRequest,
   BatchPurchaseRestartRequest,
+  BatchPurchaseSkipRequest,
   BatchPurchasesResponse,
   FundingBulkAnswer,
   FundingChequebookBulkAnswer,
@@ -52,6 +53,7 @@ export interface FundingRoutesDeps {
     | 'startBatchPurchase'
     | 'batchPurchase'
     | 'restartBatchPurchase'
+    | 'skipBatchPurchase'
     | 'checkBatchPurchase'
   >;
   /** The password check a pin and a send ask for, the password change's own. */
@@ -76,6 +78,7 @@ export interface FundingRoutesDeps {
  * - `POST /batch-purchases` takes `BatchPurchaseRequest` and answers the `BatchPurchase` with 202.
  * - `GET /batch-purchases/:id` answers the `BatchPurchase`; 404 `purchase_not_found` for an id never written.
  * - `POST /batch-purchases/:id/restart` takes `BatchPurchaseRestartRequest` and answers the `BatchPurchase`.
+ * - `POST /batch-purchases/:id/skip` takes `BatchPurchaseSkipRequest` and answers the `BatchPurchase`.
  * - `POST /batch-purchases/:id/check` takes no body and answers the `BatchPurchase`.
  *
  * A pin and a send ask for the operator's password first, checked as the password change checks the current one: 401
@@ -223,6 +226,17 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
   );
 
   router.post(
+    '/batch-purchases/:id/skip',
+    validateParams(purchaseIdParamSchema),
+    validateBody(purchaseSkipSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { stageId } = req.body as BatchPurchaseSkipRequest;
+      const id = purchaseIdOf(req);
+      answerPurchase(res, id, await fundingService.skipBatchPurchase(actorOf(req), id, stageId.toLowerCase()));
+    }),
+  );
+
+  router.post(
     '/batch-purchases/:id/check',
     validateParams(purchaseIdParamSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -252,6 +266,11 @@ function answerPurchase(res: Response, id: string, purchase: BatchPurchase | nul
 const purchaseIdParamSchema = object({
   id: string().required().matches(UUID_PATTERN, 'id must be a UUID'),
 }).strict();
+
+/** `POST /api/funding/batch-purchases/:id/skip`: a `BatchPurchaseSkipRequest`. */
+const purchaseSkipSchema = object({
+  stageId: string().strict().required('stageId is required').matches(UUID_PATTERN, 'stageId must be a UUID'),
+});
 
 /** `POST /api/funding/batch-purchases/:id/restart`: a `BatchPurchaseRestartRequest`. */
 const purchaseRestartSchema = object({

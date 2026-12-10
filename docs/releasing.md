@@ -79,6 +79,17 @@ A deploy run in a terminal on a commit without a tag says so and offers to run t
 under the name the new tag gives it. A deploy that runs without a terminal never asks, and deploys under the name
 above.
 
+## Fixing a released tag
+
+A fix for a release that is already tagged and deployed is made on the tag, not on `main`, so the fixed release carries
+nothing else:
+
+1. Branch off the tag, `git switch -c <branch> <tag>`, and commit the fix there.
+2. Push the branch. The tag script takes a commit any branch of the remote holds, so on the branch's last commit run
+   step 1 and tag the next release candidate, such as `v2.4.0-rc.8` after `v2.4.0-rc.7`.
+3. Deploy that tag as usual, by steps 2 to 4.
+4. Bring the commits into `main` through a pull request.
+
 ## Removing a mistaken tag
 
 A tag on the wrong commit, or with a name you would rather not keep, goes from your checkout and then from the remote:

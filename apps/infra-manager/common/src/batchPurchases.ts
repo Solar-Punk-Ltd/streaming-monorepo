@@ -92,6 +92,10 @@ export function purchaseStepOnceSet(
 export const PURCHASE_RESTART_NOT_WAITING_REFUSAL =
   'This stage does not wait for a broadcast to end, so there is nothing to restart now.';
 
+/** What a skip is refused with when its stage neither waits for its rungs' batches nor failed its restart. */
+export const PURCHASE_SKIP_NOT_WAITING_REFUSAL =
+  'This stage neither waits for its rungs’ batches nor failed its restart, so there is no restart to skip.';
+
 /** What a release is refused with when the purchase is not a catalogue purchase that waits for one. */
 export const PURCHASE_RELEASE_NOT_WAITING_REFUSAL =
   'This purchase has no previous catalogue batch that waits for its release.';

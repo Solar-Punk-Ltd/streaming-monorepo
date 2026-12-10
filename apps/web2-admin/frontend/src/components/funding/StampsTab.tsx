@@ -290,6 +290,10 @@ function useBuyNew(view: FundingView | null, load: () => void) {
         await api.restartPurchaseStage(purchaseId, stageId);
         reload();
       },
+      onSkip: async (purchaseId, stageId) => {
+        await api.skipPurchaseStage(purchaseId, stageId);
+        reload();
+      },
       onCheck: async (purchaseId) => {
         await api.checkPurchaseAgain(purchaseId);
         reload();

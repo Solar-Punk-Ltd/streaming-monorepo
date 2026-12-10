@@ -63,7 +63,7 @@ export interface FundingBatchPurchaseDeps {
   /** The follow-up, which settles, reads and puts to use what a purchase bought, and takes the three calls. */
   followUp: Pick<
     FundingPurchaseFollowUp,
-    'settle' | 'onNode' | 'designateArchive' | 'advance' | 'restart' | 'check' | 'release'
+    'settle' | 'onNode' | 'designateArchive' | 'advance' | 'restart' | 'skip' | 'check' | 'release'
   >;
   /** The batch set on a rung's node or a single-node stage now, and its verdict (`purchaseFollowUpPorts.ts`). */
   rungs: Pick<PurchasedRungBatches, 'current'>;
@@ -353,7 +353,18 @@ export class FundingBatchPurchaseService {
       else if (apiUrl !== null) onNode = await this.deps.followUp.onNode(bought, apiUrl);
     }
     const batchState = onNode === null || onNode.state === 'unknown' ? null : onNode.state;
-    const stages = current.purpose === 'rung' ? await this.deps.journal.stagesOf(requestId) : [];
+    // While a rung's batch waits to become usable, the stages that restart once it is, each pending.
+    const stages =
+      current.purpose !== 'rung'
+        ? []
+        : current.step === 'waiting_usable'
+          ? ((await this.deps.journal.readyStagesOf(requestId)) ?? []).map(({ stageId, name }) => ({
+              stageId,
+              name,
+              apply: 'pending' as const,
+              message: null,
+            }))
+          : await this.deps.journal.stagesOf(requestId);
     return {
       requestId: current.requestId,
       purpose: current.purpose,
@@ -379,7 +390,16 @@ export class FundingBatchPurchaseService {
     return this.status(requestId);
   }
 
-  /** Check again: the follow-up of a purchase that stopped, taken up again, and the purchase's status after. */
+  /** Skip restart: one stage of a rung purchase settled as skipped, and the purchase's status after. */
+  async skip(requestId: string, stageId: string): Promise<FundingBatchPurchaseStatus> {
+    await this.deps.followUp.skip(requestId, stageId);
+    return this.status(requestId);
+  }
+
+  /**
+   * Check again: the follow-up of a purchase that stopped, taken up again behind the answer, and the purchase's status
+   * as it stands when the ask is recorded.
+   */
   async check(requestId: string): Promise<FundingBatchPurchaseStatus> {
     await this.deps.followUp.check(requestId);
     return this.status(requestId);

@@ -97,8 +97,29 @@ export function attemptOutcome(
   };
 }
 
+/**
+ * What holds a refused attempt: `own`, an attempt of its own project, blocked or still running, which a person
+ * releases on the deployment's page; `shared`, another project's shared-tag build on the same daemon, which ends on
+ * its own.
+ */
+export type AdmissionHold = 'own' | 'shared';
+
+/** Why a new attempt may not start now: what holds it, and the sentence naming it. */
+export interface AdmissionRefusal {
+  hold: AdmissionHold;
+  reason: string;
+}
+
 /** Why a new attempt may not start now, in one sentence naming what holds it, or null. */
 export function whyAdmissionIsRefused(request: AdmissionRequest, attempts: readonly DeployAttempt[]): string | null {
+  return admissionRefusalOf(request, attempts)?.reason ?? null;
+}
+
+/** {@link whyAdmissionIsRefused} with the kind of hold beside its sentence, or null. */
+export function admissionRefusalOf(
+  request: AdmissionRequest,
+  attempts: readonly DeployAttempt[],
+): AdmissionRefusal | null {
   const unresolved = attempts.filter(
     (attempt) => attempt.daemonId === request.daemonId && attempt.state !== 'released',
   );
@@ -107,23 +128,29 @@ export function whyAdmissionIsRefused(request: AdmissionRequest, attempts: reado
     // A judged attempt is never judged again, so only a running one can end
     // without a person.
     if (sameProject.state === 'blocked') {
-      return (
-        `${request.project} has a blocked deploy attempt, ${sameProject.jobId}: ${sameProject.reason} ` +
-        'A person releases it after checking the host.'
-      );
+      return {
+        hold: 'own',
+        reason:
+          `${request.project} has a blocked deploy attempt, ${sameProject.jobId}: ${sameProject.reason} ` +
+          'A person releases it after checking the host.',
+      };
     }
-    return (
-      `${request.project} has a deploy attempt still running, ${sameProject.jobId}. ` +
-      'It resolves on its own once every service it touched has a new container, or a person releases it after checking the host.'
-    );
+    return {
+      hold: 'own',
+      reason:
+        `${request.project} has a deploy attempt still running, ${sameProject.jobId}. ` +
+        'It resolves on its own once every service it touched has a new container, or a person releases it after checking the host.',
+    };
   }
   if (request.kind === 'shared') {
     const holder = unresolved.find((attempt) => attempt.kind === 'shared');
     if (holder) {
-      return (
-        `A deploy of ${holder.project} (attempt ${holder.jobId}) is building on this daemon, ` +
-        'and this version builds shared image tags, so its deploys wait for each other.'
-      );
+      return {
+        hold: 'shared',
+        reason:
+          `A deploy of ${holder.project} (attempt ${holder.jobId}) is building on this daemon, ` +
+          'and this version builds shared image tags, so its deploys wait for each other.',
+      };
     }
   }
   return null;

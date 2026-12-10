@@ -26,7 +26,10 @@ import {
 } from '@streaming-infra-manager/common';
 
 import type { BeeStamp } from '../../src/domain/BeeClient.js';
-import { ProfileBusyError, ProfileConfigError } from '../../src/domain/errors/index.js';
+import type { AdmissionRefusal } from '../../src/domain/deployAttempts.js';
+import { BeeHttpError } from '../../src/domain/errors/BeeHttpError.js';
+import { DeployAttemptRefusedError, ProfileBusyError, ProfileConfigError } from '../../src/domain/errors/index.js';
+import { Logger } from '../../src/domain/Logger.js';
 import { IngestHealthService, type MarkedLogLines } from '../../src/domain/ingestHealth/IngestHealthService.js';
 import { CatalogueDesignationService } from '../../src/domain/stages/CatalogueDesignationService.js';
 import {
@@ -110,6 +113,16 @@ class World {
   readings: IngestHealthReading[] = [];
   pauses: number[] = [];
   clock = 1_000;
+  /** The rungs each pool string's entries name, by the string; a string not here names no pool of this manager. */
+  pools = new Map<string, { rung: string; batchId: string; node: Profile | null }[]>();
+  /** What each node answers for a batch, `<node> <batch>`: the batch, or the error the read throws. */
+  batches = new Map<string, BeeStamp | Error>();
+  /** The batch reads, `<node> <batch>`, in order. */
+  batchReads: string[] = [];
+  /** What the read-only admission question answers: the hold, none, or the error it throws. */
+  admission: AdmissionRefusal | null | Error = null;
+  /** The deployments the admission question was asked for, in order. */
+  admissionReads: string[] = [];
 
   deps(catalogue: PurchaseFollowUpPortsDeps['catalogue'] = unusedCatalogue): PurchaseFollowUpPortsDeps {
     return {
@@ -127,7 +140,18 @@ class World {
           return profile as never;
         },
       },
-      poolStrings: { followersOf: async (name) => this.followers.get(name) ?? null },
+      poolStrings: {
+        followersOf: async (name) => this.followers.get(name) ?? null,
+        nodesNamedBy: async (value) => this.pools.get(value) ?? null,
+      },
+      batchOnNode: async (profile, batchId) => {
+        const key = `${profile.name} ${batchId}`;
+        this.batchReads.push(key);
+        const answer = this.batches.get(key);
+        if (answer === undefined) return usableBatch(batchId);
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
       settings: {
         catalog: async (name) => {
           const listed = this.catalogs.get(name)!;
@@ -144,6 +168,11 @@ class World {
         },
       },
       ingest: { read: async () => this.readings.shift() ?? idle },
+      admission: async (profile) => {
+        this.admissionReads.push(profile.name);
+        if (this.admission instanceof Error) throw this.admission;
+        return this.admission;
+      },
       catalogue,
       pause: async (ms) => {
         this.pauses.push(ms);
@@ -155,6 +184,23 @@ class World {
   ports(catalogue?: PurchaseFollowUpPortsDeps['catalogue']): PurchaseFollowUpPorts {
     return purchaseFollowUpPorts(this.deps(catalogue));
   }
+}
+
+/** A batch the uploader's start check takes: usable, a day left, a quarter full, immutable. */
+function usableBatch(batchId: string, over: Partial<BeeStamp> = {}): BeeStamp {
+  return {
+    batchID: batchId,
+    utilization: 4,
+    usable: true,
+    depth: 20,
+    amount: '1',
+    bucketDepth: 16,
+    blockNumber: 1,
+    immutableFlag: true,
+    exists: true,
+    batchTTL: 24 * 3600,
+    ...over,
+  };
 }
 
 const unusedCatalogue: PurchaseFollowUpPortsDeps['catalogue'] = {
@@ -284,6 +330,19 @@ describe('the stages that name a rung', () => {
 
   it('answers null for a deployment that is no rung of a pool', async () => {
     assert.equal(await poolStrings([member, stageProfile('plain')]).followersOf('plain'), null);
+  });
+
+  it('names the deployment behind each entry of a pool string by its address, and none for an address no rung has', async () => {
+    const named = await poolStrings([member]).nodesNamedBy(pasted);
+
+    assert.deepEqual(
+      named?.map(({ rung, batchId, node }) => [rung, batchId, node?.name ?? null]),
+      [
+        ['360p', BOUGHT, 'abr-360p'],
+        ['720p', OTHER, null],
+      ],
+    );
+    assert.equal(await poolStrings([member]).nodesNamedBy('not a pool string'), null);
   });
 });
 
@@ -440,7 +499,10 @@ describe('one look at a stage', () => {
       last_error: 'the uploader exited',
       last_error_at: new Date(2_000),
     });
-    assert.deepEqual(await once(), { apply: 'failed', message: 'The Apply failed. The manager’s log says why.' });
+    assert.deepEqual(await once(), {
+      apply: 'failed',
+      message: 'The uploader did not start. The manager’s stage page shows why.',
+    });
     assert.equal((await once()).apply, 'failed');
     assert.deepEqual(world.applied, ['main:main-instance']);
 
@@ -525,7 +587,7 @@ describe('one look at a stage', () => {
   });
 
   it('keeps the engine settings refusal plain when it names an address, and any other refusal plain', async () => {
-    const plain = { apply: 'failed', message: 'The Apply did not start. The manager’s log says why.' };
+    const plain = { apply: 'failed', message: 'The uploader did not start. The manager’s stage page shows why.' };
     for (const error of [
       new EngineSettingsRefusedError('main', 'The SRS API at http://203.0.113.9:1985 did not answer.'),
       new EngineSettingsRefusedError('main', 'The host deploy@stage.example.org refuses the setting.'),
@@ -546,7 +608,7 @@ describe('one look at a stage', () => {
     world.applyError = new Error('ssh: connect to host 203.0.113.9 port 22: Connection refused');
     assert.deepEqual(await look(), {
       apply: 'failed',
-      message: 'The Apply did not start. The manager’s log says why.',
+      message: 'The uploader did not start. The manager’s stage page shows why.',
     });
   });
 
@@ -571,6 +633,328 @@ describe('one look at a stage', () => {
     world.catalogs.set('main', catalogOf({ value: `360p@http://192.0.2.10:10025<${OLD}>` }));
     assert.equal((await look()).apply, 'failed');
     assert.deepEqual(world.applied, []);
+  });
+});
+
+describe('the rungs before a restart', () => {
+  const R480 = '4'.repeat(64);
+  const R720 = '7'.repeat(64);
+  const R1080 = '8'.repeat(64);
+  const nodes = {
+    '360p': makeProfile({ name: 'pool-360p', kind: 'custom', components: ['bee-uploader'], stamp_id: BOUGHT }),
+    '480p': makeProfile({ name: 'pool-480p', kind: 'custom', components: ['bee-uploader'], stamp_id: R480 }),
+    '720p': makeProfile({ name: 'pool-720p', kind: 'custom', components: ['bee-uploader'], stamp_id: R720 }),
+    '1080p': makeProfile({ name: 'pool-1080p', kind: 'custom', components: ['bee-uploader'], stamp_id: R1080 }),
+  };
+  const ladder = beePublishersValue([
+    { rungName: '360p', url: 'http://192.0.2.10:10025', batchId: BOUGHT },
+    { rungName: '480p', url: 'http://192.0.2.10:11021', batchId: R480 },
+    { rungName: '720p', url: 'http://192.0.2.10:11023', batchId: R720 },
+    { rungName: '1080p', url: 'http://192.0.2.10:11025', batchId: R1080 },
+  ]);
+  const look = (over: Partial<{ force: boolean; retryFailed: boolean }> = {}) =>
+    world.ports().stages.look({ stageId: 'main-instance', batchId: BOUGHT, force: false, retryFailed: false, ...over });
+  /** The stage's settings list with the ladder's pool string and these start check settings. */
+  const withSettings = (settings: Record<string, string> = {}) => {
+    const catalog = catalogOf({ value: ladder });
+    for (const [key, value] of Object.entries(settings)) {
+      catalog.entries.push({ key, value, running: 'same', runningValue: value } as DeploymentSettingEntry);
+    }
+    world.catalogs.set('main', catalog);
+  };
+  const absent = () => new BeeHttpError(404, 'bee GET /stamps/x: 404 issuer does not exist');
+  /** The stage runs again, as it does between two looks of a test. */
+  const running = () => {
+    world.profiles[4]!.status = 'RUNNING';
+  };
+
+  beforeEach(() => {
+    world.profiles = [nodes['360p'], nodes['480p'], nodes['720p'], nodes['1080p'], stageProfile('main')].map(
+      (profile) => ({ ...profile }),
+    );
+    world.followers.set('pool-360p', [{ stage: stageProfile('main'), following: true }]);
+    world.pools.set(ladder, [
+      { rung: '360p', batchId: BOUGHT, node: nodes['360p'] },
+      { rung: '480p', batchId: R480, node: nodes['480p'] },
+      { rung: '720p', batchId: R720, node: nodes['720p'] },
+      { rung: '1080p', batchId: R1080, node: nodes['1080p'] },
+    ]);
+    withSettings();
+  });
+
+  it('restarts nothing while rungs have no usable batch, and names them by rung', async () => {
+    world.batches.set(`pool-480p ${R480}`, absent());
+    world.batches.set(`pool-720p ${R720}`, absent());
+    world.batches.set(`pool-1080p ${R1080}`, absent());
+
+    assert.deepEqual(await look(), {
+      apply: 'waiting_batches',
+      message:
+        '480p, 720p and 1080p have no usable batch, and the uploader starts only when every rung has one. The manager restarts it once they do.',
+    });
+    assert.deepEqual(world.applied, []);
+    assert.deepEqual(world.pauses, [], 'no wait for a broadcast before the rungs pass');
+    assert.deepEqual(world.batchReads, [
+      `pool-360p ${BOUGHT}`,
+      `pool-480p ${R480}`,
+      `pool-720p ${R720}`,
+      `pool-1080p ${R1080}`,
+    ]);
+  });
+
+  it('names one rung in the singular', async () => {
+    world.batches.set(`pool-1080p ${R1080}`, usableBatch(R1080, { usable: false }));
+
+    assert.deepEqual(await look(), {
+      apply: 'waiting_batches',
+      message:
+        '1080p has no usable batch, and the uploader starts only when every rung has one. The manager restarts it once it does.',
+    });
+  });
+
+  it('holds the restart for every batch the start check refuses on the node’s answer, under the shipped mode', async () => {
+    const refused: [string, BeeStamp | Error][] = [
+      ['absent', absent()],
+      ['another 4xx', new BeeHttpError(400, 'bee GET /stamps/x: 400 bad request')],
+      ['usable=false', usableBatch(R720, { usable: false })],
+      ['under the time floor', usableBatch(R720, { batchTTL: 11 * 3600 })],
+      ['an expired one, which Bee answers -1 for', usableBatch(R720, { batchTTL: -1 })],
+      ['immutable and over the ceiling', usableBatch(R720, { utilization: 15 })],
+      [
+        'of a kind no one said and over the ceiling',
+        usableBatch(R720, { utilization: 15, immutableFlag: undefined as never }),
+      ],
+    ];
+    for (const [what, answer] of refused) {
+      world.batches.set(`pool-720p ${R720}`, answer);
+      const looked = await look();
+      assert.equal(looked.apply, 'waiting_batches', what);
+      assert.match(looked.message ?? '', /^720p has no usable batch/, what);
+    }
+    assert.deepEqual(world.applied, []);
+  });
+
+  it('restarts with a mutable batch over the ceiling, as the start check does', async () => {
+    world.batches.set(`pool-720p ${R720}`, usableBatch(R720, { utilization: 16, immutableFlag: false }));
+
+    assert.equal((await look()).apply, 'applying');
+  });
+
+  it('restarts past a rung it cannot read under the shipped mode, and holds it under refuse', async () => {
+    const unreadable: [string, BeeStamp | Error][] = [
+      ['a timeout', new Error('The operation was aborted due to timeout')],
+      ['a 5xx', new BeeHttpError(503, 'bee GET /stamps/x: 503 busy')],
+      ['an answer without the fields the check reads', { batchID: R720 } as BeeStamp],
+    ];
+    for (const [what, answer] of unreadable) {
+      running();
+      world.batches.set(`pool-720p ${R720}`, answer);
+      withSettings();
+      assert.equal((await look()).apply, 'applying', what);
+      running();
+      withSettings({ UPLOADER_START_GATES: 'refuse' });
+      assert.equal((await look()).apply, 'waiting_batches', `${what}, under refuse`);
+    }
+  });
+
+  it('holds nothing under warn, whatever the rungs answer', async () => {
+    world.batches.set(`pool-720p ${R720}`, absent());
+    withSettings({ UPLOADER_START_GATES: 'warn' });
+
+    assert.equal((await look()).apply, 'applying');
+    assert.deepEqual(world.batchReads, [], 'nothing is read where nothing could hold');
+  });
+
+  it('judges each batch by the stage’s own floor and ceiling', async () => {
+    world.batches.set(`pool-720p ${R720}`, usableBatch(R720, { batchTTL: 3 * 3600, utilization: 15 }));
+    withSettings({ STAMP_MIN_TTL_HOURS: '4', STAMP_MAX_UTILIZATION: '0.95' });
+    assert.equal((await look()).apply, 'waiting_batches', 'three hours under a floor of four');
+
+    withSettings({ STAMP_MIN_TTL_HOURS: '2', STAMP_MAX_UTILIZATION: '0.95' });
+    assert.equal((await look()).apply, 'applying', 'three hours over two, 94% under 95%');
+  });
+
+  it('restarts on its own once every rung passes', async () => {
+    world.batches.set(`pool-480p ${R480}`, absent());
+    assert.equal((await look()).apply, 'waiting_batches');
+    assert.equal((await look()).apply, 'waiting_batches');
+
+    world.batches.delete(`pool-480p ${R480}`);
+    assert.equal((await look()).apply, 'applying');
+    assert.deepEqual(world.applied, ['main:main-instance']);
+  });
+
+  it('holds a restart the admin asked for as well', async () => {
+    world.batches.set(`pool-480p ${R480}`, absent());
+
+    assert.equal((await look({ force: true })).apply, 'waiting_batches');
+    assert.deepEqual(world.applied, []);
+  });
+
+  it('checks the batch of a stage that uploads to its own Bee node', async () => {
+    world.catalogs.set('main', catalogOf({ key: 'STAMP', value: BOUGHT }));
+    world.batches.set(`main ${BOUGHT}`, usableBatch(BOUGHT, { usable: false }));
+
+    assert.equal((await look()).apply, 'waiting_batches');
+    assert.deepEqual(world.batchReads, [`main ${BOUGHT}`]);
+  });
+
+  it('waits again, and restarts later on its own, when an Apply ended without the batch because a rung is refused now', async () => {
+    const ports = world.ports();
+    const once = () =>
+      ports.stages.look({ stageId: 'main-instance', batchId: BOUGHT, force: false, retryFailed: false });
+    assert.equal((await once()).apply, 'applying');
+    world.clock = 5_000;
+    Object.assign(world.profiles[4]!, {
+      status: 'ERROR',
+      last_error: 'the uploader exited',
+      last_error_at: new Date(2_000),
+    });
+    world.batches.set(`pool-480p ${R480}`, absent());
+
+    assert.deepEqual(await once(), {
+      apply: 'waiting_batches',
+      message:
+        '480p has no usable batch, and the uploader starts only when every rung has one. The manager restarts it once it does.',
+    });
+    world.batches.delete(`pool-480p ${R480}`);
+    assert.equal((await once()).apply, 'applying');
+    assert.deepEqual(world.applied, ['main:main-instance', 'main:main-instance']);
+  });
+
+  it('says whether every other rung passes, for a stage that waits for the bought one, without applying', async () => {
+    const ready = (rungProfileName: string) =>
+      world.ports().stages.othersReady({ stageId: 'main-instance', rungProfileName });
+    world.batches.set(`pool-360p ${BOUGHT}`, usableBatch(BOUGHT, { usable: false }));
+
+    assert.equal(await ready('pool-360p'), true, 'the bought batch is not usable yet, and the rest pass');
+    world.batches.set(`pool-1080p ${R1080}`, absent());
+    assert.equal(await ready('pool-360p'), false);
+    assert.deepEqual(world.applied, []);
+  });
+});
+
+describe('a restart a held deploy refuses', () => {
+  const OWN_HELD =
+    'An earlier deploy of this stage is held. Release it on the manager’s stage page; the restart follows on its own.';
+  const OTHER_RUNNING = 'A deploy of another stage is running on this host. The restart follows once it ends.';
+  const blocked: AdmissionRefusal = {
+    hold: 'own',
+    reason:
+      'main has a blocked deploy attempt, job-12: srs was never seen. A person releases it after checking the host.',
+  };
+  const shared: AdmissionRefusal = {
+    hold: 'shared',
+    reason: 'A deploy of other (attempt job-34) is building on this daemon, and this version builds shared image tags.',
+  };
+  const refusal = (held: AdmissionRefusal) => new DeployAttemptRefusedError('main', held.reason, held.hold);
+  let ports: PurchaseFollowUpPorts;
+  const look = (over: Partial<{ force: boolean; retryFailed: boolean; waitingDeploy: boolean }> = {}) =>
+    ports.stages.look({ stageId: 'main-instance', batchId: BOUGHT, force: false, retryFailed: false, ...over });
+
+  beforeEach(() => {
+    world.profiles = [{ ...RUNG, stamp_id: BOUGHT }, stageProfile('main')];
+    world.followers.set('pool-360p', [{ stage: stageProfile('main'), following: true }]);
+    world.catalogs.set('main', catalogOf({}));
+    ports = world.ports();
+  });
+
+  it('waits instead of failing, and restarts on a later pass once admission passes', async () => {
+    world.applyError = refusal(blocked);
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OWN_HELD });
+
+    world.applyError = null;
+    world.admission = blocked;
+    assert.deepEqual(await look({ waitingDeploy: true }), { apply: 'waiting_deploy', message: OWN_HELD });
+    assert.deepEqual(world.applied, []);
+
+    world.admission = null;
+    assert.deepEqual(await look({ waitingDeploy: true }), { apply: 'applying', message: null });
+    assert.deepEqual(world.applied, ['main:main-instance']);
+  });
+
+  it("says to release the stage's own attempt, blocked or still open", async () => {
+    world.applyError = refusal(blocked);
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OWN_HELD });
+
+    world.applyError = new DeployAttemptRefusedError('main', 'main has a deploy attempt still running, job-12.', 'own');
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OWN_HELD });
+
+    world.admission = blocked;
+    assert.deepEqual(await look({ waitingDeploy: true }), { apply: 'waiting_deploy', message: OWN_HELD });
+  });
+
+  it("says that another stage's build runs, and that the restart follows once it ends", async () => {
+    world.applyError = refusal(shared);
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OTHER_RUNNING });
+
+    world.admission = shared;
+    assert.deepEqual(await look({ waitingDeploy: true }), { apply: 'waiting_deploy', message: OTHER_RUNNING });
+  });
+
+  it('only asks about admission while the hold stays: no rung read, no broadcast read, no Apply', async () => {
+    world.admission = blocked;
+    world.pools.set(`360p@http://192.0.2.10:10025<${BOUGHT}>`, [
+      { rung: '360p', batchId: BOUGHT, node: world.profiles[0]! },
+    ]);
+
+    for (let pass = 0; pass < 3; pass += 1) {
+      assert.equal((await look({ waitingDeploy: true })).apply, 'waiting_deploy');
+    }
+    assert.deepEqual(world.admissionReads, ['main', 'main', 'main']);
+    assert.deepEqual(world.batchReads, [], 'no rung was read');
+    assert.deepEqual(world.pauses, [], 'no broadcast was read');
+    assert.deepEqual(world.applyOnly, [], 'no Apply was started');
+  });
+
+  it('goes through the whole look once admission passes: a rung refused now waits for its batch', async () => {
+    world.admission = null;
+    world.pools.set(`360p@http://192.0.2.10:10025<${BOUGHT}>`, [
+      { rung: '360p', batchId: BOUGHT, node: world.profiles[0]! },
+    ]);
+    world.batches.set(`pool-360p ${BOUGHT}`, usableBatch(BOUGHT, { usable: false }));
+
+    assert.equal((await look({ waitingDeploy: true })).apply, 'waiting_batches');
+    assert.deepEqual(world.applied, []);
+  });
+
+  it('logs the hold once when the stage starts to wait, and again only when the hold changes', async (t) => {
+    const lines: string[] = [];
+    for (const level of ['info', 'warn', 'debug'] as const) {
+      t.mock.method(Logger.prototype, level, (...args: unknown[]) => void lines.push(args.map(String).join(' ')));
+    }
+    world.applyError = refusal(blocked);
+    await look();
+    world.admission = blocked;
+    for (let pass = 0; pass < 3; pass += 1) await look({ waitingDeploy: true });
+    const held = lines.filter((line) => line.includes('waits for a deploy'));
+    assert.equal(held.length, 1, held.join('\n'));
+    assert.match(held[0]!, /job-12/);
+
+    world.admission = shared;
+    for (let pass = 0; pass < 3; pass += 1) await look({ waitingDeploy: true });
+    const changed = lines.filter((line) => line.includes('waits for a deploy'));
+    assert.equal(changed.length, 2, changed.join('\n'));
+    assert.match(changed[1]!, /job-34/);
+  });
+
+  it('leaves the stage as it was when the admission question cannot be answered', async () => {
+    world.admission = new Error('ssh: connect to host 203.0.113.9 port 22: timed out');
+
+    await assert.rejects(look({ waitingDeploy: true }), (err: unknown) => {
+      assert.ok(err instanceof PurchaseFollowUpError);
+      assert.equal(namesAnAddress(err.message), false);
+      return true;
+    });
+    assert.deepEqual(world.applyOnly, []);
+  });
+
+  it('waits the same way for a refusal that names no hold', async () => {
+    world.applyError = new DeployAttemptRefusedError(
+      'main',
+      'The prepared deploy attempt changed. No deploy was started.',
+    );
+    assert.deepEqual(await look(), { apply: 'waiting_deploy', message: OWN_HELD });
   });
 });
 

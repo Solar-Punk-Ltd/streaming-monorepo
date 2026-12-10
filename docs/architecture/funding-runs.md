@@ -108,7 +108,7 @@ arrived. It takes the first line that holds:
   as last fixed.
 - The read that finds the operation at its end finishes the run: it writes `done` or `failed`,
   frees the run's place and releases what it held. A run finishes at the first end its record comes
-  to. What is done to the record after that, such as Check again on a failed batch purchase, is the
+  to. What is done to the record after that, such as Try again on a failed batch purchase, is the
   record's own, on its tab.
 
 **When an operation is at its end:**
