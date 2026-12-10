@@ -329,8 +329,18 @@ export class ManagerFundingClient {
    * from the postage contract first, and refuses with `added_refused` one that does not exist, has expired, is its own
    * or is on the list already.
    */
-  async addBatch(batchId: string, label: string, requestedBy: string): Promise<FundingAddedBatch> {
-    return this.#call('POST', FUNDING_ADDED_BATCHES_PATH, fundingAddedBatchSchema, { batchId, label, requestedBy });
+  async addBatch(
+    batchId: string,
+    label: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedBatch> {
+    return this.#call('POST', FUNDING_ADDED_BATCHES_PATH, fundingAddedBatchSchema, {
+      batchId,
+      label,
+      comment,
+      requestedBy,
+    });
   }
 
   /** `DELETE /api/admin-funding/added-batches/:batchId`: takes a batch off the list. Nothing changes on the chain. */
@@ -339,14 +349,28 @@ export class ManagerFundingClient {
   }
 
   /**
+   * `PATCH /api/admin-funding/added-batches/:batchId`: sets the comment of a listed batch, or clears it with null, and
+   * answers the batch as the inventory lists it. Nothing changes on the chain. One not on the list is `added_refused`.
+   */
+  async setBatchComment(batchId: string, comment: string | null, requestedBy: string): Promise<FundingAddedBatch> {
+    return this.#call('PATCH', fundingAddedBatchPath(batchId), fundingAddedBatchSchema, { comment, requestedBy });
+  }
+
+  /**
    * `POST /api/admin-funding/added-chequebooks`: adds a chequebook the brand wallet deposits into by contract. The
    * manager refuses with `added_refused` one the chequebook factory did not deploy, one of its own nodes' or one on the
    * list already.
    */
-  async addChequebook(address: string, label: string, requestedBy: string): Promise<FundingAddedChequebook> {
+  async addChequebook(
+    address: string,
+    label: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebook> {
     return this.#call('POST', FUNDING_ADDED_CHEQUEBOOKS_PATH, fundingAddedChequebookSchema, {
       address,
       label,
+      comment,
       requestedBy,
     });
   }
@@ -354,6 +378,18 @@ export class ManagerFundingClient {
   /** `DELETE /api/admin-funding/added-chequebooks/:address`: takes a chequebook off the list. */
   async removeChequebook(address: string, requestedBy: string): Promise<void> {
     await this.#call('DELETE', fundingAddedChequebookPath(address), addedRemovalAnswer, { requestedBy });
+  }
+
+  /** `PATCH /api/admin-funding/added-chequebooks/:address`: as {@link setBatchComment}, for a chequebook. */
+  async setChequebookComment(
+    address: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebook> {
+    return this.#call('PATCH', fundingAddedChequebookPath(address), fundingAddedChequebookSchema, {
+      comment,
+      requestedBy,
+    });
   }
 
   /**
@@ -521,7 +557,7 @@ export class ManagerFundingClient {
   }
 
   async #call<T>(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     schema: AnswerSchema<T>,
     body?: object,

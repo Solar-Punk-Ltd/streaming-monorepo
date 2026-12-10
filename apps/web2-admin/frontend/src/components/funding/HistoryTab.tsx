@@ -354,6 +354,20 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           <Fact label="On chain">Nothing changed</Fact>
         </Stack>
       );
+    case 'added_comment':
+      return (
+        <Stack spacing={0.5}>
+          <Fact label={line.detail.added === 'batch' ? 'Batch' : 'Chequebook'}>
+            <CopyOnClick
+              value={line.detail.id}
+              label={line.detail.added === 'batch' ? 'Batch id' : 'Chequebook address'}
+              whole
+            />
+          </Fact>
+          <Fact label="Comment">{line.detail.comment ?? 'Cleared'}</Fact>
+          <Fact label="On chain">Nothing changed</Fact>
+        </Stack>
+      );
     case 'auto_topup_settings':
       return <SettingsDetail detail={line.detail} />;
     case 'auto_topup_mark':

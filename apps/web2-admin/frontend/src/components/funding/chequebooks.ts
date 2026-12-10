@@ -88,7 +88,7 @@ export const ADDED_CHEQUEBOOKS_TITLE = 'Added chequebooks';
 /** Said in the added group while no chequebook is added. */
 export const NO_ADDED_CHEQUEBOOK = 'No chequebook added yet.';
 
-/** Under an added chequebook, and a gateway's: who pays for a deposit into it. */
+/** Under a stage gateway's chequebook: who pays for a deposit into it. */
 export const CONTRACT_PAYER_TEXT = 'The brand wallet deposits into it by contract.';
 
 /** Said when the target is under a chequebook the brand wallet deposits into, which only its own node withdraws from. */
@@ -124,6 +124,8 @@ export interface ChequebookGroup {
   title: string;
   nodes: NodeGroup;
   rows: AdminFundingNode[];
+  /** The comment of each added chequebook that has one, by its node id. */
+  comments?: ReadonlyMap<string, string>;
 }
 
 /** Whether the manager answered a chequebook for the node, read or not: null is a node that has none. */
@@ -150,6 +152,11 @@ export function chequebookGroups(view: Inventory): ChequebookGroup[] {
     pin: 'new',
     pinnedAddress: null,
   }));
+  const comments = new Map<string, string>();
+  view.addedChequebooks.forEach((added, index) => {
+    const row = rows[index];
+    if (row && added.comment) comments.set(row.nodeId, added.comment);
+  });
   return [
     ...groups,
     {
@@ -158,6 +165,7 @@ export function chequebookGroups(view: Inventory): ChequebookGroup[] {
       title: ADDED_CHEQUEBOOKS_TITLE,
       nodes: { key: 'added', title: ADDED_CHEQUEBOOKS_TITLE, catalogue: false, nodes: rows },
       rows,
+      comments,
     },
   ];
 }

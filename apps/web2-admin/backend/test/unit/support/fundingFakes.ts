@@ -433,14 +433,24 @@ export class FakeFundingManager implements FundingManager, FundingStampManager, 
   /** When set, every add is refused with it. */
   addedError: Error | null = null;
 
-  async addBatch(batchId: string, label: string, requestedBy: string): Promise<FundingAddedBatch> {
-    this.addedCalls.push(`add batch ${batchId} ${label} by ${requestedBy}`);
+  async addBatch(
+    batchId: string,
+    label: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedBatch> {
+    this.addedCalls.push(`add batch ${batchId} ${label}${commentNote(comment)} by ${requestedBy}`);
     await Promise.resolve();
     if (this.addedError) throw this.addedError;
+    return this.addedBatchOf(batchId, label, comment);
+  }
+
+  /** The batch the fake answers with: depth 20, ten days left. */
+  addedBatchOf(batchId: string, label: string, comment: string | null): FundingAddedBatch {
     return {
       batchId,
       label,
-      comment: null,
+      comment,
       owner: null,
       depth: 20,
       immutable: false,
@@ -456,11 +466,44 @@ export class FakeFundingManager implements FundingManager, FundingStampManager, 
     await Promise.resolve();
   }
 
-  async addChequebook(address: string, label: string, requestedBy: string): Promise<FundingAddedChequebook> {
-    this.addedCalls.push(`add chequebook ${address} ${label} by ${requestedBy}`);
+  async addChequebook(
+    address: string,
+    label: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebook> {
+    this.addedCalls.push(`add chequebook ${address} ${label}${commentNote(comment)} by ${requestedBy}`);
     await Promise.resolve();
     if (this.addedError) throw this.addedError;
-    return { address, label, comment: null, totalPlur: '0', readError: null, addedAt: '2026-12-09T10:00:00.000Z' };
+    return { address, label, comment, totalPlur: '0', readError: null, addedAt: '2026-12-09T10:00:00.000Z' };
+  }
+
+  /** The label a comment change answers its item with. */
+  commentedLabel = 'Partner';
+
+  async setBatchComment(batchId: string, comment: string | null, requestedBy: string): Promise<FundingAddedBatch> {
+    this.addedCalls.push(`comment batch ${batchId}${commentNote(comment)} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return this.addedBatchOf(batchId, this.commentedLabel, comment);
+  }
+
+  async setChequebookComment(
+    address: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebook> {
+    this.addedCalls.push(`comment chequebook ${address}${commentNote(comment)} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return {
+      address,
+      label: this.commentedLabel,
+      comment,
+      totalPlur: '0',
+      readError: null,
+      addedAt: '2026-12-09T10:00:00.000Z',
+    };
   }
 
   async removeChequebook(address: string, requestedBy: string): Promise<void> {
@@ -995,4 +1038,9 @@ export class InMemoryFundingChequebookStore implements FundingChequebookStore {
     if (!row) throw new Error(`no such row: ${requestId}`);
     this.rows.set(requestId, { ...row, state, ...over });
   }
+}
+
+/** A comment as a fake call names it: none, or the comment in quotes. */
+function commentNote(comment: string | null): string {
+  return comment === null ? '' : ` "${comment}"`;
 }

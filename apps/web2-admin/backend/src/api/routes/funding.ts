@@ -28,10 +28,12 @@ import {
   type FundingChequebookOperationsBody,
   type FundingPinsBody,
   type FundingStampOperationsBody,
+  addedCommentOf,
   fundingAddedBatchParamSchema,
   fundingAddedBatchSchema,
   fundingAddedChequebookParamSchema,
   fundingAddedChequebookSchema,
+  fundingAddedCommentSchema,
   fundingAddedRemovalSchema,
   fundingBulkQuerySchema,
   fundingChequebookOperationsSchema,
@@ -65,6 +67,7 @@ export interface FundingRoutesDeps {
     | 'addBatch'
     | 'addChequebook'
     | 'removeAdded'
+    | 'setAddedComment'
   >;
   /** The password check a pin and a send ask for, the password change's own. */
   authService: Pick<AuthService, 'confirmPassword'>;
@@ -82,6 +85,8 @@ export interface FundingRoutesDeps {
  *   `DELETE /added-batches/:batchId` takes `FundingAddedRemovalRequest` and answers 204. `POST /added-chequebooks` and
  *   `DELETE /added-chequebooks/:address` likewise, for a chequebook. Each checks the acting user's own password first,
  *   as a send does. A batch or chequebook the manager refuses to add is answered 409 `funding_refused`.
+ *   `PATCH /added-batches/:batchId` and `PATCH /added-chequebooks/:address` take `FundingAddedCommentRequest` and answer
+ *   the item with 200. A comment asks for no password, and one not on the list is answered 409 `funding_refused`.
  * - `GET /transfers?bulkId=` answers `FundingBulkAnswer`, refreshed from the manager.
  * - `POST /stamp-operations` takes `FundingStampOperationsRequest` and answers `FundingStampOperationsAnswer` with 202.
  * - `GET /stamp-operations?bulkId=` answers `FundingStampBulkAnswer`, refreshed from the manager.
@@ -177,9 +182,14 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
     '/added-batches',
     validateBody(fundingAddedBatchSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const body = req.body as { password: string; batchId: string; label: string };
+      const body = req.body as { password: string; batchId: string; label: string; comment?: string | null };
       await authService.confirmPassword(signedInSession(req), body.password, 'funding added batch', clientIpOf(req));
-      const added = await fundingService.addBatch(actorOf(req), body.batchId, body.label.trim());
+      const added = await fundingService.addBatch(
+        actorOf(req),
+        body.batchId,
+        body.label.trim(),
+        addedCommentOf(body.comment),
+      );
       res.status(201).json(added);
     }),
   );
@@ -196,18 +206,39 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
     }),
   );
 
+  router.patch(
+    '/added-batches/:batchId',
+    validateParams(fundingAddedBatchParamSchema),
+    validateBody(fundingAddedCommentSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { comment } = req.body as { comment: string | null };
+      const added = await fundingService.setAddedComment(
+        actorOf(req),
+        'batch',
+        String(req.params.batchId),
+        addedCommentOf(comment),
+      );
+      res.json(added);
+    }),
+  );
+
   router.post(
     '/added-chequebooks',
     validateBody(fundingAddedChequebookSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const body = req.body as { password: string; address: string; label: string };
+      const body = req.body as { password: string; address: string; label: string; comment?: string | null };
       await authService.confirmPassword(
         signedInSession(req),
         body.password,
         'funding added chequebook',
         clientIpOf(req),
       );
-      const added = await fundingService.addChequebook(actorOf(req), body.address, body.label.trim());
+      const added = await fundingService.addChequebook(
+        actorOf(req),
+        body.address,
+        body.label.trim(),
+        addedCommentOf(body.comment),
+      );
       res.status(201).json(added);
     }),
   );
@@ -221,6 +252,22 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
       await authService.confirmPassword(signedInSession(req), password, 'funding added removal', clientIpOf(req));
       await fundingService.removeAdded(actorOf(req), 'chequebook', String(req.params.address));
       res.status(204).end();
+    }),
+  );
+
+  router.patch(
+    '/added-chequebooks/:address',
+    validateParams(fundingAddedChequebookParamSchema),
+    validateBody(fundingAddedCommentSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { comment } = req.body as { comment: string | null };
+      const added = await fundingService.setAddedComment(
+        actorOf(req),
+        'chequebook',
+        String(req.params.address),
+        addedCommentOf(comment),
+      );
+      res.json(added);
     }),
   );
 

@@ -298,6 +298,7 @@ const PURCHASES: HistoryPart = {
 const AUDIT_ENTRIES: readonly { action: string; kind: FundingHistoryKind; resultSql?: string }[] = [
   { action: 'funding.added.add', kind: 'added_add' },
   { action: 'funding.added.remove', kind: 'added_remove' },
+  { action: 'funding.added.comment', kind: 'added_comment' },
   { action: 'funding.auto_topup.settings', kind: 'auto_topup_settings' },
   { action: 'funding.auto_topup.mark', kind: 'auto_topup_mark' },
   { action: 'funding.auto_topup.unmark', kind: 'auto_topup_unmark' },
@@ -328,7 +329,7 @@ const MARKED_STAMPS_SQL = `(SELECT string_agg(${joinedSql(hexSql("stamp ->> 'bat
 const UNMARKED_STAMPS_SQL = `(SELECT string_agg(${hexSql('batch_id')}, chr(10))
        FROM jsonb_array_elements_text(${detailsArraySql('batchIds')}) AS batch_id)`;
 
-/** What an add or a removal names in its `details`: the label and the batch id or chequebook address. */
+/** What an add, a removal or a comment names in its `details`: the label and the batch id or chequebook address. */
 const ADDED_TARGET_SQL = `CASE WHEN action LIKE 'funding.added.%'
        THEN ${joinedSql("details ->> 'label'", "details ->> 'id'")} END`;
 
@@ -440,6 +441,18 @@ function auditLine(row: Row): FundingHistoryLine {
         detail: { added, id },
       } as const;
       return row.kind === 'added_add' ? { ...target, kind: 'added_add' } : { ...target, kind: 'added_remove' };
+    }
+    case 'added_comment': {
+      const added = details.kind === 'chequebook' ? 'chequebook' : 'batch';
+      const id = prefixed(String(details.id));
+      const label = textOrNull(details.label);
+      return {
+        ...common,
+        kind: 'added_comment',
+        node: { id: `added:${id}`, label: label ?? id },
+        stamp: added === 'batch' ? { batchId: id, label } : null,
+        detail: { added, id, comment: textOrNull(details.comment) },
+      };
     }
     case 'auto_topup_settings': {
       const before = row.before_settings === null ? AUTO_TOPUP_DEFAULTS : settingsOf(row.before_settings);
