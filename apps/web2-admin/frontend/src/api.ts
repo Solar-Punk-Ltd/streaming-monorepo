@@ -89,6 +89,9 @@ import {
   fundingBulkPath,
   fundingChequebookBulkPath,
   fundingStampBulkPath,
+  type FundingAddedBatchRequest,
+  type FundingAddedChequebookRequest,
+  type FundingAddedCommentRequest,
   type FundingBulkAnswer,
   type FundingChequebookBulkAnswer,
   type FundingChequebookItem,
@@ -521,21 +524,36 @@ async function sendWithPassword<T>(
 }
 
 /** Adds a batch the brand wallet tops up by contract; the manager checks it on the chain first. */
-export function addFundingBatch(password: string, batchId: string, label: string): Promise<unknown> {
-  return sendWithPassword(
-    FUNDING_ADDED_BATCHES_ADMIN_PATH,
-    { password, batchId, label },
-    'The batch could not be added.',
-  );
+export function addFundingBatch(
+  password: string,
+  batchId: string,
+  label: string,
+  comment: string | null,
+): Promise<unknown> {
+  const body: FundingAddedBatchRequest = { password, batchId, label, comment };
+  return sendWithPassword(FUNDING_ADDED_BATCHES_ADMIN_PATH, body, 'The batch could not be added.');
 }
 
 /** Adds a chequebook the brand wallet deposits into by contract; the manager checks it on the chain first. */
-export function addFundingChequebook(password: string, address: string, label: string): Promise<unknown> {
-  return sendWithPassword(
-    FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH,
-    { password, address, label },
-    'The chequebook could not be added.',
-  );
+export function addFundingChequebook(
+  password: string,
+  address: string,
+  label: string,
+  comment: string | null,
+): Promise<unknown> {
+  const body: FundingAddedChequebookRequest = { password, address, label, comment };
+  return sendWithPassword(FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, body, 'The chequebook could not be added.');
+}
+
+/** Sets the comment of an added batch or chequebook, or clears it with null. It asks for no password. */
+export function setFundingAddedComment(
+  kind: 'batch' | 'chequebook',
+  id: string,
+  comment: string | null,
+): Promise<unknown> {
+  const path = kind === 'batch' ? fundingAddedBatchAdminPath(id) : fundingAddedChequebookAdminPath(id);
+  const body: FundingAddedCommentRequest = { comment };
+  return sendJson('PATCH', path, body, { fallback: 'The comment could not be saved.' });
 }
 
 /** Takes an added batch or chequebook off the list. Nothing changes on the chain. */

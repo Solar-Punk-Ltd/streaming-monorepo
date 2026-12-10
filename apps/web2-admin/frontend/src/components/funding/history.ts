@@ -54,7 +54,8 @@ export function historyTarget(line: FundingHistoryLine): HistoryTarget {
   const chequebook =
     line.kind === 'contract_deposit'
       ? line.detail.toAddress
-      : (line.kind === 'added_add' || line.kind === 'added_remove') && line.detail.added === 'chequebook'
+      : (line.kind === 'added_add' || line.kind === 'added_remove' || line.kind === 'added_comment') &&
+          line.detail.added === 'chequebook'
         ? line.detail.id
         : null;
   return {

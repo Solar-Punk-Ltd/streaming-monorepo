@@ -701,4 +701,36 @@ describe("the history's lines of the brand wallet's contract calls and of added 
     assert.deepEqual(await ids({ target: 'gateway' }), [deposit]);
     assert.deepEqual((await ids({ user: 'auto top-up' })).sort(), [approve, topup].sort());
   });
+  it('answers a comment change as its line in the added group, with the comment as set or cleared, found by label', async () => {
+    const CHEQUEBOOK = `0x${hex('33', 20)}`;
+    const set = await audit(
+      'funding.added.comment',
+      { kind: 'batch', id: BATCH, label: 'Partner batch', comment: 'Paid by the events team' },
+      at(1),
+    );
+    const cleared = await audit(
+      'funding.added.comment',
+      { kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner chequebook', comment: null },
+      at(2),
+    );
+
+    const all = await lines();
+    const setLine = only<'added_comment'>(all, set);
+    assert.equal(setLine.kind, 'added_comment');
+    assert.equal(setLine.result, 'done');
+    assert.deepEqual(setLine.actor, { kind: 'user', name: 'ada' });
+    assert.deepEqual(setLine.node, { id: `added:${BATCH}`, label: 'Partner batch' });
+    assert.deepEqual(setLine.stamp, { batchId: BATCH, label: 'Partner batch' });
+    assert.deepEqual(setLine.detail, { added: 'batch', id: BATCH, comment: 'Paid by the events team' });
+    const clearedLine = only<'added_comment'>(all, cleared);
+    assert.deepEqual(clearedLine.node, { id: `added:${CHEQUEBOOK}`, label: 'Partner chequebook' });
+    assert.equal(clearedLine.stamp, null);
+    assert.deepEqual(clearedLine.detail, { added: 'chequebook', id: CHEQUEBOOK, comment: null });
+
+    const ids = async (over: Partial<FundingHistorySourceQuery>) => (await lines(over)).map((line) => line.id);
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['added']) }), [cleared, set]);
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['topup']) }), []);
+    assert.deepEqual(await ids({ target: 'partner batch' }), [set]);
+    assert.deepEqual(await ids({ target: CHEQUEBOOK }), [cleared]);
+  });
 });

@@ -91,9 +91,6 @@ type Inventory = Pick<FundingView, 'stages' | 'catalogue'> & {
 /** Said in an added batch's row on a dilution: the brand wallet tops it up by contract, and dilutes nothing. */
 export const ADDED_TOP_UP_ONLY_TEXT = 'An added batch is topped up only.';
 
-/** Under an added batch, in place of a node's card: who pays for it. */
-export const ADDED_PAYER_TEXT = 'The brand wallet pays for it by contract.';
-
 /** The title of the group of added batches, under the stages' batches. */
 export const ADDED_GROUP_TITLE = 'Added batches';
 

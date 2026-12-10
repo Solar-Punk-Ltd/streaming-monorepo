@@ -1,7 +1,7 @@
 /**
  * The batches and chequebooks added by hand, which the brand wallet tops up or deposits into by contract: their groups
- * on the Stamps and Chequebooks tabs, what can be ticked and what it costs whom, and adding and removing one behind the
- * password.
+ * on the Stamps and Chequebooks tabs, what can be ticked and what it costs whom, adding and removing one behind the
+ * password, and its comment, which asks for none.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -14,7 +14,7 @@ import {
   type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { addedIdProblem, addedLabelProblem } from '../components/funding/AddedItems';
+import { addedCommentProblem, addedIdProblem, addedLabelProblem } from '../components/funding/AddedItems';
 import {
   byContract,
   checkChequebooks,
@@ -24,7 +24,6 @@ import {
   whyNotMovable,
 } from '../components/funding/chequebooks';
 import {
-  ADDED_PAYER_TEXT,
   ADDED_TOP_UP_ONLY_TEXT,
   batchGroups,
   checkStamps,
@@ -103,6 +102,16 @@ describe('the added and gateway chequebooks, as the Chequebooks tab reckons them
     expect(added?.rows.map(whyNotMovable)).toEqual([null]);
   });
 
+  it('keeps the comment of each added one that has one, by its node id', () => {
+    const view = makeChequebookView({
+      addedChequebooks: [
+        makeAddedChequebook({ comment: 'Viewer node' }),
+        makeAddedChequebook({ address: '0x2222222222222222222222222222222222222222', label: 'Other' }),
+      ],
+    });
+    expect([...(chequebookGroups(view).at(-1)?.comments ?? [])]).toEqual([[ADDED_CHEQUEBOOK_NODE, 'Viewer node']]);
+  });
+
   it("deposits into one against its total, and into a gateway's, with no node's wallet counted", () => {
     const check = checkChequebooks(chequebookView(), {
       target: '2',
@@ -140,10 +149,13 @@ describe('what an added item is typed as', () => {
     expect(addedIdProblem('batch', '')).toBeNull();
     expect(addedLabelProblem('Partner')).toBeNull();
     expect(addedLabelProblem('x'.repeat(1000))).toMatch(/characters at most/);
+    expect(addedCommentProblem('')).toBeNull();
+    expect(addedCommentProblem(` ${'x'.repeat(120)} `)).toBeNull();
+    expect(addedCommentProblem('x'.repeat(121))).toBe('A comment is 120 characters at most.');
   });
 });
 
-/** The funding view, and the add and remove routes, which record what they were sent. */
+/** The funding view, and the add, remove and comment routes, which record what they were sent. */
 function serve(view: () => FundingView, sent: { method: string; path: string; body: unknown }[]) {
   const record =
     (method: string, path: string, status: number): Route['respond'] =>
@@ -173,6 +185,16 @@ function serve(view: () => FundingView, sent: { method: string; path: string; bo
       path: fundingAddedChequebookAdminPath(ADDED_CHEQUEBOOK_ADDRESS),
       respond: record('DELETE', fundingAddedChequebookAdminPath(ADDED_CHEQUEBOOK_ADDRESS), 204),
     },
+    {
+      method: 'PATCH',
+      path: fundingAddedBatchAdminPath(ADDED_BATCH_ID),
+      respond: record('PATCH', fundingAddedBatchAdminPath(ADDED_BATCH_ID), 200),
+    },
+    {
+      method: 'PATCH',
+      path: fundingAddedChequebookAdminPath(ADDED_CHEQUEBOOK_ADDRESS),
+      respond: record('PATCH', fundingAddedChequebookAdminPath(ADDED_CHEQUEBOOK_ADDRESS), 200),
+    },
   ]);
 }
 
@@ -186,20 +208,21 @@ const typePassword = (dialog: ReturnType<typeof within>) =>
   fireEvent.change(dialog.getByLabelText('Your password'), { target: { value: 'secret' } });
 
 describe('the Stamps tab: added batches', () => {
-  it('lists an added batch with its label and who pays for it, and adds one behind the password', async () => {
+  it('lists an added batch with its label and no line under it while it has no comment, and adds one behind the password', async () => {
     const sent: { method: string; path: string; body: unknown }[] = [];
     serve(stampView, sent);
     await openTab('Stamps');
 
     const table = within(screen.getByRole('table', { name: 'Added batches' }));
     expect(table.getByText('Partner batch')).toBeInTheDocument();
-    expect(table.getByText(ADDED_PAYER_TEXT)).toBeInTheDocument();
+    expect(table.queryByText(/pays for it by contract/)).not.toBeInTheDocument();
     expect(table.getByRole('checkbox', { name: 'Top up the added batch Partner batch' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add batch' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Add a batch' }));
     fireEvent.change(dialog.getByLabelText('Batch id'), { target: { value: `0x${'be'.repeat(32)}` } });
     fireEvent.change(dialog.getByLabelText('Label'), { target: { value: ' Event batch ' } });
+    fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: '  Paid by the events team ' } });
     typePassword(dialog);
     fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
 
@@ -207,9 +230,52 @@ describe('the Stamps tab: added batches', () => {
     expect(sent[0]).toEqual({
       method: 'POST',
       path: FUNDING_ADDED_BATCHES_ADMIN_PATH,
-      body: { password: 'secret', batchId: `0x${'be'.repeat(32)}`, label: 'Event batch' },
+      body: {
+        password: 'secret',
+        batchId: `0x${'be'.repeat(32)}`,
+        label: 'Event batch',
+        comment: 'Paid by the events team',
+      },
     });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a batch' })).not.toBeInTheDocument());
+  });
+
+  it('shows the comment under the label, and sets, changes and clears it with the pencil, asking no password', async () => {
+    const sent: { method: string; path: string; body: unknown }[] = [];
+    serve(() => makeStampView({ addedBatches: [makeAddedBatch({ comment: 'Gateway batch' })] }), sent);
+    await openTab('Stamps');
+
+    const table = within(screen.getByRole('table', { name: 'Added batches' }));
+    expect(table.getByText('Gateway batch')).toBeInTheDocument();
+    // The pencil stands beside the trash button of each added batch, and of nothing else.
+    expect(screen.getAllByRole('button', { name: /^Comment on / })).toHaveLength(1);
+
+    fireEvent.click(table.getByRole('button', { name: 'Comment on the added batch Partner batch' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Comment on Partner batch' }));
+    expect(dialog.queryByLabelText('Your password')).not.toBeInTheDocument();
+    expect(dialog.getByLabelText('Comment')).toHaveValue('Gateway batch');
+    fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: 'x'.repeat(121) } });
+    expect(dialog.getByText('A comment is 120 characters at most.')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: ' Second gateway ' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'PATCH',
+      path: fundingAddedBatchAdminPath(ADDED_BATCH_ID),
+      body: { comment: 'Second gateway' },
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Comment on Partner batch' })).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(table.getByRole('button', { name: 'Comment on the added batch Partner batch' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'Comment on Partner batch' }));
+    fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: '   ' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]?.body).toEqual({ comment: null });
   });
 
   it('removes an added batch behind the password', async () => {
@@ -240,7 +306,8 @@ describe('the Chequebooks tab: added chequebooks', () => {
 
     const table = within(screen.getByRole('table', { name: 'Chequebooks of Added chequebooks' }));
     const row = within(table.getByText('Partner chequebook').closest('tr') as HTMLElement);
-    expect(row.getByText(CONTRACT_PAYER_TEXT)).toBeInTheDocument();
+    expect(row.getByText(ADDED_CHEQUEBOOK_ADDRESS)).toBeInTheDocument();
+    expect(row.queryByText(CONTRACT_PAYER_TEXT)).not.toBeInTheDocument();
     expect(row.getByText('Total')).toBeInTheDocument();
     expect(row.queryByText('Available')).not.toBeInTheDocument();
     expect(row.getByText('Brand wallet')).toBeInTheDocument();
@@ -261,7 +328,40 @@ describe('the Chequebooks tab: added chequebooks', () => {
     expect(sent[0]).toEqual({
       method: 'POST',
       path: FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH,
-      body: { password: 'secret', address: '0x2222222222222222222222222222222222222222', label: 'Event chequebook' },
+      body: {
+        password: 'secret',
+        address: '0x2222222222222222222222222222222222222222',
+        label: 'Event chequebook',
+        comment: null,
+      },
+    });
+  });
+
+  it('shows the comment in place of the sentence on who pays, and changes it with the pencil, asking no password', async () => {
+    const sent: { method: string; path: string; body: unknown }[] = [];
+    serve(() => makeChequebookView({ addedChequebooks: [makeAddedChequebook({ comment: 'Viewer node' })] }), sent);
+    await openTab('Chequebooks');
+
+    const table = within(screen.getByRole('table', { name: 'Chequebooks of Added chequebooks' }));
+    const row = within(table.getByText('Partner chequebook').closest('tr') as HTMLElement);
+    expect(row.getByText('Viewer node')).toBeInTheDocument();
+    expect(row.queryByText(CONTRACT_PAYER_TEXT)).not.toBeInTheDocument();
+    expect(row.getByText('Brand wallet')).toBeInTheDocument();
+    // A gateway's chequebook keeps the sentence, and has no pencil.
+    expect(screen.getByText(CONTRACT_PAYER_TEXT)).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Comment on / })).toHaveLength(1);
+
+    fireEvent.click(row.getByRole('button', { name: 'Comment on the added chequebook Partner chequebook' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Comment on Partner chequebook' }));
+    expect(dialog.getByLabelText('Comment')).toHaveValue('Viewer node');
+    fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: 'Second viewer' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'PATCH',
+      path: fundingAddedChequebookAdminPath(ADDED_CHEQUEBOOK_ADDRESS),
+      body: { comment: 'Second viewer' },
     });
   });
 

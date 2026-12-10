@@ -1789,19 +1789,24 @@ and reads each item from the chain; `FundingView` carries them as `addedBatches`
 `addedChequebooks`, as the manager's inventory answers them. In the admin an added item is named by
 the node id `added:` and its batch id or address.
 
-| Method | Path                                      | Answer                                                                                                |
-| ------ | ----------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| POST   | `/api/funding/added-batches`              | Takes `{ password, batchId, label }`, the label 1 to 64 characters. `201` and the `FundingAddedBatch` |
-| DELETE | `/api/funding/added-batches/:batchId`     | Takes `{ password }`. `204`                                                                           |
-| POST   | `/api/funding/added-chequebooks`          | Takes `{ password, address, label }`. `201` and the `FundingAddedChequebook`                          |
-| DELETE | `/api/funding/added-chequebooks/:address` | Takes `{ password }`. `204`                                                                           |
+| Method | Path                                      | Answer                                                                                                                                                                                      |
+| ------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/funding/added-batches`              | Takes `{ password, batchId, label, comment? }`, the label 1 to 64 characters and the comment at most 120, each trimmed; an empty or null comment is none. `201` and the `FundingAddedBatch` |
+| DELETE | `/api/funding/added-batches/:batchId`     | Takes `{ password }`. `204`                                                                                                                                                                 |
+| PATCH  | `/api/funding/added-batches/:batchId`     | Takes `{ comment }`: the comment, or null or empty to clear it. No password. `200` and the `FundingAddedBatch`                                                                              |
+| POST   | `/api/funding/added-chequebooks`          | Takes `{ password, address, label, comment? }`. `201` and the `FundingAddedChequebook`                                                                                                      |
+| DELETE | `/api/funding/added-chequebooks/:address` | Takes `{ password }`. `204`                                                                                                                                                                 |
+| PATCH  | `/api/funding/added-chequebooks/:address` | Takes `{ comment }`. No password. `200` and the `FundingAddedChequebook`                                                                                                                    |
 
-- Each checks the acting user's own password first, as a send does: `401 invalid_credentials` when
-  it is wrong, `429 too_many_attempts` once locked out. The manager's refusal is
-  `409 funding_refused` with its sentence, and a manager that cannot be reached
-  `502 manager_unavailable`. Nothing changes on the chain.
+- An addition and a removal check the acting user's own password first, as a send does:
+  `401 invalid_credentials` when it is wrong, `429 too_many_attempts` once locked out. A comment
+  change asks for none, behind the same session and same-site checks. The manager's refusal, of
+  an item not on the list among others, is `409 funding_refused` with its sentence, and a manager
+  that cannot be reached `502 manager_unavailable`. Nothing changes on the chain.
 - Each addition and removal gets an audit entry, `funding.added.add` or `funding.added.remove`,
-  with the kind, the id and the label, and shows in Funding History.
+  with the kind, the id and the label, and each comment change `funding.added.comment` with the
+  comment as set, null when it was cleared. Each shows in Funding History.
+- A manager that answers an item without a comment is read as one with none.
 - `POST /api/funding/stamp-operations` and `POST /api/funding/chequebook-operations` refuse an added
   item or a gateway's chequebook with `400 validation_error`: the brand wallet pays for them, and
   they are asked for through a funding run's operation, which takes the password.

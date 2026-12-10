@@ -2,7 +2,13 @@ import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } fr
 import { Alert, Box, Button, InputAdornment, Paper, Stack, TextField, Typography } from '@mui/material';
 import { XBZZ_DECIMALS, type FundingChequebookItem, type FundingView } from '@streaming-monorepo/web2-admin-common';
 
-import { AddAddedButton, RemoveAddedDialog, type AddedRemoval } from './AddedItems';
+import {
+  AddAddedButton,
+  AddedCommentDialog,
+  RemoveAddedDialog,
+  type AddedCommentEdit,
+  type AddedRemoval,
+} from './AddedItems';
 import { acceptsAmountTyping, formatShort, formatUnits } from './amounts';
 import { fundingOnly } from './balance';
 import { followBulk, type FollowedBulk } from './BulkProgress';
@@ -203,6 +209,8 @@ export function ChequebooksTab({
   const groups = useMemo(() => (view ? chequebookGroups(view) : []), [view]);
   // The added chequebook whose removal from the list is asked for.
   const [removingAdded, setRemovingAdded] = useState<AddedRemoval | null>(null);
+  // The added chequebook whose comment is being set.
+  const [commentingAdded, setCommentingAdded] = useState<AddedCommentEdit | null>(null);
   const movable = useMemo(() => [...new Set(groups.flatMap((group) => movableChequebooks(group)))], [groups]);
   const check = useMemo(() => (view ? checkChequebooks(view, selection) : null), [view, selection]);
 
@@ -285,6 +293,13 @@ export function ChequebooksTab({
                         id: node.chequebook?.address ?? '',
                         label: node.label,
                       }),
+                    onCommentAdded: (node) =>
+                      setCommentingAdded({
+                        kind: 'chequebook',
+                        id: node.chequebook?.address ?? '',
+                        label: node.label,
+                        comment: group.comments?.get(node.nodeId) ?? null,
+                      }),
                   }
                 : {})}
             />
@@ -306,6 +321,16 @@ export function ChequebooksTab({
           onClose={() => setRemovingAdded(null)}
           onRemoved={() => {
             setRemovingAdded(null);
+            load();
+          }}
+        />
+      ) : null}
+      {commentingAdded ? (
+        <AddedCommentDialog
+          edit={commentingAdded}
+          onClose={() => setCommentingAdded(null)}
+          onSaved={() => {
+            setCommentingAdded(null);
             load();
           }}
         />

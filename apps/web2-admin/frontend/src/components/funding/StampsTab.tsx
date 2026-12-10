@@ -10,7 +10,13 @@ import {
 } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
-import { AddAddedButton, RemoveAddedDialog, type AddedRemoval } from './AddedItems';
+import {
+  AddAddedButton,
+  AddedCommentDialog,
+  RemoveAddedDialog,
+  type AddedCommentEdit,
+  type AddedRemoval,
+} from './AddedItems';
 import { formatShort, formatUnits } from './amounts';
 import {
   ArchiveStampsFooter,
@@ -388,6 +394,7 @@ export function StampsTab({
   const marks = useAutoTopUpMarks(inventory, ticked, view?.postage ?? null, read.now);
   // The added batch whose removal from the list is asked for.
   const [removingAdded, setRemovingAdded] = useState<AddedRemoval | null>(null);
+  const [commentingAdded, setCommentingAdded] = useState<AddedCommentEdit | null>(null);
 
   const onSettled = useCallback(() => {
     setFollowed((current) => current && { ...current, settled: true });
@@ -511,6 +518,13 @@ export function StampsTab({
                       footer: <AddAddedButton kind="batch" onAdded={load} />,
                       onRemoveAdded: (added) =>
                         setRemovingAdded({ kind: 'batch', id: added.batchId, label: added.label }),
+                      onCommentAdded: (added) =>
+                        setCommentingAdded({
+                          kind: 'batch',
+                          id: added.batchId,
+                          label: added.label,
+                          comment: added.comment,
+                        }),
                     }
                   : { buy: buyNew.controls })}
               auto={marks.controls}
@@ -544,6 +558,16 @@ export function StampsTab({
           onClose={() => setRemovingAdded(null)}
           onRemoved={() => {
             setRemovingAdded(null);
+            load();
+          }}
+        />
+      ) : null}
+      {commentingAdded ? (
+        <AddedCommentDialog
+          edit={commentingAdded}
+          onClose={() => setCommentingAdded(null)}
+          onSaved={() => {
+            setCommentingAdded(null);
             load();
           }}
         />

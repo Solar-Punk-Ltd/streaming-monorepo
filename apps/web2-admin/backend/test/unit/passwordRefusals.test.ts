@@ -72,6 +72,7 @@ const fundingService: FundingRoutesDeps['fundingService'] = {
   addBatch: notReached,
   addChequebook: notReached,
   removeAdded: notReached,
+  setAddedComment: notReached,
 };
 
 const autoTopUp: AutoTopUpRoutesDeps['autoTopUp'] = {

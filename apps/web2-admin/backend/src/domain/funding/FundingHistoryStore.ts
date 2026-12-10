@@ -69,6 +69,7 @@ export interface FundingHistorySource {
  * | `chequebook_deposit`, `chequebook_withdraw` | `funding_chequebook_operations`, by its `direction`                |
  * | `stamp_buy`                                 | `batch_purchases` and `archive_stamp_purchases`                    |
  * | `added_add`, `added_remove`                 | `audit_log`, `funding.added.add` and `.remove`                     |
+ * | `added_comment`                             | `audit_log`, `funding.added.comment`                               |
  * | `auto_topup_settings`                       | `audit_log`, `funding.auto_topup.settings`                         |
  * | `auto_topup_mark`, `auto_topup_unmark`      | `audit_log`, `funding.auto_topup.mark` and `.unmark`               |
  * | `auto_topup_job`, `auto_topup_run`          | `audit_log`, `funding.auto_topup.job` and `.run`                   |

@@ -82,11 +82,13 @@ password, because each node pays from its own wallet and nothing more leaves the
   Swarm or on the chain, and adopting the batch again in the manager brings it back.
 - **Added batches** come last, in a group of their own: batches no node of the manager holds, such
   as a gateway's, that the brand wallet tops up itself by contract
-  ([Added batches and chequebooks](#added-batches-and-chequebooks)). Each row shows its label, the
-  batch id, depth and time left, and "Brand wallet" as its wallet; it shows no fill. An added batch
-  takes top-ups only, no dilution and no Buy new, and an expired one is not topped up. It can be
-  marked for auto top-up. **Add batch**, under the group, asks for the batch id, a label and the
-  password. The trash button on its row asks for the password and takes it off the list.
+  ([Added batches and chequebooks](#added-batches-and-chequebooks)). Each row shows its label, its
+  comment under the label when it has one, the batch id, depth and time left, and "Brand wallet" as
+  its wallet; it shows no fill. An added batch takes top-ups only, no dilution and no Buy new, and
+  an expired one is not topped up. It can be marked for auto top-up. **Add batch**, under the
+  group, asks for the batch id, a label, an optional comment and the password. The pencil on its
+  row sets, changes or clears the comment without the password. The trash button beside it asks
+  for the password and takes the batch off the list.
 
 ### Chequebooks tab
 
@@ -112,10 +114,12 @@ confirm step without the password.
   its node's reading.
 - **Added chequebooks** come last, in a group of their own: chequebooks of nodes the manager does
   not run ([Added batches and chequebooks](#added-batches-and-chequebooks)). Each shows its label,
-  its address and its total, read from the chain; its available balance is not known, so its
-  deposit is worked out against its total. It takes deposits only, paid by the brand wallet by
-  contract. **Add chequebook**, under the group, asks for the address, a label and the password.
-  The trash button on its card asks for the password and takes it off the list.
+  its address, its comment under them when it has one, and its total, read from the chain; its
+  available balance is not known, so its deposit is worked out against its total. It takes deposits
+  only, paid by the brand wallet by contract, and its Wallet column says "Brand wallet". **Add
+  chequebook**, under the group, asks for the address, a label, an optional comment and the
+  password. The pencil on its card sets, changes or clears the comment without the password. The
+  trash button beside it asks for the password and takes the chequebook off the list.
 - The manager carries each move out through its own chequebook path and journal, so a move from the
   admin shows in the manager's chequebook history too.
 
@@ -372,15 +376,21 @@ The Stamps and Chequebooks tabs take batches and chequebooks that no node of the
 the brand wallet can keep them funded. The manager keeps the list in its own database and reads
 each item from the chain at each inventory reading.
 
-- **Adding a batch** takes its id, a label and the password. The manager checks that the postage
-  contract holds it, that it has not expired, that it is none of the manager's own and that it is
-  not on the list already.
-- **Adding a chequebook** takes its address, a label and the password. The manager checks that
+- **Adding a batch** takes its id, a label, an optional comment and the password. The manager
+  checks that the postage contract holds it, that it has not expired, that it is none of the
+  manager's own and that it is not on the list already.
+- **Adding a chequebook** takes its address, a label, an optional comment and the password. The
+  manager checks that
   Swarm's chequebook factory deployed it, that it is not the chequebook of a node it lists, gateways
   included, and that it is not on the list already. The factory is Bee's own for Gnosis Chain.
+- **The comment** is up to 120 characters, kept by the manager beside the label. It shows only in
+  the item's row, under the label: History lines and alerts name the item by its label. The pencil
+  beside the trash button sets, changes or clears it. A comment asks for no password, since it
+  changes nothing on the chain and pays nothing.
 - **Removing** one asks for the password and changes nothing on the chain. A marked added batch
   that is removed keeps its mark, which reads as gone on the Auto top-up tab until it is taken off.
-- Every addition, removal and contract call shows in the [History tab](#history-tab).
+- Every addition, removal, comment change and contract call shows in the
+  [History tab](#history-tab).
 
 ## Auto top-up
 
@@ -592,7 +602,7 @@ It does:
 - restart a waiting stage now, take a stopped follow-up up again, and release the catalogue's
   previous batch, each as a call under the purchase,
 - deposit into and withdraw from chequebooks,
-- add a batch or a chequebook to its list, and take one off,
+- add a batch or a chequebook to its list, set or clear its comment, and take one off,
 - relay the brand wallet's signed contract calls: the `approve` and the `topUp` of an added batch,
   and the xBZZ transfer into an added or a gateway's chequebook.
 

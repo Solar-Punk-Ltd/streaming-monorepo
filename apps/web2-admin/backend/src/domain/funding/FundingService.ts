@@ -193,7 +193,12 @@ export type FundingWallet = Pick<BrandWallet, 'address' | 'signTransaction'>;
 
 /** What the service uses of the client of the manager's funding API. */
 export type FundingManager = Pick<ManagerFundingClient, 'inventory' | 'account' | 'relay' | 'status'> &
-  Partial<Pick<ManagerFundingClient, 'addBatch' | 'removeBatch' | 'addChequebook' | 'removeChequebook'>>;
+  Partial<
+    Pick<
+      ManagerFundingClient,
+      'addBatch' | 'removeBatch' | 'addChequebook' | 'removeChequebook' | 'setBatchComment' | 'setChequebookComment'
+    >
+  >;
 
 /** What is added by hand: a batch, by its id, or a chequebook, by its address. */
 export type FundingAddedKind = 'batch' | 'chequebook';
@@ -496,21 +501,34 @@ export class FundingService {
    * refusal of the manager's is answered as `FundingRefusedError` with its sentence, and the manager out of reach as
    * `FundingManagerUnavailableError`. Audited as `funding.added.add`.
    */
-  async addBatch(actor: OperatorActor, batchId: string, label: string): Promise<FundingAddedBatch> {
+  async addBatch(
+    actor: OperatorActor,
+    batchId: string,
+    label: string,
+    comment: string | null = null,
+  ): Promise<FundingAddedBatch> {
     const manager = this.requireManager();
     if (!manager.addBatch) throw this.noAddedList();
-    const added = await this.onManager(() => manager.addBatch?.(batchId.toLowerCase(), label, actor.username), 'batch');
+    const added = await this.onManager(
+      () => manager.addBatch?.(batchId.toLowerCase(), label, comment, actor.username),
+      'batch',
+    );
     if (!added) throw this.noAddedList();
     await this.auditAdded(actor, 'funding.added.add', 'batch', added.batchId, added.label);
     return added;
   }
 
   /** As {@link addBatch}, for a chequebook. */
-  async addChequebook(actor: OperatorActor, address: string, label: string): Promise<FundingAddedChequebook> {
+  async addChequebook(
+    actor: OperatorActor,
+    address: string,
+    label: string,
+    comment: string | null = null,
+  ): Promise<FundingAddedChequebook> {
     const manager = this.requireManager();
     if (!manager.addChequebook) throw this.noAddedList();
     const added = await this.onManager(
-      () => manager.addChequebook?.(address.toLowerCase(), label, actor.username),
+      () => manager.addChequebook?.(address.toLowerCase(), label, comment, actor.username),
       'chequebook',
     );
     if (!added) throw this.noAddedList();
@@ -535,6 +553,39 @@ export class FundingService {
     if (!remove) throw this.noAddedList();
     await this.onManager(() => remove.call(manager, wanted, actor.username), kind);
     await this.auditAdded(actor, 'funding.added.remove', kind, wanted, label ?? null);
+  }
+
+  /**
+   * `PATCH /api/funding/added-batches/:batchId` or `/added-chequebooks/:address`: sets the comment of an added item, or
+   * clears it with null. It asks for no password: nothing changes on the chain, and nothing is paid. Audited as
+   * `funding.added.comment`, with the item's label and the comment as it was set.
+   */
+  async setAddedComment(
+    actor: OperatorActor,
+    kind: FundingAddedKind,
+    id: string,
+    comment: string | null,
+  ): Promise<FundingAddedBatch | FundingAddedChequebook> {
+    const manager = this.requireManager();
+    const wanted = id.toLowerCase();
+    if (!(kind === 'batch' ? manager.setBatchComment : manager.setChequebookComment)) throw this.noAddedList();
+    const changed = await this.onManager<FundingAddedBatch | FundingAddedChequebook | undefined>(
+      () =>
+        kind === 'batch'
+          ? manager.setBatchComment?.(wanted, comment, actor.username)
+          : manager.setChequebookComment?.(wanted, comment, actor.username),
+      kind,
+    );
+    if (!changed) throw this.noAddedList();
+    logger.info(
+      `[Funding] ${describeActor(actor)} ${comment === null ? 'cleared the comment of' : 'set the comment of'} the ${kind} ${wanted} (${quoteForLog(changed.label)})`,
+    );
+    await recordAudit(this.audit, {
+      actor,
+      action: 'funding.added.comment',
+      details: { kind, id: wanted, label: changed.label, comment },
+    });
+    return changed;
   }
 
   private noAddedList(): FundingRefusedError {

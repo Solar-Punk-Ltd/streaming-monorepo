@@ -831,6 +831,23 @@ describe("the History tab: the brand wallet's contract calls and added items", (
       stamp: { batchId: ADDED_BATCH, label: 'Partner batch' },
       detail: { added: 'batch', id: ADDED_BATCH },
     },
+    {
+      ...base,
+      kind: 'added_comment',
+      id: 'audit:a3',
+      at: '2026-11-29T11:55:00.000Z',
+      node: { id: `added:${ADDED_BATCH}`, label: 'Partner batch' },
+      stamp: { batchId: ADDED_BATCH, label: 'Partner batch' },
+      detail: { added: 'batch', id: ADDED_BATCH, comment: 'Paid by the events team' },
+    },
+    {
+      ...base,
+      kind: 'added_comment',
+      id: 'audit:a4',
+      at: '2026-11-29T11:54:00.000Z',
+      node: { id: `added:${CHEQUEBOOK}`, label: 'Partner chequebook' },
+      detail: { added: 'chequebook', id: CHEQUEBOOK, comment: null },
+    },
   ];
 
   it('shows each call and each add or removal by its action, its target as the label and the id, and its user', async () => {
@@ -870,5 +887,31 @@ describe("the History tab: the brand wallet's contract calls and added items", (
     const removed = within(await screen.findByRole('dialog', { name: 'Taken off the list' }));
     expect(removed.getByText('Chequebook').nextSibling).toHaveTextContent(CHEQUEBOOK);
     expect(removed.getByText('On chain').nextSibling).toHaveTextContent('Nothing changed');
+  });
+
+  it('shows a comment change by its label and id, with the comment as set, or cleared, in its details', async () => {
+    serve(() => makeHistoryView(LINES));
+    await openLines();
+
+    expect(row('audit:a3').getByText('Comment changed')).toBeInTheDocument();
+    expect(row('audit:a3').getByText('Partner batch')).toBeInTheDocument();
+    expect(row('audit:a3').queryByText('Paid by the events team')).not.toBeInTheDocument();
+    expect(row('audit:a3').getByRole('button', { name: `Copy batch id ${shortHex(ADDED_BATCH)}` })).toBeInTheDocument();
+    expect(row('audit:a3').getByText('operator-a')).toBeInTheDocument();
+    expect(
+      row('audit:a4').getByRole('button', { name: `Copy chequebook address ${shortHex(CHEQUEBOOK)}` }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(opener('audit:a3', 'Comment changed'));
+    const set = within(await screen.findByRole('dialog', { name: 'Comment changed' }));
+    expect(set.getByText('Batch').nextSibling).toHaveTextContent(ADDED_BATCH);
+    expect(set.getByText('Comment').nextSibling).toHaveTextContent('Paid by the events team');
+    expect(set.getByText('On chain').nextSibling).toHaveTextContent('Nothing changed');
+    fireEvent.click(set.getByRole('button', { name: 'close the dialog' }));
+    await waitForPageHandedBack();
+
+    fireEvent.click(opener('audit:a4', 'Comment changed'));
+    const cleared = within(await screen.findByRole('dialog', { name: 'Comment changed' }));
+    expect(cleared.getByText('Comment').nextSibling).toHaveTextContent('Cleared');
   });
 });

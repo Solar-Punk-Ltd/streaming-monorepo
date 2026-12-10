@@ -1,18 +1,22 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import AddIcon from '@mui/icons-material/Add';
-import { Button, Stack, TextField, Typography } from '@mui/material';
-import { FUNDING_ADDED_LABEL_MAX_LENGTH } from '@streaming-monorepo/web2-admin-common';
+import { Alert, Button, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import {
+  FUNDING_ADDED_COMMENT_MAX_LENGTH,
+  FUNDING_ADDED_LABEL_MAX_LENGTH,
+} from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
 import { errorMessage } from '../../errors';
 import { ApiError } from '../../http';
+import { ModalDialog } from '../ModalDialog';
 import { PasswordDialog } from './PasswordDialog';
 
 /**
- * Adding a batch or a chequebook by hand, which the brand wallet then tops up or deposits into by contract, and taking
- * one off the list. Both ask for the acting user's password. The manager checks an added item on the chain before it
- * lists it, and a removal changes nothing on the chain. `docs/architecture/funding.md`, "Added batches and
- * chequebooks".
+ * Adding a batch or a chequebook by hand, which the brand wallet then tops up or deposits into by contract, taking one
+ * off the list, and its comment. Adding and removing ask for the acting user's password; a comment asks for none. The
+ * manager checks an added item on the chain before it lists it, and a removal or a comment changes nothing on the
+ * chain. `docs/architecture/funding.md`, "Added batches and chequebooks".
  */
 
 export type AddedKind = 'batch' | 'chequebook';
@@ -35,6 +39,21 @@ export function addedLabelProblem(typed: string): string | null {
     ? `A label is ${FUNDING_ADDED_LABEL_MAX_LENGTH} characters at most.`
     : null;
 }
+
+/** Why the typed comment cannot be used, or null. */
+export function addedCommentProblem(typed: string): string | null {
+  return typed.trim().length > FUNDING_ADDED_COMMENT_MAX_LENGTH
+    ? `A comment is ${FUNDING_ADDED_COMMENT_MAX_LENGTH} characters at most.`
+    : null;
+}
+
+/** A typed comment as it is saved: trimmed, and null for none. */
+function commentOf(typed: string): string | null {
+  return typed.trim() === '' ? null : typed.trim();
+}
+
+/** What the comment field says under it while the comment fits. */
+const COMMENT_HELP = 'Optional. Shown in the row, under the label.';
 
 /** What the dialog says of what it adds: the brand wallet pays, and how. */
 export const ADDED_INTRO: Readonly<Record<AddedKind, string>> = {
@@ -71,21 +90,27 @@ export function AddAddedButton({ kind, onAdded }: { kind: AddedKind; onAdded: ()
 function AddAddedDialog({ kind, onClose, onAdded }: { kind: AddedKind; onClose: () => void; onAdded: () => void }) {
   const [id, setId] = useState('');
   const [label, setLabel] = useState('');
+  const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const idProblem = addedIdProblem(kind, id);
   const labelProblem = addedLabelProblem(label);
+  const commentProblem = addedCommentProblem(comment);
 
   const confirm = async (password: string): Promise<'wrong-password' | void> => {
     if (id.trim() === '' || label.trim() === '' || idProblem || labelProblem) {
       setError(kind === 'batch' ? 'Type the batch id and a label.' : 'Type the address and a label.');
       return undefined;
     }
+    if (commentProblem) {
+      setError(commentProblem);
+      return undefined;
+    }
     setBusy(true);
     setError(null);
     try {
-      if (kind === 'batch') await api.addFundingBatch(password, id.trim(), label.trim());
-      else await api.addFundingChequebook(password, id.trim(), label.trim());
+      if (kind === 'batch') await api.addFundingBatch(password, id.trim(), label.trim(), commentOf(comment));
+      else await api.addFundingChequebook(password, id.trim(), label.trim(), commentOf(comment));
       onAdded();
     } catch (e: unknown) {
       setError(errorMessage(e, `The ${kind} could not be added.`));
@@ -123,7 +148,88 @@ function AddAddedDialog({ kind, onClose, onAdded }: { kind: AddedKind; onClose: 
         helperText={labelProblem ?? ' '}
         fullWidth
       />
+      <TextField
+        label="Comment"
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        disabled={busy}
+        error={commentProblem !== null}
+        helperText={commentProblem ?? COMMENT_HELP}
+        fullWidth
+      />
     </PasswordDialog>
+  );
+}
+
+/** An added item whose comment is to be set, changed or cleared: its comment now, null when it has none. */
+export interface AddedCommentEdit {
+  kind: AddedKind;
+  id: string;
+  label: string;
+  comment: string | null;
+}
+
+/**
+ * Sets, changes or clears the comment of an added item, an empty field clearing it. It asks for no password: nothing
+ * changes on the chain, and nothing is paid. Open for as long as it is mounted.
+ */
+export function AddedCommentDialog({
+  edit,
+  onClose,
+  onSaved,
+}: {
+  edit: AddedCommentEdit;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [comment, setComment] = useState(edit.comment ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const problem = addedCommentProblem(comment);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || problem) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setFundingAddedComment(edit.kind, edit.id, commentOf(comment));
+      onSaved();
+    } catch (err: unknown) {
+      setError(errorMessage(err, 'The comment could not be saved.'));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
+      <form onSubmit={(e) => void submit(e)} noValidate>
+        <DialogTitle>{`Comment on ${edit.label}`}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2}>
+            <Typography variant="body2">
+              {`Shown in the ${edit.kind}'s row, under its label. Leave it empty to clear it.`}
+            </Typography>
+            {error ? <Alert severity="error">{error}</Alert> : null}
+            <TextField
+              label="Comment"
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              disabled={busy}
+              error={problem !== null}
+              helperText={problem ?? ' '}
+              autoFocus
+              fullWidth
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button type="submit" variant="contained" disabled={busy || problem !== null}>
+            Save
+          </Button>
+        </DialogActions>
+      </form>
+    </ModalDialog>
   );
 }
 

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import DeleteIcon from '@mui/icons-material/Delete';
+import EditIcon from '@mui/icons-material/Edit';
 import {
   Button,
   Checkbox,
@@ -40,7 +41,6 @@ import { BatchPurchaseLines } from './BatchPurchaseLines';
 import { NO_BATCH_SET, PURCHASE_TO_CHECK, PURCHASE_UNDER_WAY, purchaseOpen, type BuyOffer } from './batchPurchases';
 import { NodeCard } from './NodeTable';
 import {
-  ADDED_PAYER_TEXT,
   tickableBatches,
   whyNoTickBox,
   type BatchGroup,
@@ -371,15 +371,17 @@ function RemoveAction({ name, onRemove }: { name: string; onRemove: () => void }
 }
 
 /**
- * Under an added batch's id, in place of a node's card: its label, who pays for it, and the trash button that takes it
- * off the list, behind the password.
+ * Under an added batch's id, in place of a node's card: its label, its comment when it has one, and the pencil that
+ * sets the comment and the trash button that takes it off the list, behind the password.
  */
 function AddedLines({
   added,
   onRemove,
+  onComment,
 }: {
   added: FundingAddedBatch;
   onRemove: ((added: FundingAddedBatch) => void) | null;
+  onComment: ((added: FundingAddedBatch) => void) | null;
 }) {
   return (
     <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
@@ -387,17 +389,36 @@ function AddedLines({
         <Typography variant="body2" noWrap>
           {added.label}
         </Typography>
-        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-          {ADDED_PAYER_TEXT}
-        </Typography>
+        {added.comment ? (
+          <Typography variant="caption" sx={{ color: 'text.secondary', overflowWrap: 'anywhere' }}>
+            {added.comment}
+          </Typography>
+        ) : null}
       </Stack>
-      {onRemove ? (
-        <Tooltip title="Remove from the list">
-          <IconButton size="small" aria-label={`Remove the added batch ${added.label}`} onClick={() => onRemove(added)}>
-            <DeleteIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
-      ) : null}
+      <Stack direction="row" sx={{ flexShrink: 0 }}>
+        {onComment ? (
+          <Tooltip title="Comment">
+            <IconButton
+              size="small"
+              aria-label={`Comment on the added batch ${added.label}`}
+              onClick={() => onComment(added)}
+            >
+              <EditIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+        {onRemove ? (
+          <Tooltip title="Remove from the list">
+            <IconButton
+              size="small"
+              aria-label={`Remove the added batch ${added.label}`}
+              onClick={() => onRemove(added)}
+            >
+              <DeleteIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+      </Stack>
     </Stack>
   );
 }
@@ -512,6 +533,7 @@ function BatchRowView({
   auto,
   onRemove,
   onRemoveAdded,
+  onCommentAdded,
 }: {
   row: BatchRow;
   group: BatchGroup;
@@ -528,6 +550,8 @@ function BatchRowView({
   onRemove: ((stamp: ArchiveStamp) => void) | null;
   /** Asks for an added batch's removal from the list; null, no row offers it. */
   onRemoveAdded: ((added: FundingAddedBatch) => void) | null;
+  /** Asks to set an added batch's comment; null, no row offers it. */
+  onCommentAdded: ((added: FundingAddedBatch) => void) | null;
 }) {
   const { node, batch } = row;
   const why = whyNoTickBox(row, operation);
@@ -570,7 +594,7 @@ function BatchRowView({
                 warningDays={warningDays}
               />
             ) : row.added ? (
-              <AddedLines added={row.added} onRemove={onRemoveAdded} />
+              <AddedLines added={row.added} onRemove={onRemoveAdded} onComment={onCommentAdded} />
             ) : (
               <NodeCard node={node} group={group.nodes} />
             )}
@@ -659,9 +683,9 @@ function tableLabel(group: BatchGroup): string {
  * With `onRemove`, the row of an archive stamp that has run out has a trash button at the end of why it has no tick
  * box, which asks for the stamp's removal from the manager's list.
  *
- * The added batches' group lists each batch with its label and who pays for it, the brand wallet, in place of a node's
- * card, and no fill, which only the node that writes with it knows; with `onRemoveAdded`, each has a trash button that
- * asks for its removal from the list.
+ * The added batches' group lists each batch with its label and its comment, when it has one, in place of a node's card,
+ * and no fill, which only the node that writes with it knows; with `onRemoveAdded`, each has a trash button that asks
+ * for its removal from the list, and with `onCommentAdded` a pencil that sets its comment.
  */
 export function BatchTable({
   group,
@@ -676,6 +700,7 @@ export function BatchTable({
   auto = null,
   onRemove = null,
   onRemoveAdded = null,
+  onCommentAdded = null,
 }: {
   group: BatchGroup;
   operation: FundingStampOperationKind;
@@ -695,6 +720,8 @@ export function BatchTable({
   onRemove?: ((stamp: ArchiveStamp) => void) | null;
   /** Asks for an added batch's removal from the list; left out, no row offers it. */
   onRemoveAdded?: ((added: FundingAddedBatch) => void) | null;
+  /** Asks to set an added batch's comment; left out, no row offers it. */
+  onCommentAdded?: ((added: FundingAddedBatch) => void) | null;
 }) {
   const verb = operation === 'topup' ? 'Top up' : 'Dilute';
   return (
@@ -739,6 +766,7 @@ export function BatchTable({
                   auto={auto}
                   onRemove={onRemove}
                   onRemoveAdded={onRemoveAdded}
+                  onCommentAdded={onCommentAdded}
                 />
               ))}
               {group.missing.map((node) => (

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import DeleteIcon from '@mui/icons-material/Delete';
+import EditIcon from '@mui/icons-material/Edit';
 import {
   Checkbox,
   IconButton,
@@ -165,13 +166,20 @@ function WalletAfter({ ledger }: { ledger: ChequebookLedger | undefined }) {
   );
 }
 
-/** Under an added chequebook, in place of a node's card: its label, its address, who pays, and its trash button. */
+/**
+ * Under an added chequebook, in place of a node's card: its label, its address, its comment when it has one, and its
+ * pencil and trash buttons.
+ */
 function AddedCard({
   node,
+  comment,
   onRemove,
+  onComment,
 }: {
   node: AdminFundingNode;
+  comment: string | null;
   onRemove: ((node: AdminFundingNode) => void) | null;
+  onComment: ((node: AdminFundingNode) => void) | null;
 }) {
   return (
     <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
@@ -182,21 +190,36 @@ function AddedCard({
         <Typography variant="caption" noWrap sx={{ ...NUMBERS, color: 'text.secondary' }}>
           {node.chequebook?.address ?? ''}
         </Typography>
-        <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-          {CONTRACT_PAYER_TEXT}
-        </Typography>
+        {comment ? (
+          <Typography variant="caption" sx={{ color: 'text.secondary', overflowWrap: 'anywhere' }}>
+            {comment}
+          </Typography>
+        ) : null}
       </Stack>
-      {onRemove ? (
-        <Tooltip title="Remove from the list">
-          <IconButton
-            size="small"
-            aria-label={`Remove the added chequebook ${node.label}`}
-            onClick={() => onRemove(node)}
-          >
-            <DeleteIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
-      ) : null}
+      <Stack direction="row" sx={{ flexShrink: 0 }}>
+        {onComment ? (
+          <Tooltip title="Comment">
+            <IconButton
+              size="small"
+              aria-label={`Comment on the added chequebook ${node.label}`}
+              onClick={() => onComment(node)}
+            >
+              <EditIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+        {onRemove ? (
+          <Tooltip title="Remove from the list">
+            <IconButton
+              size="small"
+              aria-label={`Remove the added chequebook ${node.label}`}
+              onClick={() => onRemove(node)}
+            >
+              <DeleteIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        ) : null}
+      </Stack>
     </Stack>
   );
 }
@@ -217,6 +240,7 @@ function ChequebookRow({
   check,
   onTick,
   onRemoveAdded,
+  onCommentAdded,
 }: {
   node: AdminFundingNode;
   group: ChequebookGroup;
@@ -224,6 +248,7 @@ function ChequebookRow({
   check: ChequebookCheck | null;
   onTick: (nodeId: string) => void;
   onRemoveAdded: ((node: AdminFundingNode) => void) | null;
+  onCommentAdded: ((node: AdminFundingNode) => void) | null;
 }) {
   const why = whyNotMovable(node);
   const line = why === null && ticked ? check?.lineOf.get(node.nodeId) : undefined;
@@ -242,7 +267,12 @@ function ChequebookRow({
       </TableCell>
       <TableCell>
         {added ? (
-          <AddedCard node={node} onRemove={onRemoveAdded} />
+          <AddedCard
+            node={node}
+            comment={group.comments?.get(node.nodeId) ?? null}
+            onRemove={onRemoveAdded}
+            onComment={onCommentAdded}
+          />
         ) : (
           <Stack spacing={0.25} sx={{ minWidth: 0 }}>
             <NodeCard node={node} group={group.nodes} />
@@ -299,9 +329,10 @@ function ChequebookRow({
  * The stage's name has a tick box in front of it, in line with the rows' tick boxes, which ticks or clears every
  * chequebook of the stage that has one; a node two stages share is ticked by its id, so it shows ticked under both.
  *
- * A chequebook the brand wallet deposits into by contract, a gateway's or an added one, says so under its card, and
- * its wallet columns say the brand wallet. The added chequebooks' group lists each with its label and address in place
- * of a node's card and its total alone; with `onRemoveAdded`, each has a trash button. `footer` goes under the rows.
+ * A chequebook the brand wallet deposits into by contract, a gateway's or an added one, says the brand wallet in its
+ * wallet columns, and a gateway's says so under its card as well. The added chequebooks' group lists each with its
+ * label, its address and its comment, when it has one, in place of a node's card, and its total alone; with
+ * `onRemoveAdded`, each has a trash button, and with `onCommentAdded` a pencil. `footer` goes under the rows.
  */
 export function ChequebookTable({
   group,
@@ -311,6 +342,7 @@ export function ChequebookTable({
   onTicks,
   footer = null,
   onRemoveAdded = null,
+  onCommentAdded = null,
 }: {
   group: ChequebookGroup;
   ticked: ReadonlySet<string>;
@@ -321,6 +353,8 @@ export function ChequebookTable({
   footer?: ReactNode;
   /** Asks for an added chequebook's removal from the list; left out, no row offers it. */
   onRemoveAdded?: ((node: AdminFundingNode) => void) | null;
+  /** Asks to set an added chequebook's comment; left out, no row offers it. */
+  onCommentAdded?: ((node: AdminFundingNode) => void) | null;
 }) {
   return (
     <Stack spacing={1}>
@@ -369,6 +403,7 @@ export function ChequebookTable({
                   check={check}
                   onTick={onTick}
                   onRemoveAdded={onRemoveAdded}
+                  onCommentAdded={onCommentAdded}
                 />
               ))}
             </TableBody>

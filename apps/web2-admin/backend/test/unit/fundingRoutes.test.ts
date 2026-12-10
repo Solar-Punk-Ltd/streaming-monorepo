@@ -29,6 +29,7 @@ import {
   type FundingStampOperationsAnswer,
   type FundingTransfersAnswer,
   type FundingView,
+  fundingAddedBatchAdminPath,
   fundingAddedChequebookAdminPath,
   fundingBulkPath,
   fundingChequebookBulkPath,
@@ -574,6 +575,79 @@ describe('the added batches and chequebooks', () => {
       app.audit.withAction('funding.added.remove').map((entry) => entry.details),
       [{ kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner chequebook' }],
     );
+  });
+
+  it('passes the comment of an addition on trimmed, none for an empty one, and refuses one too long', async () => {
+    const add = (label: string, comment: unknown) =>
+      fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, { password: PASSWORD, batchId: ADDED, label, comment });
+    assert.equal((await add('Partner', '  Gateway batch  ')).status, 201);
+    assert.equal((await add('Other', '   ')).status, 201);
+    assert.equal((await add('Third', null)).status, 201);
+    assert.equal((await add('Long', 'x'.repeat(121))).status, 400);
+    assert.equal((await add('Number', 7)).status, 400);
+    const cheque = await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
+      password: PASSWORD,
+      address: CHEQUEBOOK,
+      label: 'Viewer',
+      comment: 'Second viewer',
+    });
+    assert.equal((cheque.body as { comment: string }).comment, 'Second viewer');
+    assert.deepEqual(app.manager.addedCalls, [
+      `add batch ${ADDED.toLowerCase()} Partner "Gateway batch" by ${USERNAME}`,
+      `add batch ${ADDED.toLowerCase()} Other by ${USERNAME}`,
+      `add batch ${ADDED.toLowerCase()} Third by ${USERNAME}`,
+      `add chequebook ${CHEQUEBOOK} Viewer "Second viewer" by ${USERNAME}`,
+    ]);
+  });
+
+  it('sets and clears a comment without the password, each change audited with the label and the comment', async () => {
+    const set = await fundingCall('PATCH', fundingAddedBatchAdminPath(ADDED), { comment: '  Gateway batch ' });
+    assert.equal(set.status, 200);
+    assert.equal((set.body as { comment: string }).comment, 'Gateway batch');
+    const cleared = await fundingCall('PATCH', fundingAddedChequebookAdminPath(CHEQUEBOOK), { comment: '' });
+    assert.equal(cleared.status, 200);
+    assert.equal((cleared.body as { comment: string | null }).comment, null);
+    assert.equal(
+      (await fundingCall('PATCH', fundingAddedChequebookAdminPath(CHEQUEBOOK), { comment: null })).status,
+      200,
+    );
+    assert.deepEqual(app.manager.addedCalls, [
+      `comment batch ${ADDED.toLowerCase()} "Gateway batch" by ${USERNAME}`,
+      `comment chequebook ${CHEQUEBOOK} by ${USERNAME}`,
+      `comment chequebook ${CHEQUEBOOK} by ${USERNAME}`,
+    ]);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.comment').map((entry) => entry.details),
+      [
+        { kind: 'batch', id: ADDED.toLowerCase(), label: 'Partner', comment: 'Gateway batch' },
+        { kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner', comment: null },
+        { kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner', comment: null },
+      ],
+    );
+  });
+
+  it('refuses a comment change of the wrong shape with 400, and one the manager refuses with 409', async () => {
+    const path = fundingAddedBatchAdminPath(ADDED);
+    assert.equal((await fundingCall('PATCH', path, {})).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { comment: 'x'.repeat(121) })).status, 400);
+    assert.equal(
+      (await fundingCall('PATCH', `${FUNDING_ADDED_BATCHES_ADMIN_PATH}/0x12`, { comment: 'x' })).status,
+      400,
+    );
+    assert.deepEqual(app.manager.addedCalls, []);
+    app.manager.addedError = managerFailure('added_refused', 422, 'This batch is not on the list of added batches.');
+    const refused = await fundingCall('PATCH', path, { comment: 'x' });
+    assert.equal(refused.status, 409);
+    assert.match(JSON.stringify(refused.body), /not on the list/);
+    assert.deepEqual(app.audit.withAction('funding.added.comment'), []);
+  });
+
+  it('refuses a comment change without the cross-site header, and one without a session', async () => {
+    const path = fundingAddedChequebookAdminPath(CHEQUEBOOK);
+    const crossSite = await call(app, 'PATCH', path, { cookie, requestedWith: false, body: { comment: 'x' } });
+    assert.equal(crossSite.status, 403);
+    assert.equal((await call(app, 'PATCH', path, { body: { comment: 'x' } })).status, 401);
+    assert.deepEqual(app.manager.addedCalls, []);
   });
 
   it('refuses a batch id or an address of the wrong shape with 400', async () => {

@@ -25,6 +25,7 @@ import {
 } from '@streaming-monorepo/contracts';
 
 export {
+  FUNDING_ADDED_COMMENT_MAX_LENGTH,
   FUNDING_ADDED_LABEL_MAX_LENGTH,
   type FundingAddedBatch,
   type FundingAddedChequebook,
@@ -74,22 +75,24 @@ export const FUNDING_CHEQUEBOOK_OPERATIONS_ADMIN_PATH = `${FUNDING_PATH}/chequeb
 /**
  * `POST` {@link FundingAddedBatchRequest}: add a batch the brand wallet tops up by contract, behind the acting user's
  * password; 201 `FundingAddedBatch`. `DELETE` {@link fundingAddedBatchAdminPath} with {@link FundingAddedRemovalRequest}
- * takes one off the list, changing nothing on the chain.
+ * takes one off the list, changing nothing on the chain. `PATCH` it with {@link FundingAddedCommentRequest} sets or
+ * clears its comment, without the password; 200 `FundingAddedBatch`.
  */
 export const FUNDING_ADDED_BATCHES_ADMIN_PATH = `${FUNDING_PATH}/added-batches`;
 
-/** `DELETE` {@link FundingAddedRemovalRequest}: take an added batch off the list. */
+/** `DELETE` {@link FundingAddedRemovalRequest}: take an added batch off the list. `PATCH`: set or clear its comment. */
 export function fundingAddedBatchAdminPath(batchId: string): string {
   return `${FUNDING_ADDED_BATCHES_ADMIN_PATH}/${batchId.toLowerCase()}`;
 }
 
 /**
  * `POST` {@link FundingAddedChequebookRequest}: add a chequebook the brand wallet deposits into by contract, behind the
- * acting user's password; 201 `FundingAddedChequebook`. `DELETE` {@link fundingAddedChequebookAdminPath} takes one off.
+ * acting user's password; 201 `FundingAddedChequebook`. `DELETE` {@link fundingAddedChequebookAdminPath} takes one off,
+ * and `PATCH` sets or clears its comment, as for a batch.
  */
 export const FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH = `${FUNDING_PATH}/added-chequebooks`;
 
-/** `DELETE` {@link FundingAddedRemovalRequest}: take an added chequebook off the list. */
+/** `DELETE` {@link FundingAddedRemovalRequest}: take an added chequebook off the list. `PATCH`: set its comment. */
 export function fundingAddedChequebookAdminPath(address: string): string {
   return `${FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH}/${address.toLowerCase()}`;
 }
@@ -99,6 +102,8 @@ export interface FundingAddedBatchRequest {
   /** `0x` and 64 hex digits. */
   batchId: string;
   label: string;
+  /** Optional, at most `FUNDING_ADDED_COMMENT_MAX_LENGTH` characters once trimmed. Absent, null or empty is none. */
+  comment?: string | null;
   password: string;
 }
 
@@ -107,12 +112,22 @@ export interface FundingAddedChequebookRequest {
   /** `0x` and 40 hex digits. */
   address: string;
   label: string;
+  /** As for a batch. */
+  comment?: string | null;
   password: string;
 }
 
 /** `DELETE` an added batch or chequebook. */
 export interface FundingAddedRemovalRequest {
   password: string;
+}
+
+/**
+ * `PATCH` an added batch or chequebook: its comment, at most `FUNDING_ADDED_COMMENT_MAX_LENGTH` characters once
+ * trimmed, or null or empty to clear it. It asks for no password, and changes nothing on the chain.
+ */
+export interface FundingAddedCommentRequest {
+  comment: string | null;
 }
 
 /** `GET`: the items of one chequebook bulk, by the `bulkId` its request answered. */
