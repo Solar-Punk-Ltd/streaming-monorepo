@@ -291,7 +291,7 @@ function setup(options: SetupOptions = {}) {
     archiveBatches: { list: async () => options.archived ?? [] },
     catalogue: { read: async () => designation },
     designator,
-    rungs: { current: unreachable, set: unreachable },
+    rungs: { current: unreachable, set: unreachable, followers: unreachable },
     stages: { look: unreachable, othersReady: unreachable },
     catalogueBatches: { current: unreachable, designate: unreachable, release: unreachable },
     now: () => now,
@@ -1103,7 +1103,7 @@ describe('a purchase through the real BeeClient', () => {
       archiveBatches: { list: async () => [] },
       catalogue: { read: async () => emptyCatalogueDesignationRow() },
       designator: new FakeDesignator(),
-      rungs: { current: unreachable, set: unreachable },
+      rungs: { current: unreachable, set: unreachable, followers: unreachable },
       stages: { look: unreachable, othersReady: unreachable },
       catalogueBatches: { current: unreachable, designate: unreachable, release: unreachable },
       now: () => START,
@@ -1183,6 +1183,29 @@ describe('GET /api/admin-funding/batch-purchases/:requestId', () => {
     assert.equal((await service.status(REQUEST)).usable, true);
     assert.equal(bee.stampReads, 2);
     assert.equal(bee.listReads, 0, 'a bought batch is never looked for');
+  });
+
+  it('names, while a rung’s batch waits to become usable, the stages that restart once it is, each pending', async () => {
+    const journal = new InMemoryFundingStampPurchaseJournal();
+    journal.rows.set(
+      REQUEST,
+      journalled({
+        purpose: 'rung',
+        immutable: false,
+        state: 'confirmed',
+        step: 'waiting_usable',
+        batchId: `0x${BOUGHT}`,
+      }),
+    );
+    journal.ready.set(REQUEST, [{ stageId: ABR_STAGE, name: 'stage-abr' }]);
+    const { service } = setup({ journal });
+
+    const waiting = await service.status(REQUEST);
+    assert.deepEqual(waiting.stages, [{ stageId: ABR_STAGE, name: 'stage-abr', apply: 'pending', message: null }]);
+    fundingBatchPurchaseStatusSchema.parse(waiting);
+
+    journal.rows.set(REQUEST, { ...journal.rows.get(REQUEST)!, step: 'set', setAt: new Date(START) });
+    assert.deepEqual((await service.status(REQUEST)).stages, [], 'once set, the stages written then, none here');
   });
 
   it('answers usable as not known when the node could not be read, or answered about another batch', async () => {

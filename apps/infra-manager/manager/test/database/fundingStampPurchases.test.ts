@@ -459,6 +459,25 @@ describe(
       );
     });
 
+    it('keeps the stages that restart once a rung’s batch is usable, only while that batch waits', async () => {
+      await journal.insert(purchase({ purpose: 'rung', immutable: false }));
+      assert.equal(await journal.readyStagesOf(REQUEST), null, 'none read yet');
+      await journal.setReadyStages(REQUEST, [{ stageId: STAGE_ONE, name: 'stage-one' }]);
+      assert.equal(await journal.readyStagesOf(REQUEST), null, 'not while the purchase is being bought');
+
+      assert.equal(await journal.update(REQUEST, 'unknown', settledAs('confirmed')), true);
+      await journal.setReadyStages(REQUEST, [
+        { stageId: STAGE_TWO, name: 'stage-two' },
+        { stageId: STAGE_ONE, name: 'stage-one' },
+      ]);
+      assert.deepEqual(await journal.readyStagesOf(REQUEST), [
+        { stageId: STAGE_TWO, name: 'stage-two' },
+        { stageId: STAGE_ONE, name: 'stage-one' },
+      ]);
+      await journal.setReadyStages(REQUEST, []);
+      assert.deepEqual(await journal.readyStagesOf(REQUEST), []);
+    });
+
     it('refuses a stage in a state there is none of', async () => {
       await journal.insert(purchase({ purpose: 'rung', immutable: false }));
       await assert.rejects(

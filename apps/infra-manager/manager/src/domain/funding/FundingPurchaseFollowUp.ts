@@ -30,6 +30,7 @@ import { FundingApiError } from './FundingApiError.js';
 import { FUNDING_STATUS_READ_MS } from './FundingChainService.js';
 import { batchFrom, saysNotHeld } from './FundingInventoryService.js';
 import type {
+  FundingPurchaseReadyStage,
   FundingPurchaseStageRow,
   FundingPurchaseStepPatch,
   FundingStampPurchaseJournal,
@@ -170,7 +171,9 @@ function stepPatch(
  *   {@link ARCHIVE_PURCHASE_SETTLE_MS} after the request makes it `failed`.
  * - **`waiting_usable`.** The bought batch is read every {@link PURCHASE_USABLE_POLL_MS} until its node calls it
  *   usable, and the follow-up stops as `failed` once {@link FUNDING_PURCHASE_USABLE_WAIT_SECONDS} have passed since it
- *   was bought. An archive stamp is made an archive batch as soon as it is `confirmed`.
+ *   was bought. An archive stamp is made an archive batch as soon as it is `confirmed`. For a rung, the stages that
+ *   follow it and whose every other rung has a batch the uploader starts with are read at most every
+ *   {@link PURCHASE_FOLLOW_UP_MS} meanwhile and kept, as the stages that restart once the batch is usable.
  * - **Usable.** A rung's batch is set through {@link PurchasedRungBatches.set}, which answers the stages that follow
  *   the rung, kept in `funding_purchase_stages`; the catalogue's is designated as a move through
  *   {@link PurchasedCatalogueBatches.designate}; an archive stamp is done once it is recorded. A port's refusal stops
@@ -198,6 +201,8 @@ export class FundingPurchaseFollowUp {
   private readonly lastSettleRead = new Map<string, number>();
   /** The stages a check asked to take up again, `<requestId> <stageId>`, until the next look at each. */
   private readonly retryAsked = new Set<string>();
+  /** When each rung purchase's following stages were last read ready while its batch waited, for the sweep's pace. */
+  private readonly lastReadyRead = new Map<string, number>();
   /** The request ids whose batch the archive batches refused, logged once each while the manager runs. */
   private readonly refusalLogged = new Set<string>();
   private interval: NodeJS.Timeout | null = null;
@@ -619,7 +624,10 @@ export class FundingPurchaseFollowUp {
       row = (await this.settle(row, deployment ? this.deps.uploaderApiUrl(deployment) : null)).row;
     }
     if (row.step === 'waiting_usable') {
-      if (!(await this.putToUseIfUsable(row, 'waiting_usable'))) this.later(requestId);
+      if (!(await this.putToUseIfUsable(row, 'waiting_usable'))) {
+        if (row.purpose === 'rung') await this.readReadyStages(row);
+        this.later(requestId);
+      }
       return;
     }
     if (row.step === 'set' && row.purpose === 'rung') await this.passStages(row);
@@ -681,6 +689,35 @@ export class FundingPurchaseFollowUp {
     }
     await this.putToUse(current, deployment, from);
     return true;
+  }
+
+  /**
+   * Keeps the stages that follow a rung purchase's rung and whose every other rung passes the uploader's start check,
+   * read at most every {@link PURCHASE_FOLLOW_UP_MS} while the batch waits to become usable. Each such stage restarts
+   * once the batch is usable. Never throws: a read that fails leaves what was kept for the next one.
+   */
+  private async readReadyStages(row: FundingStampPurchaseRow): Promise<void> {
+    const now = this.now();
+    const last = this.lastReadyRead.get(row.requestId);
+    if (last !== undefined && now - last < this.sweepMs) return;
+    this.lastReadyRead.set(row.requestId, now);
+    try {
+      const deployment = await this.deps.deployment(row.nodeId);
+      if (!deployment) return;
+      const following = (await this.deps.rungs.followers(deployment.name)).filter((follower) => follower.following);
+      const ready: FundingPurchaseReadyStage[] = [];
+      // One stage at a time, as the pass takes them, so the rungs' nodes are read a few at a time.
+      for (const follower of following) {
+        if (await this.deps.stages.othersReady({ stageId: follower.stageId, rungProfileName: deployment.name })) {
+          ready.push({ stageId: follower.stageId, name: follower.name });
+        }
+      }
+      await this.deps.journal.setReadyStages(row.requestId, ready);
+    } catch (err) {
+      logger.debug(
+        `[Funding] batch purchase ${row.requestId} could not read which stages restart once its batch is usable: ${getErrorMessage(err)}`,
+      );
+    }
   }
 
   /** Whether the hour of waiting for a usable batch, counted from the purchase's confirmation, is over. */

@@ -101,6 +101,12 @@ export function purchaseFollowUpPorts(deps: PurchaseFollowUpPortsDeps): Purchase
           'The bought batch could not be set on its deployment.',
           () => rungs.set(input),
         ),
+      followers: (profileName) =>
+        guarded(
+          `reading the stages that follow ${profileName}`,
+          'The stages that follow the rung could not be read.',
+          () => rungs.followers(profileName),
+        ),
     },
     stages: {
       look: (input) =>
@@ -295,6 +301,14 @@ class RungBatches implements PurchasedRungBatches {
         `[BatchPurchase] ${purchaseActor(input.requestId)} set batch ${shortBatch(batchId)} on ${profile.name}`,
       );
     }
+    return this.followersOf(profile);
+  }
+
+  async followers(profileName: string): Promise<PurchaseFollower[]> {
+    return this.followersOf(await profileNamed(this.deps, profileName));
+  }
+
+  private async followersOf(profile: Profile): Promise<PurchaseFollower[]> {
     const followers = await this.deps.poolStrings.followersOf(profile.name);
     // A deployment that is no rung of a pool is a stage that uploads to its own Bee node.
     if (followers === null) return [{ stageId: profile.instance_id, name: profile.name, following: true }];

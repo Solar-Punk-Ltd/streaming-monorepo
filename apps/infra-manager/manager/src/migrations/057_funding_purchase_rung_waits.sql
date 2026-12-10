@@ -13,3 +13,13 @@ ALTER TABLE funding_purchase_stages
   ADD CONSTRAINT funding_purchase_stages_apply_check CHECK (apply IN (
     'pending', 'waiting_live', 'waiting_unknown', 'waiting_settings', 'waiting_batches', 'applying',
     'applied', 'failed', 'not_following', 'stopped', 'skipped'));
+
+-- ready_stages is, while a rung purchase's batch waits to become usable, the
+-- stages that follow the rung and whose every other rung has a batch the
+-- start check takes, as the follow-up last read them: a JSON array of
+-- {"stageId": instance id, "name": deployment name}, in the order the
+-- follow-up takes them. Those restart once the batch is usable. It is null
+-- until first read and for every purpose but 'rung', and nothing reads it
+-- once the batch is set, when funding_purchase_stages holds the stages.
+ALTER TABLE funding_stamp_purchases
+  ADD COLUMN ready_stages JSONB CHECK (ready_stages IS NULL OR jsonb_typeof(ready_stages) = 'array');

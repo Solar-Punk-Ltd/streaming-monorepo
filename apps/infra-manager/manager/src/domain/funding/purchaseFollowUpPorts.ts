@@ -51,6 +51,12 @@ export interface PurchasedRungBatches {
    * rejects with a sentence, and the purchase then stops as failed with it.
    */
   set(input: { profileName: string; batchId: string; requestId: string }): Promise<PurchaseFollower[]>;
+
+  /**
+   * The stages that follow this deployment's rung, as `set` answers them, without setting anything: read while a
+   * bought batch waits to become usable.
+   */
+  followers(profileName: string): Promise<PurchaseFollower[]>;
 }
 
 /** One look at one stage, and what came of it. */

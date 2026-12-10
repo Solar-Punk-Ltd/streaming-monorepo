@@ -5,6 +5,7 @@ import type {
 } from '@streaming-monorepo/contracts';
 
 import type {
+  FundingPurchaseReadyStage,
   FundingPurchaseStagePatch,
   FundingPurchaseStageRow,
   FundingPurchaseStepPatch,
@@ -105,6 +106,23 @@ export class InMemoryFundingStampPurchaseJournal implements FundingStampPurchase
     this.stages.set(
       requestId,
       kept.sort((a, b) => a.position - b.position),
+    );
+  }
+
+  /** Each rung purchase's stages read ready while its batch waited, by request id. */
+  readonly ready = new Map<string, FundingPurchaseReadyStage[]>();
+
+  async readyStagesOf(requestId: string): Promise<FundingPurchaseReadyStage[] | null> {
+    const stages = this.ready.get(requestId);
+    return stages ? stages.map((stage) => ({ ...stage })) : null;
+  }
+
+  async setReadyStages(requestId: string, stages: readonly FundingPurchaseReadyStage[]): Promise<void> {
+    const row = this.rows.get(requestId);
+    if (row?.purpose !== 'rung' || row.step !== 'waiting_usable') return;
+    this.ready.set(
+      requestId,
+      stages.map(({ stageId, name }) => ({ stageId, name })),
     );
   }
 

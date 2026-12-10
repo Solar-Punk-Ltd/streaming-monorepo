@@ -94,6 +94,16 @@ export interface FundingPurchaseStageRow {
   updatedAt: Date;
 }
 
+/**
+ * A stage that follows a rung purchase whose batch waits to become usable, and whose every other rung has a batch the
+ * uploader's start check takes: it restarts once the batch is usable.
+ */
+export interface FundingPurchaseReadyStage {
+  /** The deployment's `instance_id`. */
+  stageId: string;
+  name: string;
+}
+
 /** What a look at a stage changes on its row. */
 export type FundingPurchaseStagePatch = Pick<FundingPurchaseStageRow, 'apply' | 'message' | 'updatedAt'> & {
   /** Written when given; kept otherwise. */
@@ -142,6 +152,13 @@ export interface FundingStampPurchaseJournal {
   addStages(requestId: string, stages: readonly FundingPurchaseStageRow[]): Promise<void>;
   /** Writes what a look at one stage came to. */
   updateStage(requestId: string, stageId: string, patch: FundingPurchaseStagePatch): Promise<void>;
+  /**
+   * The stages a rung purchase restarts once its batch is usable, as the follow-up last read them while the batch
+   * waited, in order; null before the first read.
+   */
+  readyStagesOf(requestId: string): Promise<FundingPurchaseReadyStage[] | null>;
+  /** Writes them, only while the purchase is a rung's and its batch waits to become usable. */
+  setReadyStages(requestId: string, stages: readonly FundingPurchaseReadyStage[]): Promise<void>;
 }
 
 interface Row {
@@ -424,6 +441,23 @@ export class PostgresFundingStampPurchaseJournal implements FundingStampPurchase
         ],
       );
     }
+  }
+
+  async readyStagesOf(requestId: string): Promise<FundingPurchaseReadyStage[] | null> {
+    const result = await this.pool.query<{ ready_stages: FundingPurchaseReadyStage[] | null }>(
+      'SELECT ready_stages FROM funding_stamp_purchases WHERE request_id = $1',
+      [requestId],
+    );
+    const stages = result.rows[0]?.ready_stages ?? null;
+    return stages === null ? null : stages.map(({ stageId, name }) => ({ stageId, name }));
+  }
+
+  async setReadyStages(requestId: string, stages: readonly FundingPurchaseReadyStage[]): Promise<void> {
+    await this.pool.query(
+      `UPDATE funding_stamp_purchases SET ready_stages = $2::jsonb
+        WHERE request_id = $1 AND purpose = 'rung' AND step = 'waiting_usable'`,
+      [requestId, JSON.stringify(stages.map(({ stageId, name }) => ({ stageId, name })))],
+    );
   }
 
   async updateStage(requestId: string, stageId: string, patch: FundingPurchaseStagePatch): Promise<void> {

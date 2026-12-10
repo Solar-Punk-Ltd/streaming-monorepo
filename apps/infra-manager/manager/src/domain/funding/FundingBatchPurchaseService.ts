@@ -353,7 +353,18 @@ export class FundingBatchPurchaseService {
       else if (apiUrl !== null) onNode = await this.deps.followUp.onNode(bought, apiUrl);
     }
     const batchState = onNode === null || onNode.state === 'unknown' ? null : onNode.state;
-    const stages = current.purpose === 'rung' ? await this.deps.journal.stagesOf(requestId) : [];
+    // While a rung's batch waits to become usable, the stages that restart once it is, each pending.
+    const stages =
+      current.purpose !== 'rung'
+        ? []
+        : current.step === 'waiting_usable'
+          ? ((await this.deps.journal.readyStagesOf(requestId)) ?? []).map(({ stageId, name }) => ({
+              stageId,
+              name,
+              apply: 'pending' as const,
+              message: null,
+            }))
+          : await this.deps.journal.stagesOf(requestId);
     return {
       requestId: current.requestId,
       purpose: current.purpose,

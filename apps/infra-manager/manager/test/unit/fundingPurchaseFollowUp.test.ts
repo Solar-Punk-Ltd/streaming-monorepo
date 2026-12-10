@@ -14,6 +14,7 @@ import { afterEach, describe, it, type TestContext } from 'node:test';
 import {
   ARCHIVE_PURCHASE_SETTLE_MS,
   PURCHASE_CHECK_NOTHING_REFUSAL,
+  PURCHASE_FOLLOW_UP_MS,
   PURCHASE_NOT_USABLE_ERROR,
   PURCHASE_RELEASE_NOT_WAITING_REFUSAL,
   PURCHASE_RESTART_NOT_WAITING_REFUSAL,
@@ -145,6 +146,12 @@ class FakePorts {
   readonly answers = new Map<string, PurchaseStageLook[]>();
   /** The stages whose look rejects, as one that could not be read at all. */
   readonly unreadable = new Set<string>();
+  /** The deployments whose followers were read without a set. */
+  readonly followerReads: string[] = [];
+  /** What each othersReady was asked. */
+  readonly readyAsks: Array<{ stageId: string; rungProfileName: string }> = [];
+  /** The stages another of whose rungs has no batch the uploader starts with. */
+  readonly notReady = new Set<string>();
   /** A wait every look sits in before it answers, as the two readings of a broadcast do; none by default. */
   hold: Promise<void> | null = null;
   readonly designations: Array<{ profileName: string; batchId: string; requestId: string }> = [];
@@ -167,6 +174,10 @@ class FakePorts {
       if (this.setFailure) throw this.setFailure;
       return this.followers;
     },
+    followers: async (profileName) => {
+      this.followerReads.push(profileName);
+      return this.followers;
+    },
   };
 
   readonly stages: PurchaseStageApplier = {
@@ -177,7 +188,10 @@ class FakePorts {
       const queue = this.answers.get(input.stageId) ?? [{ apply: 'applying', message: null }];
       return queue.length > 1 ? queue.shift()! : queue[0]!;
     },
-    othersReady: async () => true,
+    othersReady: async (input) => {
+      this.readyAsks.push(input);
+      return !this.notReady.has(input.stageId);
+    },
   };
 
   readonly catalogue: PurchasedCatalogueBatches = {
@@ -293,6 +307,39 @@ describe('a bought batch waiting to become usable', () => {
       ['failed', 'confirmed', PURCHASE_NOT_USABLE_ERROR],
     );
     assert.deepEqual(ports.sets, [], 'nothing was set');
+  });
+
+  it('keeps, for a rung, the following stages whose other rungs pass, read no more often than the sweep', async () => {
+    const { followUp, journal, later, ports } = setup([row('rung')]);
+    ports.notReady.add(STAGE_TWO);
+
+    await followUp.advance(REQUEST);
+    assert.deepEqual(journal.ready.get(REQUEST), [{ stageId: STAGE_ONE, name: 'stage-one' }]);
+    assert.deepEqual(ports.readyAsks, [
+      { stageId: STAGE_ONE, rungProfileName: 'pool-720p' },
+      { stageId: STAGE_TWO, rungProfileName: 'pool-720p' },
+    ]);
+    assert.deepEqual(ports.sets, [], 'nothing is set while the batch waits');
+
+    later(PURCHASE_FOLLOW_UP_MS - 1);
+    await followUp.advance(REQUEST);
+    assert.equal(ports.readyAsks.length, 2, 'not read again before the sweep’s pace');
+
+    ports.notReady.delete(STAGE_TWO);
+    later(1);
+    await followUp.advance(REQUEST);
+    assert.deepEqual(journal.ready.get(REQUEST), [
+      { stageId: STAGE_ONE, name: 'stage-one' },
+      { stageId: STAGE_TWO, name: 'stage-two' },
+    ]);
+  });
+
+  it('reads no following stages for a catalogue purchase that waits', async () => {
+    const { followUp, journal, ports } = setup([row('catalogue')]);
+
+    await followUp.advance(REQUEST);
+
+    assert.deepEqual([ports.followerReads, journal.ready.size], [[], 0]);
   });
 
   it('waits on a node it could not read, as one that does not call the batch usable yet', async () => {
