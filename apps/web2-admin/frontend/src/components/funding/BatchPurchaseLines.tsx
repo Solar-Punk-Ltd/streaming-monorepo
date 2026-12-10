@@ -27,6 +27,7 @@ function applyColor(apply: BatchPurchaseStage['apply']): string {
     case 'waiting_unknown':
     case 'waiting_settings':
     case 'waiting_batches':
+    case 'waiting_deploy':
     case 'not_following':
     case 'skipped':
       return 'warning.main';
@@ -37,7 +38,7 @@ function applyColor(apply: BatchPurchaseStage['apply']): string {
   }
 }
 
-/** What a stage that waits for its rungs, or whose restart failed, says under its two buttons. */
+/** What a stage that waits for its rungs or for a deploy, or whose restart failed, says under its two buttons. */
 export const SKIP_RESTART_CAPTION =
   'Skip restart ends this purchase. The batch stays on the rung and goes into use with the next restart.';
 
@@ -182,7 +183,8 @@ function StageLine({
 /**
  * The latest purchase of a node, under its row on the Stamps tab: what was bought and where it stands, a line for each
  * stage whose uploader takes a rung's new batch, with Restart now while it waits for a broadcast, and Try again and
- * Skip restart while it waits for its rungs' batches or once its restart failed, and for the catalogue the move with
+ * Skip restart while it waits for its rungs' batches or for a deploy that holds it, or once its restart failed, and for
+ * the catalogue the move with
  * its slots and the thumbnails it cleared. While a rung's batch waits to become usable, a stage the manager names
  * restarts once it is, and its two buttons cannot be pressed. Try again is offered for the purchase as the common
  * `batchPurchaseOffersCheck` says, not once the batch a failed purchase bought has run out, when the line says a new

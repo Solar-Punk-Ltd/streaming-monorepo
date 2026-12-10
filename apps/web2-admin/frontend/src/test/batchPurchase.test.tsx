@@ -534,6 +534,13 @@ describe("a purchase's stage lines", () => {
     apply: 'waiting_batches' as const,
     message: '480p has no usable batch, and the uploader starts only when every rung has one.',
   };
+  const waitingDeploy = {
+    stageId: 'st-4',
+    name: 'Held stage',
+    apply: 'waiting_deploy' as const,
+    message:
+      'An earlier deploy of this stage is held. Release it on the manager’s stage page; the restart follows on its own.',
+  };
   const failedStage = {
     stageId: 'st-2',
     name: 'Side stage',
@@ -569,6 +576,25 @@ describe("a purchase's stage lines", () => {
     }
     expect(lines.getAllByRole('button', { name: 'Try again' })).toHaveLength(2);
     expect(lines.getByText(`: ${BATCH_PURCHASE_APPLY_TEXT.waiting_batches}`)).toBeInTheDocument();
+  });
+
+  it('shows a stage that waits for a deploy with its headline and message, Try again and Skip restart, in orange', async () => {
+    const live = { stageId: 'st-3', name: 'Late stage', apply: 'waiting_live' as const, message: null };
+    const { calls, lines } = draw(
+      makePurchase({ state: 'restarting', canCheckAgain: true, stages: [waitingDeploy, live] }),
+    );
+
+    const line = lineOf(lines, 'Held stage');
+    const words = line.getByText(': Waiting for an earlier deploy.');
+    expect(BATCH_PURCHASE_APPLY_TEXT.waiting_deploy).toBe('Waiting for an earlier deploy.');
+    expect(line.getByText(waitingDeploy.message)).toBeInTheDocument();
+    expect(line.getByText(SKIP_RESTART_CAPTION)).toBeInTheDocument();
+    expect(getComputedStyle(words).color).toBe(getComputedStyle(lineOf(lines, 'Late stage').getByText(/^: /)).color);
+
+    fireEvent.click(line.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(calls.onCheck).toHaveBeenCalledWith(PURCHASE_ID));
+    fireEvent.click(line.getByRole('button', { name: 'Skip restart' }));
+    await waitFor(() => expect(calls.onSkip).toHaveBeenCalledWith(PURCHASE_ID, 'st-4'));
   });
 
   it('skips with no confirm, and takes Try again to the purchase’s check', async () => {
