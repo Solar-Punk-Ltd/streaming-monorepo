@@ -491,6 +491,7 @@ describe('ManagerFundingClient: batch purchases', () => {
     await client.batchPurchase(rungPurchase());
     await client.batchPurchaseStatus(REQUEST_ID.toUpperCase());
     await client.batchPurchaseRestart(REQUEST_ID, STAGE_ID);
+    await client.batchPurchaseSkip(REQUEST_ID, STAGE_ID);
     await client.batchPurchaseCheck(REQUEST_ID);
     await client.batchPurchaseRelease(REQUEST_ID);
 
@@ -500,6 +501,7 @@ describe('ManagerFundingClient: batch purchases', () => {
         `POST ${BASE}/api/admin-funding/batch-purchases`,
         `GET ${BASE}/api/admin-funding/batch-purchases/${REQUEST_ID}`,
         `POST ${BASE}/api/admin-funding/batch-purchases/${REQUEST_ID}/restart`,
+        `POST ${BASE}/api/admin-funding/batch-purchases/${REQUEST_ID}/skip`,
         `POST ${BASE}/api/admin-funding/batch-purchases/${REQUEST_ID}/check`,
         `POST ${BASE}/api/admin-funding/batch-purchases/${REQUEST_ID}/release`,
       ],
@@ -509,8 +511,9 @@ describe('ManagerFundingClient: batch purchases', () => {
       assert.equal(request.redirect, 'manual', request.url);
     }
     assert.deepEqual(JSON.parse(seen[2]?.body ?? 'null'), { stageId: STAGE_ID });
+    assert.deepEqual(JSON.parse(seen[3]?.body ?? 'null'), { stageId: STAGE_ID });
     assert.deepEqual(
-      [seen[1]?.body, seen[3]?.body, seen[4]?.body],
+      [seen[1]?.body, seen[4]?.body, seen[5]?.body],
       [null, null, null],
       'a status read, a check and a release carry no body',
     );

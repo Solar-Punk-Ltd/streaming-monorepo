@@ -7,6 +7,7 @@ import {
   type FundingNode,
   type FundingPostage,
   fundingPurchaseRestartable,
+  fundingPurchaseSkippable,
   type StageStampState,
 } from '@streaming-monorepo/contracts';
 import {
@@ -80,6 +81,7 @@ export type BatchPurchaseManager = Pick<
   | 'batchPurchase'
   | 'batchPurchaseStatus'
   | 'batchPurchaseRestart'
+  | 'batchPurchaseSkip'
   | 'batchPurchaseCheck'
   | 'batchPurchaseRelease'
 >;
@@ -474,6 +476,43 @@ export class BatchPurchaseService {
       await recordAudit(this.audit, {
         actor,
         action: 'funding.purchase.restart',
+        details: { purchaseId: id, nodeId: row.nodeId, stageId, stageName: stage.name },
+      });
+      await this.follow(manager, row, status, actor, false);
+      return this.view(id);
+    });
+  }
+
+  /**
+   * `POST /api/funding/batch-purchases/:id/skip`: skips, through the manager, the restart of a stage that waits for
+   * its rungs' batches or whose restart failed, and answers the purchase. The batch stays set on the rung. Null for no
+   * such purchase.
+   */
+  async skip(actor: OperatorActor, id: string, stageId: string): Promise<BatchPurchase | null> {
+    const manager = this.requireManager();
+    return this.exclusive(id, async () => {
+      const row = await this.store.get(id);
+      if (!row) return null;
+      if (row.purpose !== 'rung' || row.state !== 'restarting') {
+        throw new FundingRefusedError('batch', 'This purchase has no stage whose restart can be skipped.');
+      }
+      const stage = row.stages.find((each) => each.stageId === stageId);
+      if (!stage || !fundingPurchaseSkippable(stage.apply)) {
+        throw new FundingRefusedError(
+          'batch',
+          'This stage neither waits for its rungs’ batches nor failed its restart, so there is no restart to skip.',
+        );
+      }
+      let status: FundingBatchPurchaseStatus;
+      try {
+        status = await manager.batchPurchaseSkip(id, stageId);
+      } catch (error) {
+        throw callRefusal(error);
+      }
+      logger.info(`[Funding] ${describeActor(actor)} skipped the restart of stage "${stage.name}" for purchase ${id}`);
+      await recordAudit(this.audit, {
+        actor,
+        action: 'funding.purchase.skip',
         details: { purchaseId: id, nodeId: row.nodeId, stageId, stageName: stage.name },
       });
       await this.follow(manager, row, status, actor, false);

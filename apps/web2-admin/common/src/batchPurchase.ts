@@ -10,6 +10,7 @@ import {
   type FundingPurchaseApplyState,
   type StageStampState,
   fundingPurchaseRestartable,
+  fundingPurchaseSkippable,
 } from '@streaming-monorepo/contracts';
 
 import { FUNDING_PATH } from './funding.js';
@@ -37,6 +38,14 @@ export function fundingBatchPurchaseAdminPath(purchaseId: string): string {
 /** POST a {@link BatchPurchaseRestartRequest}: restart now a stage that waits for a broadcast to end. */
 export function fundingBatchPurchaseRestartAdminPath(purchaseId: string): string {
   return `${fundingBatchPurchaseAdminPath(purchaseId)}/restart`;
+}
+
+/**
+ * POST a {@link BatchPurchaseSkipRequest}: skip the restart of a stage that waits for its rungs' batches or whose
+ * restart failed. The batch stays set on the rung.
+ */
+export function fundingBatchPurchaseSkipAdminPath(purchaseId: string): string {
+  return `${fundingBatchPurchaseAdminPath(purchaseId)}/skip`;
 }
 
 /** POST, no body: take up again what stopped after the batch was bought. Nothing is bought a second time. */
@@ -255,12 +264,22 @@ export function batchPurchaseStageRestartable(stage: Pick<BatchPurchaseStage, 'a
   return fundingPurchaseRestartable(stage.apply);
 }
 
+/** Whether a stage's line offers Try again and Skip restart: while it waits for its rungs' batches, or once it failed. */
+export function batchPurchaseStageSkippable(stage: Pick<BatchPurchaseStage, 'apply'>): boolean {
+  return fundingPurchaseSkippable(stage.apply);
+}
+
 /** What the confirm of Restart now says. */
 export const BATCH_PURCHASE_RESTART_CONFIRM =
   'A live broadcast pauses while the uploader restarts: seconds for a short one, up to about five minutes for a long one. The recording is kept.';
 
 /** `POST /api/funding/batch-purchases/:id/restart`. */
 export interface BatchPurchaseRestartRequest {
+  stageId: string;
+}
+
+/** `POST /api/funding/batch-purchases/:id/skip`. */
+export interface BatchPurchaseSkipRequest {
   stageId: string;
 }
 

@@ -433,6 +433,7 @@ describe("the history's lines", () => {
     );
     await audit('funding.purchase.bought', { purchaseId: id, batchId: BARE_BATCH, txHash: TX }, at(2), 'system');
     await audit('funding.purchase.restart', { purchaseId: id, stageName: 'Main hall' }, at(3));
+    await audit('funding.purchase.skip', { purchaseId: id, stageName: 'Side hall' }, at(3, 30));
     await audit('funding.purchase.done', { purchaseId: id }, at(4), 'system');
     await audit('funding.purchase.request', { purchaseId: other, purpose: 'catalogue', depth: 20, days: 7 }, at(5));
     const archive = await archivePurchase({ state: 'failed', batch_id: null, error: 'no funds', started_at: at(6) });
@@ -444,6 +445,7 @@ describe("the history's lines", () => {
       { at: at(1).toISOString(), text: "Asked for a stage's batch of depth 22 for 30 days." },
       { at: at(2).toISOString(), text: `Bought the batch 0x${BARE_BATCH.slice(0, 8)}….` },
       { at: at(3).toISOString(), text: 'Restarted the stage "Main hall".' },
+      { at: at(3, 30).toISOString(), text: 'Skipped the restart of the stage "Side hall".' },
       { at: at(4).toISOString(), text: 'Done.' },
     ]);
     assert.deepEqual(only<'stamp_buy'>(all, `purchase:${other}`).detail.steps, [

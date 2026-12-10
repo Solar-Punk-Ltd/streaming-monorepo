@@ -19,6 +19,7 @@ import {
   fundingBatchPurchaseAdminPath,
   fundingBatchPurchaseCheckAdminPath,
   fundingBatchPurchaseRestartAdminPath,
+  fundingBatchPurchaseSkipAdminPath,
 } from '@streaming-monorepo/web2-admin-common';
 import express from 'express';
 
@@ -220,6 +221,38 @@ describe('GET /api/funding/batch-purchases', () => {
     assert.equal(check.status, 404);
 
     assert.equal((await purchaseCall('GET', fundingBatchPurchaseAdminPath('not-a-uuid'))).status, 400);
+  });
+});
+
+describe('POST /api/funding/batch-purchases/:id/skip', () => {
+  it('skips the restart of a stage that waits for its rungs’ batches, and refuses a stage id that is no UUID', async () => {
+    const started = (await purchaseCall('POST', FUNDING_BATCH_PURCHASES_ADMIN_PATH, rung())).body as BatchPurchase;
+    const stages = [
+      {
+        stageId: FOLLOWING_STAGE,
+        name: 'Main stage',
+        apply: 'waiting_batches' as const,
+        message: '480p has no usable batch.',
+      },
+    ];
+    app.manager.statuses.set(
+      started.id,
+      purchaseStatus(
+        { requestId: started.id, purpose: 'rung', nodeId: NODE_RUNG },
+        { step: 'set', usable: true, stages },
+      ),
+    );
+    await purchaseCall('GET', fundingBatchPurchaseAdminPath(started.id));
+
+    const bad = await purchaseCall('POST', fundingBatchPurchaseSkipAdminPath(started.id), { stageId: 'stage-1' });
+    assert.equal(bad.status, 400);
+    assert.deepEqual(app.manager.skips, []);
+
+    const skipped = await purchaseCall('POST', fundingBatchPurchaseSkipAdminPath(started.id), {
+      stageId: FOLLOWING_STAGE.toUpperCase(),
+    });
+    assert.equal(skipped.status, 200, JSON.stringify(skipped.body));
+    assert.deepEqual(app.manager.skips, [{ requestId: started.id, stageId: FOLLOWING_STAGE }]);
   });
 });
 

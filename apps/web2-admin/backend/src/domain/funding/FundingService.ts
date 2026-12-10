@@ -124,7 +124,7 @@ export type FundingStamps = Pick<FundingStampService, 'request' | 'bulk' | 'refr
 export type FundingChequebooks = Pick<FundingChequebookService, 'request' | 'bulk' | 'refreshAsked' | 'openBulkId'>;
 
 /** What the service uses of the purchase service: the batch purchase routes it answers. */
-export type FundingPurchases = Pick<BatchPurchaseService, 'list' | 'get' | 'start' | 'restart' | 'check'>;
+export type FundingPurchases = Pick<BatchPurchaseService, 'list' | 'get' | 'start' | 'restart' | 'skip' | 'check'>;
 
 /**
  * The codes a relay is refused with for good: the manager checked the transfer and will refuse the same bytes again.
@@ -629,6 +629,11 @@ export class FundingService {
   /** `POST /api/funding/batch-purchases/:id/restart`, behind the page's confirm dialog. Null for no such purchase. */
   restartBatchPurchase(actor: OperatorActor, id: string, stageId: string): Promise<BatchPurchase | null> {
     return this.requirePurchases().restart(actor, id, stageId);
+  }
+
+  /** `POST /api/funding/batch-purchases/:id/skip`. Null for no such purchase. */
+  skipBatchPurchase(actor: OperatorActor, id: string, stageId: string): Promise<BatchPurchase | null> {
+    return this.requirePurchases().skip(actor, id, stageId);
   }
 
   /** `POST /api/funding/batch-purchases/:id/check`. Null for no such purchase. */

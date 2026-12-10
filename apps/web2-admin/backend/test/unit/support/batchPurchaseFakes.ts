@@ -175,6 +175,7 @@ export class FakePurchaseManager implements BatchPurchaseManager {
   /** What the status route answers for each purchase; a purchase not named answers `buying`, nothing bought. */
   readonly statuses = new Map<string, FundingBatchPurchaseStatus | 'unknown_request'>();
   readonly restarts: { requestId: string; stageId: string }[] = [];
+  readonly skips: { requestId: string; stageId: string }[] = [];
   readonly checks: string[] = [];
   readonly releases: string[] = [];
   /** What the next purchase is refused with, or the failure it meets, instead of an answer. */
@@ -224,6 +225,12 @@ export class FakePurchaseManager implements BatchPurchaseManager {
 
   async batchPurchaseRestart(requestId: string, stageId: string): Promise<FundingBatchPurchaseStatus> {
     this.restarts.push({ requestId, stageId });
+    if (this.callFailure) throw this.callFailure;
+    return this.batchPurchaseStatus(requestId);
+  }
+
+  async batchPurchaseSkip(requestId: string, stageId: string): Promise<FundingBatchPurchaseStatus> {
+    this.skips.push({ requestId, stageId });
     if (this.callFailure) throw this.callFailure;
     return this.batchPurchaseStatus(requestId);
   }
