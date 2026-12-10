@@ -281,27 +281,40 @@ that restarts goes on from the step it had reached (`step`: `buying`, `waiting_u
 
 1. **Usable.** The bought batch is read every 3 seconds (`PURCHASE_USABLE_POLL_MS`) until its node
    calls it usable. An hour after the purchase (`FUNDING_PURCHASE_USABLE_WAIT_SECONDS`) the
-   follow-up stops as failed with the batch bought and unset, and the admin's Check again takes it
-   up from there.
+   follow-up stops as failed with the batch bought and unset, and the admin's Try again takes it
+   up from there. For a rung, the stages that follow it and whose every other rung has a batch the
+   uploader starts with are read meanwhile, at most every 30 seconds, and kept in `ready_stages`;
+   the purchase's status names them, each `pending`, as the stages that restart once the batch is
+   usable.
 2. **Set.** A rung's batch is set on the rung as the Buy form sets one, which writes the stored
    pool string of every uploader that follows the rung ([abr-ladder.md](abr-ladder.md)). A
    single-node stage's is set on the deployment. The catalogue's is designated as a move
    ([stages.md](stages.md#moving-the-catalogue)). An archive stamp is recorded as an archive batch.
 3. **Apply, for a rung.** The stages whose pool string names the rung are taken one at a time, and
-   each is looked at every 30 seconds (`PURCHASE_FOLLOW_UP_MS`) until it is settled. The manager
-   runs the stage's settings Apply, the one **Apply now** runs, when the batch is the only setting
-   the running uploader is behind on and no broadcast is live.
+   each is looked at every 30 seconds (`PURCHASE_FOLLOW_UP_MS`) until it is settled. Before an Apply
+   the manager reads the batch of every rung the stage's next deploy pays with, `BEE_PUBLISHERS` or
+   `STAMP`, on each rung's node through Bee's API, and judges it as the uploader's start check does
+   under the stage's own `STAMP_MIN_TTL_HOURS`, `STAMP_MAX_UTILIZATION` and `UPLOADER_START_GATES`,
+   the uploader's defaults where unset (`manager/src/domain/stages/rungBatchGate.ts`). A batch its
+   node answers 404 or any other 4xx about, one it calls not usable, one under the time floor and an
+   immutable one over the ceiling are refused. A node that does not answer holds nothing under the
+   shipped `chequebook-warn` and is logged; under `refuse` it holds the restart, and under `warn`
+   nothing does. Once every rung passes, the manager runs the stage's settings Apply, the one
+   **Apply now** runs, when the batch is the only setting the running uploader is behind on and no
+   broadcast is live.
 
-| A stage's state    | When                                                                                                                                    |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `applied`          | The uploader runs and pays with the new batch, whoever applied it                                                                       |
-| `applying`         | The Apply runs                                                                                                                          |
-| `waiting_live`     | SRS reported a publisher in one of two readings 15 seconds apart (`PURCHASE_LIVE_READ_GAP_MS`)                                          |
-| `waiting_unknown`  | The manager cannot tell: an engine other than SRS, a log it could not read, an ingest read that failed, RTMP reports that name no vhost |
-| `waiting_settings` | Other saved settings wait for an Apply beside the batch. An operator applies the stage here                                             |
-| `failed`           | The Apply did not go through, with its reason, or the saved settings do not name the batch. A check starts it again                     |
-| `not_following`    | The stage's pool string is a pasted one that names this rung's node. The manager leaves it                                              |
-| `stopped`          | The stage does not run, or is no longer on the manager. Its next start writes the pool's current string                                 |
+| A stage's state    | When                                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `applied`          | The uploader runs and pays with the new batch, whoever applied it                                                                                                               |
+| `applying`         | The Apply runs                                                                                                                                                                  |
+| `waiting_live`     | SRS reported a publisher in one of two readings 15 seconds apart (`PURCHASE_LIVE_READ_GAP_MS`)                                                                                  |
+| `waiting_unknown`  | The manager cannot tell: an engine other than SRS, a log it could not read, an ingest read that failed, RTMP reports that name no vhost                                         |
+| `waiting_settings` | Other saved settings wait for an Apply beside the batch. An operator applies the stage here                                                                                     |
+| `waiting_batches`  | A rung the uploader pays with has a batch its start check refuses, and the message names the rungs. Each look reads them again, and the stage is applied once every rung passes |
+| `failed`           | The Apply did not go through, with its reason, or the saved settings do not name the batch. A check starts it again                                                             |
+| `skipped`          | The admin skipped the restart. The batch stays on the rung, and the uploader takes it at its next restart                                                                       |
+| `not_following`    | The stage's pool string is a pasted one that names this rung's node. The manager leaves it                                                                                      |
+| `stopped`          | The stage does not run, or is no longer on the manager. Its next start writes the pool's current string                                                                         |
 
 The settings are read again just before the Apply, after the readings of a broadcast or a restart,
 so a setting saved meanwhile makes the stage wait in `waiting_settings` rather than ride along with
@@ -309,8 +322,11 @@ the batch. The Apply itself is told it may roll out the batch keys alone, `STAMP
 `BEE_PUBLISHERS`, and applies nothing when it finds the stage behind on another, which answers
 `waiting_settings` too. Each look at a stage moves it one step at most, and the manager remembers
 the Applies it started while it runs, for each stage and batch, so each purchase that follows a
-stage keeps its own. One that ended without the batch is `failed`, with the deploy's error where it
-left one, until a check. A manager that restarted starts the Apply again where one is due. An Apply
+stage keeps its own. One that ended without the batch is `waiting_batches` while a rung is refused
+now, and is applied again once every rung passes; otherwise it is `failed` until a check, and reads
+"The uploader did not start. The manager's stage page shows why." where the deploy left an error,
+which goes to the manager's log once. An Apply refused because an earlier deploy attempt of the
+stage is left blocked is `failed` with where to release it, on the stage's page. A manager that restarted starts the Apply again where one is due. An Apply
 refused because a deploy of the stage started meanwhile, another purchase's Apply among them, is
 `applying`: that deploy writes the pool's current string, so the next look finds the batch applied
 without a second Apply. A batch that works, set on the rung or designated as the catalogue batch by
@@ -318,7 +334,7 @@ another hand while the purchase waited, stays, and the follow-up stops as failed
 The Apply is logged as run by a batch purchase, and the set, the designation and the release as `the
 batch purchase <requestId>` (`manager/src/domain/stages/purchaseFollowUp.ts`). What a purchase
 reports to the admin names no host and no address: an Apply's error, a deploy's error and any other
-failure that can carry one go to the manager's log, and the admin reads that the log says why. An
+failure that can carry one go to the manager's log, and the admin reads where to look. An
 Apply refused for the stored engine settings passes on that refusal's own sentence, which says what
 to fix, unless it names an address.
 
@@ -328,9 +344,16 @@ address out: a URL, a host and its port, and an IP address each read `<address>`
 
 The admin's **Restart now** runs the Apply of a stage in `waiting_live` or `waiting_unknown` at
 once (`POST …/batch-purchases/:requestId/restart`). The batch is the only setting it carries, since
-a stage with other settings waiting is in `waiting_settings`. The manager applies a stage for the
-admin for nothing but a purchase. A look at a stage that could not be made leaves the stage as it
-was, never `failed`, and the next pass looks again.
+a stage with other settings waiting is in `waiting_settings`, and it waits for the rungs as any
+Apply does. The manager applies a stage for the admin for nothing but a purchase. A look at a stage
+that could not be made leaves the stage as it was, never `failed`, and the next pass looks again.
+
+The admin's **Skip restart** settles a stage in `waiting_batches` or `failed` as `skipped`
+(`POST …/batch-purchases/:requestId/skip`), and the purchase is `done` once every stage is settled.
+The batch stays set on the rung, and nothing else changes. The admin's **Try again**
+(`POST …/batch-purchases/:requestId/check`) records a retry for each stage in `failed` or
+`waiting_batches`, or the recheck of a purchase that stopped as failed, and answers at once: the work
+runs behind the answer, in turn with the purchase's other work.
 
 The admin's buy dialog opens with the inventory's `replacement` for the node: the depth and kind of
 the batch being replaced, as its node reports them, or as the manager last read them while it runs.
@@ -349,7 +372,7 @@ the ones of
 
 A rung's or the catalogue's purchase is refused too while the node's last purchase for the purpose
 bought its batch and stopped as failed before putting it to use, and the node still holds that batch
-with time left, read once with `GET /stamps/{id}`. The refusal names that purchase: its Check again
+with time left, read once with `GET /stamps/{id}`. The refusal names that purchase: its Try again
 puts the batch to use, where a new purchase would pay for a second batch. Once the node answers 404
 for the batch, gives it no time left or reports it gone, a new purchase goes through. A node that
 could not be read about the batch keeps the refusal, which says so. The purchase's status gives the
