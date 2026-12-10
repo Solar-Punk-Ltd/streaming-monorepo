@@ -558,6 +558,7 @@ describe('the added batches and chequebooks', () => {
         {
           address: CHEQUEBOOK,
           label: 'Partner chequebook',
+          comment: null,
           totalPlur: '0',
           readError: null,
           addedAt: '2026-12-09T10:00:00.000Z',

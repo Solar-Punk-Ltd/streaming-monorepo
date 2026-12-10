@@ -240,6 +240,7 @@ describe('a run for what the brand wallet pays for by contract', () => {
       {
         batchId: ADDED,
         label: 'Partner batch',
+        comment: null,
         owner: null,
         depth: 20,
         immutable: false,
@@ -253,6 +254,7 @@ describe('a run for what the brand wallet pays for by contract', () => {
       {
         address: ADDED_CHEQUEBOOK,
         label: 'Partner chequebook',
+        comment: null,
         totalPlur: '0',
         readError: null,
         addedAt: '2026-12-09T10:00:00.000Z',

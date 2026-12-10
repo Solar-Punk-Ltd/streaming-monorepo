@@ -3,6 +3,7 @@ import type {
   FundingAddedBatchAdd,
   FundingAddedChequebook,
   FundingAddedChequebookAdd,
+  FundingAddedComment,
   FundingInventory,
 } from '@streaming-monorepo/contracts';
 
@@ -42,6 +43,11 @@ export interface FundingAddedDeps {
 
 function refused(message: string): FundingApiError {
   return new FundingApiError('added_refused', message);
+}
+
+/** What a comment change did, for the log. */
+function changed(request: FundingAddedComment): 'set' | 'cleared' {
+  return request.comment === null ? 'cleared' : 'set';
 }
 
 function chainSilent(err: unknown): boolean {
@@ -106,6 +112,7 @@ export class FundingAddedService {
     const row: FundingAddedRow = {
       id: batchId,
       label: request.label,
+      comment: request.comment,
       addedAt: this.now(),
       addedBy: request.requestedBy,
     };
@@ -136,6 +143,7 @@ export class FundingAddedService {
     const row: FundingAddedRow = {
       id: address,
       label: request.label,
+      comment: request.comment,
       addedAt: this.now(),
       addedBy: request.requestedBy,
     };
@@ -158,6 +166,27 @@ export class FundingAddedService {
       throw refused('This chequebook is not on the list of added chequebooks.');
     }
     logger.info(`[Funding] ${requestedBy} removed added chequebook ${address.toLowerCase()}`);
+  }
+
+  /**
+   * Sets or clears the comment of a listed batch, and answers the batch as the inventory lists it, read from the
+   * postage contract now. Nothing changes on the chain. One that is not on the list is refused.
+   */
+  async setBatchComment(batchId: string, request: FundingAddedComment): Promise<FundingAddedBatch> {
+    const id = batchId.toLowerCase();
+    const row = await this.deps.store.setBatchComment(id, request.comment);
+    if (!row) throw refused('This batch is not on the list of added batches.');
+    logger.info(`[Funding] ${request.requestedBy} ${changed(request)} the comment of added batch ${id}`);
+    return this.batchOf(row);
+  }
+
+  /** Sets or clears the comment of a listed chequebook, and answers it with the xBZZ it holds now. */
+  async setChequebookComment(address: string, request: FundingAddedComment): Promise<FundingAddedChequebook> {
+    const id = address.toLowerCase();
+    const row = await this.deps.store.setChequebookComment(id, request.comment);
+    if (!row) throw refused('This chequebook is not on the list of added chequebooks.');
+    logger.info(`[Funding] ${request.requestedBy} ${changed(request)} the comment of added chequebook ${id}`);
+    return this.chequebookOf(row);
   }
 
   /** Whether a chequebook is on the list, for the relay of a deposit. */
@@ -193,6 +222,7 @@ export class FundingAddedService {
     return {
       batchId: row.id,
       label: row.label,
+      comment: row.comment,
       owner: reading.record.owner,
       depth: gone ? null : reading.record.depth,
       immutable: gone ? null : reading.record.immutable,
@@ -207,6 +237,7 @@ export class FundingAddedService {
     return {
       batchId: row.id,
       label: row.label,
+      comment: row.comment,
       owner: null,
       depth: null,
       immutable: null,
@@ -218,7 +249,7 @@ export class FundingAddedService {
   }
 
   private async chequebookOf(row: FundingAddedRow): Promise<FundingAddedChequebook> {
-    const base = { address: row.id, label: row.label, addedAt: row.addedAt.toISOString() };
+    const base = { address: row.id, label: row.label, comment: row.comment, addedAt: row.addedAt.toISOString() };
     const chain = this.deps.chain;
     if (!chain) return { ...base, totalPlur: null, readError: NO_ENDPOINT };
     try {

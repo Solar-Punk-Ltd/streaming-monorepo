@@ -4,6 +4,7 @@ import {
   FUNDING_BATCH_ID_PATTERN,
   fundingAddedBatchAddSchema,
   fundingAddedChequebookAddSchema,
+  fundingAddedCommentSchema,
   fundingAddedRemovalSchema,
 } from '@streaming-monorepo/contracts';
 
@@ -33,15 +34,20 @@ function bodyOf<T>(schema: { safeParse(body: unknown): Parsed<T> }, body: unknow
  * The funding API's routes for the batches and chequebooks added by hand, mounted behind its gate:
  * - `POST /added-batches` adds a batch and answers 201 with it as the inventory lists it;
  * - `DELETE /added-batches/:batchId` takes one off the list;
+ * - `PATCH /added-batches/:batchId` sets or clears its comment and answers 200 with it;
  * - `POST /added-chequebooks` adds a chequebook and answers 201 with it;
- * - `DELETE /added-chequebooks/:address` takes one off the list.
+ * - `DELETE /added-chequebooks/:address` takes one off the list;
+ * - `PATCH /added-chequebooks/:address` sets or clears its comment and answers 200 with it.
  *
  * A body the contract does not take, and every refusal, is 422 `added_refused` with the sentence why. Each body names
  * the admin user who asked, which the log names. A path parameter that is no batch id or address is the manager's own
- * 404, as for any path no route names. A removal changes nothing on the chain.
+ * 404, as for any path no route names. A removal or a comment changes nothing on the chain.
  */
 export function createFundingAddedRouter(
-  service: Pick<FundingAddedService, 'addBatch' | 'addChequebook' | 'removeBatch' | 'removeChequebook'>,
+  service: Pick<
+    FundingAddedService,
+    'addBatch' | 'addChequebook' | 'removeBatch' | 'removeChequebook' | 'setBatchComment' | 'setChequebookComment'
+  >,
 ): Router {
   const router = Router();
 
@@ -69,6 +75,20 @@ export function createFundingAddedRouter(
     }),
   );
 
+  router.patch(
+    '/added-batches/:batchId',
+    asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
+      const batchId = req.params.batchId as string;
+      if (!FUNDING_BATCH_ID_PATTERN.test(batchId)) {
+        next();
+        return;
+      }
+      const answer = await service.setBatchComment(batchId, bodyOf(fundingAddedCommentSchema, req.body));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(answer);
+    }),
+  );
+
   router.post(
     '/added-chequebooks',
     asyncHandler(async (req: Request, res: Response) => {
@@ -90,6 +110,20 @@ export function createFundingAddedRouter(
       await service.removeChequebook(address.toLowerCase(), requestedBy);
       res.setHeader('Cache-Control', 'no-store');
       res.json({ address: address.toLowerCase() });
+    }),
+  );
+
+  router.patch(
+    '/added-chequebooks/:address',
+    asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
+      const address = req.params.address as string;
+      if (!ADDRESS.test(address)) {
+        next();
+        return;
+      }
+      const answer = await service.setChequebookComment(address, bodyOf(fundingAddedCommentSchema, req.body));
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(answer);
     }),
   );
 

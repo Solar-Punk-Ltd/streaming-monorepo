@@ -179,7 +179,10 @@ export const FUNDING_CHEQUEBOOK_FACTORY = '0xc2d5a532cf69aa9a1378737d8ccdef884b6
  */
 export const FUNDING_ADDED_BATCHES_PATH = `${ADMIN_FUNDING_PATH}/added-batches`;
 
-/** `DELETE`: take one batch off the list of added batches, with {@link fundingAddedRemovalSchema} as its body. */
+/**
+ * `DELETE`: take one batch off the list of added batches, with {@link fundingAddedRemovalSchema} as its body. `PATCH`:
+ * set or clear its comment, with {@link fundingAddedCommentSchema} as its body.
+ */
 export function fundingAddedBatchPath(batchId: string): string {
   if (!FUNDING_BATCH_ID_PATTERN.test(batchId)) throw new Error('An added batch is a batch id, 0x and 64 hex digits.');
   return `${FUNDING_ADDED_BATCHES_PATH}/${batchId.toLowerCase()}`;
@@ -192,7 +195,10 @@ export function fundingAddedBatchPath(batchId: string): string {
  */
 export const FUNDING_ADDED_CHEQUEBOOKS_PATH = `${ADMIN_FUNDING_PATH}/added-chequebooks`;
 
-/** `DELETE`: take one chequebook off the list of added chequebooks, with {@link fundingAddedRemovalSchema} as its body. */
+/**
+ * `DELETE`: take one chequebook off the list of added chequebooks, with {@link fundingAddedRemovalSchema} as its body.
+ * `PATCH`: set or clear its comment, with {@link fundingAddedCommentSchema} as its body.
+ */
 export function fundingAddedChequebookPath(address: string): string {
   if (!ADDRESS_PATTERN.test(address)) throw new Error('An added chequebook is an address, 0x and 40 hex digits.');
   return `${FUNDING_ADDED_CHEQUEBOOKS_PATH}/${address.toLowerCase()}`;
@@ -200,6 +206,9 @@ export function fundingAddedChequebookPath(address: string): string {
 
 /** The most characters the label of an added batch or chequebook takes. */
 export const FUNDING_ADDED_LABEL_MAX_LENGTH = 64;
+
+/** The most characters the comment of an added batch or chequebook takes. */
+export const FUNDING_ADDED_COMMENT_MAX_LENGTH = 120;
 
 /** What a funded node does for its stage. The catalogue node is answered on its own, as a node of role `uploader`. */
 export const FUNDING_NODE_ROLES = ['uploader', 'gateway', 'rung'] as const;
@@ -541,18 +550,34 @@ export type FundingArchiveBatchRemovalAnswer = z.infer<typeof fundingArchiveBatc
 /** The label of an added batch or chequebook: 1 to {@link FUNDING_ADDED_LABEL_MAX_LENGTH} characters, trimmed. */
 const addedLabel = z.string().trim().min(1).max(FUNDING_ADDED_LABEL_MAX_LENGTH);
 
+/** An added item's comment in a body: trimmed, at most {@link FUNDING_ADDED_COMMENT_MAX_LENGTH} characters. */
+const addedCommentText = z.string().trim().max(FUNDING_ADDED_COMMENT_MAX_LENGTH);
+
+/** No comment, as a body may send it: absent, null or empty, each read as null. */
+function noCommentAsNull(comment: string | null | undefined): string | null {
+  return comment ? comment : null;
+}
+
+/** The comment an item is listed with: 1 to {@link FUNDING_ADDED_COMMENT_MAX_LENGTH} characters, or null for none. */
+const listedComment = z.string().min(1).max(FUNDING_ADDED_COMMENT_MAX_LENGTH).nullable().default(null);
+
 /** The admin user who asked for an addition or a removal, which the manager logs, as for an archive batch's removal. */
 const requestedBy = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, 'must be 1 to 64 letters, digits or ._-');
+
+/** The optional comment of an addition: absent, null or empty is none. */
+const addedComment = addedCommentText.nullish().transform(noCommentAsNull);
 
 /**
  * `POST` {@link FUNDING_ADDED_BATCHES_PATH}: add a batch to the list of added batches. The manager reads the batch from
  * the postage contract now and refuses it, with `added_refused` and the sentence why, when the contract holds no such
  * batch, when it has expired, when it is one of the manager's own (a stage's, a rung's, the catalogue's or an archive
- * batch), and when it is on the list already. It answers 201 with the batch as the inventory lists it.
+ * batch), and when it is on the list already. It answers 201 with the batch as the inventory lists it. `comment` is
+ * optional; the rows of the admin's Stamps tab show it.
  */
 export const fundingAddedBatchAddSchema = z.object({
   batchId,
   label: addedLabel,
+  comment: addedComment,
   requestedBy,
 });
 export type FundingAddedBatchAdd = z.infer<typeof fundingAddedBatchAddSchema>;
@@ -561,11 +586,13 @@ export type FundingAddedBatchAdd = z.infer<typeof fundingAddedBatchAddSchema>;
  * `POST` {@link FUNDING_ADDED_CHEQUEBOOKS_PATH}: add a chequebook to the list of added chequebooks. The manager asks
  * Swarm's chequebook factory ({@link FUNDING_CHEQUEBOOK_FACTORY}) now, and refuses, with `added_refused` and the
  * sentence why, an address the factory did not deploy, the chequebook of one of the manager's own nodes, gateways
- * included, and one on the list already. It answers 201 with the chequebook as the inventory lists it.
+ * included, and one on the list already. It answers 201 with the chequebook as the inventory lists it. `comment` is
+ * optional; the rows of the admin's Chequebooks tab show it.
  */
 export const fundingAddedChequebookAddSchema = z.object({
   address,
   label: addedLabel,
+  comment: addedComment,
   requestedBy,
 });
 export type FundingAddedChequebookAdd = z.infer<typeof fundingAddedChequebookAddSchema>;
@@ -578,7 +605,19 @@ export const fundingAddedRemovalSchema = z.object({ requestedBy });
 export type FundingAddedRemoval = z.infer<typeof fundingAddedRemovalSchema>;
 
 /**
- * An added batch as the inventory lists it, read from the postage contract: its `label`; the wallet that bought it
+ * `PATCH` {@link fundingAddedBatchPath} or {@link fundingAddedChequebookPath}: set the comment of an added batch or
+ * chequebook, or clear it with null or an empty string. Nothing changes on the chain, and the manager logs who asked.
+ * It answers 200 with the item as the inventory lists it. One that is not on the list is refused with `added_refused`.
+ */
+export const fundingAddedCommentSchema = z.object({
+  comment: addedCommentText.nullable().transform(noCommentAsNull),
+  requestedBy,
+});
+export type FundingAddedComment = z.infer<typeof fundingAddedCommentSchema>;
+
+/**
+ * An added batch as the inventory lists it, read from the postage contract: its `label` and its `comment`, null when it
+ * has none or the manager keeps no comments; the wallet that bought it
  * (`owner`); its `depth`; `immutable`; and `ttlSeconds`, the time its balance lasts at the contract's price now, its
  * remaining balance per chunk over the price, times the block time, 0 once it has expired. `state` is `active`,
  * `expired` once it has no time left, `gone` once the contract holds it no more, and `unknown` when the chain could not
@@ -588,6 +627,7 @@ export type FundingAddedRemoval = z.infer<typeof fundingAddedRemovalSchema>;
 export const fundingAddedBatchSchema = z.object({
   batchId,
   label: z.string().min(1).max(FUNDING_ADDED_LABEL_MAX_LENGTH),
+  comment: listedComment,
   owner: address.nullable(),
   depth: depth.nullable(),
   immutable: z.boolean().nullable(),
@@ -599,14 +639,15 @@ export const fundingAddedBatchSchema = z.object({
 export type FundingAddedBatch = z.infer<typeof fundingAddedBatchSchema>;
 
 /**
- * An added chequebook as the inventory lists it: its `address`, its `label`, and `totalPlur`, the xBZZ the chequebook
- * contract holds, read with the token's `balanceOf`. Only its issuer's node knows the cheques it wrote that are not
- * cashed yet, so the available balance is not known. `totalPlur` is null when the chain could not be read, and
+ * An added chequebook as the inventory lists it: its `address`, its `label`, its `comment` as for a batch, and
+ * `totalPlur`, the xBZZ the chequebook contract holds, read with the token's `balanceOf`. Only its issuer's node knows
+ * the cheques it wrote that are not cashed yet, so the available balance is not known. `totalPlur` is null when the chain could not be read, and
  * `readError` says why.
  */
 export const fundingAddedChequebookSchema = z.object({
   address,
   label: z.string().min(1).max(FUNDING_ADDED_LABEL_MAX_LENGTH),
+  comment: listedComment,
   totalPlur: baseUnits.nullable(),
   readError: z.string().nullable(),
   addedAt: isoMoment,
