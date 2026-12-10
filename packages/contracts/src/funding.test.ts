@@ -37,6 +37,8 @@ import {
   fundingBatchPurchaseRequestSchema,
   fundingBatchPurchaseRestartPath,
   fundingBatchPurchaseRestartRequestSchema,
+  fundingBatchPurchaseSkipPath,
+  fundingBatchPurchaseSkipRequestSchema,
   fundingBatchPurchaseStatusSchema,
   fundingBatchSchema,
   fundingChainSchema,
@@ -52,6 +54,7 @@ import {
   fundingPostageSchema,
   fundingPurchaseApplySettled,
   fundingPurchaseRestartable,
+  fundingPurchaseSkippable,
   fundingStampOperationAnswerSchema,
   fundingStampOperationPath,
   fundingStampOperationRequestSchema,
@@ -1075,17 +1078,19 @@ describe('a batch purchase', () => {
     catalogue: null,
   });
 
-  it('has one route for every purpose, and its three follow-up calls under the purchase', () => {
+  it('has one route for every purpose, and its four follow-up calls under the purchase', () => {
     assert.equal(FUNDING_BATCH_PURCHASES_PATH, `${ADMIN_FUNDING_PATH}/batch-purchases`);
     assert.deepEqual([...FUNDING_BATCH_PURCHASE_PURPOSES], ['rung', 'catalogue', 'archive']);
     const path = `${FUNDING_BATCH_PURCHASES_PATH}/${REQUEST_ID}`;
     assert.equal(fundingBatchPurchasePath(REQUEST_ID.toUpperCase()), path);
     assert.equal(fundingBatchPurchaseRestartPath(REQUEST_ID), `${path}/restart`);
     assert.equal(fundingBatchPurchaseCheckPath(REQUEST_ID), `${path}/check`);
+    assert.equal(fundingBatchPurchaseSkipPath(REQUEST_ID), `${path}/skip`);
     assert.equal(fundingBatchPurchaseReleasePath(REQUEST_ID), `${path}/release`);
     for (const bad of ['', 'not-a-uuid', `${REQUEST_ID}/x`, '../inventory']) {
       assert.throws(() => fundingBatchPurchasePath(bad), /UUID/);
       assert.throws(() => fundingBatchPurchaseRestartPath(bad), /UUID/);
+      assert.throws(() => fundingBatchPurchaseSkipPath(bad), /UUID/);
     }
     assert.notEqual(FUNDING_BATCH_PURCHASES_PATH, FUNDING_STAMP_PURCHASES_PATH);
   });
@@ -1229,11 +1234,17 @@ describe('a batch purchase', () => {
     );
   });
 
-  it('can be restarted only on a stage that waits for a broadcast, and is over on three states', () => {
+  it('can be restarted only on a stage that waits for a broadcast, skipped only on one that waits for its rungs or failed, and is over on four states', () => {
     const restartable = FUNDING_PURCHASE_APPLY_STATES.filter(fundingPurchaseRestartable);
     assert.deepEqual(restartable, ['waiting_live', 'waiting_unknown']);
+    const skippable = FUNDING_PURCHASE_APPLY_STATES.filter(fundingPurchaseSkippable);
+    assert.deepEqual(skippable, ['waiting_batches', 'failed']);
     const settled = FUNDING_PURCHASE_APPLY_STATES.filter(fundingPurchaseApplySettled);
-    assert.deepEqual(settled, ['applied', 'not_following', 'stopped']);
+    assert.deepEqual(settled, ['applied', 'not_following', 'stopped', 'skipped']);
+    assert.deepEqual(fundingBatchPurchaseSkipRequestSchema.parse({ stageId: STAGE_ID.toUpperCase() }), {
+      stageId: STAGE_ID,
+    });
+    assert.equal(fundingBatchPurchaseSkipRequestSchema.safeParse({}).success, false);
     assert.deepEqual(fundingBatchPurchaseRestartRequestSchema.parse({ stageId: STAGE_ID.toUpperCase() }), {
       stageId: STAGE_ID,
     });

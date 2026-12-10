@@ -241,11 +241,13 @@ export const BATCH_PURCHASE_APPLY_TEXT: Readonly<Record<FundingPurchaseApplyStat
   waiting_live: 'A broadcast is live. The uploader restarts when it ends.',
   waiting_unknown: 'The manager cannot tell whether a broadcast is live, and waits.',
   waiting_settings: 'Other saved settings wait on this stage. Apply them in the manager, and the batch goes with them.',
+  waiting_batches: 'Waiting for the other rungs’ batches.',
   applying: 'The uploader is restarting.',
   applied: 'The uploader pays with the new batch.',
   failed: 'The restart did not go through.',
   not_following: "This stage's pool string is set by hand. Set the new batch on it in the manager.",
   stopped: 'The stage is stopped. It takes the new batch at its next start.',
+  skipped: 'Restart skipped.',
 };
 
 /** Whether a stage's line offers Restart now: only while it waits for a broadcast, live or untold. */
