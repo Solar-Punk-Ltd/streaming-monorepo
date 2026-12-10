@@ -86,10 +86,6 @@ export function underWayLine(title: string): string {
   return `“${title}” is under way.`;
 }
 
-/** Said while the run works on its own: closing the wizard stops nothing. */
-export const CLOSE_ANY_TIME =
-  'Closing the wizard stops nothing: the run carries on, and the Funding list in the header opens it again.';
-
 /** Said once the run is done. */
 export const RUN_DONE = 'Done. Dismiss takes the run off the Funding list, for everyone.';
 
@@ -499,11 +495,6 @@ export function FundingRunWizard({ run, onClose }: FundingRunWizardProps): React
             <Alert severity="error">{run.failure ?? RUN_FAILED}</Alert>
           ) : null}
 
-          {busy ? (
-            <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-              {CLOSE_ANY_TIME}
-            </Typography>
-          ) : null}
           {error ? <Alert severity="error">{error}</Alert> : null}
         </Stack>
       </DialogContent>
