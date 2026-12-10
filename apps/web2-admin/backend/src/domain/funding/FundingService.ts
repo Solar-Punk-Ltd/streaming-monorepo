@@ -159,8 +159,9 @@ export function managerCode(error: unknown): ManagerFundingError['code'] | null 
 export function managerProblem(error: unknown): string {
   switch (managerCode(error)) {
     case 'unreachable':
-    case 'timeout':
       return 'The manager could not be reached.';
+    case 'timeout':
+      return 'The manager did not answer in time.';
     case 'funding_off':
       return "The manager's funding API is off: the manager has no MANAGER_API_TOKEN.";
     case 'unauthorized':

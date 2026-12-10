@@ -449,7 +449,7 @@ describe('refusing a request, nothing journalled', () => {
     const error = await refusal(funding.chequebookOperations(TEST_OPERATOR, toTarget(STAGE_NODE)));
 
     assert.ok(error instanceof FundingManagerUnavailableError);
-    assert.equal(error.message, 'The manager could not be reached. Nothing was sent.');
+    assert.equal(error.message, 'The manager did not answer in time. Nothing was sent.');
     assert.equal(journal.rows.size, 0);
   });
 
