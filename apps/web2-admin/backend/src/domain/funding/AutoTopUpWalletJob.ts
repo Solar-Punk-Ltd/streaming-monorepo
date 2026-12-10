@@ -40,10 +40,13 @@ import type { FundingTransferRow } from './FundingTransferRepository.js';
 import type { StampAutoTopUpStore } from './StampAutoTopUpStore.js';
 
 /**
- * What the wallet job uses of the store: what it sent in the last day, and the warning of a top-up it cannot send for,
- * which it clears once a top-up by contract is confirmed.
+ * What the wallet job uses of the store: what it sent in the last day, the warning of a top-up it cannot send for,
+ * which it clears once a top-up by contract is confirmed, and when each added batch's last top-up was confirmed.
  */
-export type AutoTopUpWalletJobStore = Pick<StampAutoTopUpStore, 'systemSendsSince' | 'raiseWarning' | 'clearWarning'>;
+export type AutoTopUpWalletJobStore = Pick<
+  StampAutoTopUpStore,
+  'systemSendsSince' | 'raiseWarning' | 'clearWarning' | 'lastConfirmedTopUps'
+>;
 
 export interface AutoTopUpWalletJobDeps {
   /**
@@ -528,13 +531,45 @@ export class AutoTopUpWalletJob implements AutoTopUpJobRunner {
       gasNodeIds: sent.gasNodeIds,
     };
     const nodes = input.due.length > 0 ? await this.sendToNodes(context, input) : null;
-    const addedDue = due.filter((stamp) => stamp.stamp.added !== null);
+    const { fresh: addedDue, toppedUp } = await this.addedStillDue(
+      context,
+      due.filter((stamp) => stamp.stamp.added !== null),
+    );
     const contract = addedDue.length > 0 ? await this.topUpByContract(context, input, addedDue, nodes) : null;
     return {
       ok: followed.ok && (nodes?.ok ?? true) && (contract?.ok ?? true),
-      outcome: [...(nodes ? [nodes.outcome] : []), ...(contract ? [contract.outcome] : []), ...followed.notes].join(
-        ' ',
-      ),
+      outcome: [
+        ...(nodes ? [nodes.outcome] : []),
+        ...(contract ? [contract.outcome] : []),
+        ...toppedUp.map(
+          (stamp) =>
+            `${stamp.stamp.added?.label ?? stamp.node.label} was topped up after the reading this run works from, so it waits for the next reading.`,
+        ),
+        ...followed.notes,
+      ].join(' '),
+    };
+  }
+
+  /**
+   * The due added batches whose last top-up was confirmed before the inventory was read, and those confirmed after it,
+   * whose time left the reading does not hold yet: a top-up that `followUp` or a person's run just found confirmed would
+   * otherwise read as due still, with the send lock free, and be asked for again.
+   */
+  private async addedStillDue(
+    context: AutoTopUpTickContext,
+    due: readonly ReadyStamp[],
+  ): Promise<{ fresh: ReadyStamp[]; toppedUp: ReadyStamp[] }> {
+    if (due.length === 0) return { fresh: [], toppedUp: [] };
+    const observedAt = Date.parse(context.funding.inventory.observedAt);
+    // The brand wallet's top-ups keep the batch id in lower case, as `0x` and 64 hex digits.
+    const idOf = (stamp: ReadyStamp) => stamp.stamp.mark.batchId.toLowerCase();
+    const confirmed = await this.deps.store.lastConfirmedTopUps(due.map(idOf));
+    const after = new Set(
+      confirmed.filter((topUp) => topUp.confirmedAt.getTime() >= observedAt).map((topUp) => topUp.batchId),
+    );
+    return {
+      fresh: due.filter((stamp) => !after.has(idOf(stamp))),
+      toppedUp: due.filter((stamp) => after.has(idOf(stamp))),
     };
   }
 

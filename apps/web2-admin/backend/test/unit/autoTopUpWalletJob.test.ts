@@ -613,6 +613,34 @@ describe('the wallet job: an added batch, which the brand wallet tops up by cont
     assert.deepEqual(manager.contractCalls, []);
   });
 
+  it('does not top it up again in the run that finds its top-up confirmed, from a reading made before it', async () => {
+    const read = addedInventory(5);
+    // The reading the tick works from was made a minute before the run, before the top-up was confirmed.
+    read.observedAt = new Date(NOW - 60_000).toISOString();
+    const tick = await addedContext([mark(ADDED_NODE, ADDED, alert(25, costAt(5)))], read, {
+      settings: { dailyCeilingPlur: `1${'0'.repeat(20)}` },
+    });
+
+    await job.run(tick);
+    const [approve, topUp] = [...transfers.rows.values()];
+    manager.journalState.set(approve!.requestId, 'confirmed');
+    await job.run(tick);
+    assert.deepEqual(
+      manager.contractCalls.map((call) => call.kind),
+      ['postage_approve', 'postage_topup'],
+    );
+
+    // The top-up is confirmed: the reading still shows the batch due, and the send lock is free.
+    manager.journalState.set(topUp!.requestId, 'confirmed');
+    const result = await job.run(tick);
+    assert.deepEqual(
+      manager.contractCalls.map((call) => call.kind),
+      ['postage_approve', 'postage_topup'],
+    );
+    assert.equal(transfers.rows.size, 2);
+    assert.match(result.outcome, /Partner batch was topped up after the reading this run works from/);
+  });
+
   it('tops it up at once, with no alert, under two look-aheads left', async () => {
     const result = await job.run(await addedContext([mark(ADDED_NODE, ADDED, null)], addedInventory(1.5)));
     assert.match(result.outcome, /without the day of notice/);
