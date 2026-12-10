@@ -197,6 +197,53 @@ describe('what an unresolved attempt refuses', () => {
     assert.equal(harness.attempts.rows.length, 2);
   });
 
+  it("says on the refusal what holds it: the project's own attempt, blocked or running, or another's shared build", async () => {
+    const { harness, row } = await setup();
+    await harness.orchestrator.startDeploy(row('stage'), undefined);
+
+    const holdOf = (name: string) =>
+      harness.orchestrator.startDeploy(row(name), undefined).then(
+        () => assert.fail(`${name} was admitted`),
+        (err: unknown) => {
+          assert.ok(err instanceof DeployAttemptRefusedError);
+          return err.hold;
+        },
+      );
+    assert.equal(await holdOf('stage'), 'own', 'still running');
+    assert.equal(await holdOf('other'), 'shared');
+
+    harness.runner.finish(0, 1);
+    await untilStatus(harness, 'stage', 'ERROR');
+    assert.equal(await holdOf('stage'), 'own', 'blocked');
+  });
+
+  it('answers the admission question read only: no claim, no attempt, no deploy', async () => {
+    const { harness, row } = await setup();
+    assert.equal(await harness.orchestrator.admissionRefusal(row('other')), null);
+    await harness.orchestrator.startDeploy(row('stage'), undefined);
+    harness.runner.finish(0, 1);
+    await untilStatus(harness, 'stage', 'ERROR');
+    const runs = harness.runner.runs.length;
+    const references = harness.ledger.references.length;
+
+    const own = await harness.orchestrator.admissionRefusal(row('stage'));
+    assert.equal(own?.hold, 'own');
+    assert.match(own?.reason ?? '', /blocked deploy attempt/);
+    assert.equal(
+      (await harness.orchestrator.admissionRefusal(row('other')))?.hold,
+      'shared',
+      'a blocked shared-tag attempt still holds the daemon',
+    );
+
+    assert.equal(harness.profiles.statusOf('stage'), 'ERROR', 'nothing was claimed');
+    assert.equal(harness.attempts.rows.length, 1, 'no attempt was written');
+    assert.equal(harness.runner.runs.length, runs, 'no deploy ran');
+    assert.equal(harness.ledger.references.length, references, 'no ledger row was written');
+
+    await harness.orchestrator.releaseAttempt(harness.attempts.rows[0]!.id, 'operator');
+    assert.equal(await harness.orchestrator.admissionRefusal(row('stage')), null, 'admitted once released');
+  });
+
   it('ignores an attempt on another daemon', async () => {
     const { harness, row } = await setup();
     await harness.orchestrator.startDeploy(row('stage'), undefined);

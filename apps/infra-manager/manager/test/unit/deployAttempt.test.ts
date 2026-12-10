@@ -15,7 +15,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { type DeployAttempt, attemptOutcome, whyAdmissionIsRefused } from '../../src/domain/deployAttempts.js';
+import {
+  admissionRefusalOf,
+  type DeployAttempt,
+  attemptOutcome,
+  whyAdmissionIsRefused,
+} from '../../src/domain/deployAttempts.js';
 
 const OPEN: DeployAttempt = {
   target: null,
@@ -184,6 +189,20 @@ describe('whyAdmissionIsRefused', () => {
     assert.match(blocked, /stream-uploader/);
     assert.doesNotMatch(blocked, /on its own/, 'a judged attempt is never judged again');
     assert.match(blocked, /release/);
+  });
+
+  it("says what holds it: the project's own attempt, blocked or still running, or another project's shared build", () => {
+    const request = { daemonId: 'daemon-1', project: 'stage', kind: 'shared' as const };
+
+    for (const holder of [OPEN, blockedOnStage]) {
+      const refusal = admissionRefusalOf(request, [holder]);
+      assert.equal(refusal?.hold, 'own', holder.state);
+      assert.equal(refusal?.reason, whyAdmissionIsRefused(request, [holder]), 'the same sentence as before');
+    }
+    const shared = admissionRefusalOf(request, [openOnOther]);
+    assert.equal(shared?.hold, 'shared');
+    assert.equal(shared?.reason, whyAdmissionIsRefused(request, [openOnOther]));
+    assert.equal(admissionRefusalOf(request, [fixedOnOther]), null);
   });
 
   it('ignores attempts on another daemon and attempts already released', () => {
