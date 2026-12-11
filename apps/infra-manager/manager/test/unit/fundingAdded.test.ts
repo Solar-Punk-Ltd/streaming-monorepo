@@ -16,7 +16,12 @@ import type { FundingInventory } from '@streaming-monorepo/contracts';
 
 import { createFundingAddedRouter } from '../../src/api/routes/fundingAdded.js';
 import { ChainReadError } from '../../src/domain/errors/ChainReadError.js';
-import type { FundingAddedRow, FundingAddedStore } from '../../src/domain/funding/FundingAddedRepository.js';
+import type {
+  FundingAddedChange,
+  FundingAddedRow,
+  FundingAddedStore,
+  FundingAddedUpdate,
+} from '../../src/domain/funding/FundingAddedRepository.js';
 import { type FundingAddedChain, FundingAddedService } from '../../src/domain/funding/FundingAddedService.js';
 import { FundingApiError } from '../../src/domain/funding/FundingApiError.js';
 import { FUNDING_BZZ_TOKEN } from '../../src/domain/funding/FundingInventoryService.js';
@@ -105,8 +110,8 @@ class MemoryStore implements FundingAddedStore {
     this.batchRows.splice(index, 1);
     return true;
   }
-  async setBatchComment(id: string, comment: string | null) {
-    return commented(this.batchRows, id, comment);
+  async updateBatch(id: string, change: FundingAddedChange) {
+    return updated(this.batchRows, id, change);
   }
   async chequebooks() {
     return [...this.chequebookRows];
@@ -122,17 +127,18 @@ class MemoryStore implements FundingAddedStore {
     this.chequebookRows.splice(index, 1);
     return true;
   }
-  async setChequebookComment(id: string, comment: string | null) {
-    return commented(this.chequebookRows, id, comment);
+  async updateChequebook(id: string, change: FundingAddedChange) {
+    return updated(this.chequebookRows, id, change);
   }
 }
 
-function commented(rows: FundingAddedRow[], id: string, comment: string | null): FundingAddedRow | null {
+function updated(rows: FundingAddedRow[], id: string, change: FundingAddedChange): FundingAddedUpdate | null {
   const index = rows.findIndex((each) => each.id === id);
   const row = rows[index];
   if (!row) return null;
-  rows[index] = { ...row, comment };
-  return rows[index] ?? null;
+  const next = { ...row, ...change };
+  rows[index] = next;
+  return { row: next, previousLabel: row.label };
 }
 
 const INVENTORY: FundingInventory = {
@@ -286,20 +292,42 @@ describe('adding a batch', () => {
     const added = await service.addBatch(add(BATCH, 'Chat', 'Paid by the events team'));
     assert.equal(added.comment, 'Paid by the events team');
     assert.equal(store.batchRows[0]?.comment, 'Paid by the events team');
-    const changed = await service.setBatchComment(BATCH.toUpperCase().replace('0X', '0x'), {
+    const changed = await service.editBatch(BATCH.toUpperCase().replace('0X', '0x'), {
       comment: 'Gateway batch',
       requestedBy: 'bob',
     });
-    assert.deepEqual(changed, { ...added, comment: 'Gateway batch' });
+    assert.deepEqual(changed, { ...added, comment: 'Gateway batch', previousLabel: 'Chat' });
     assert.equal((await service.batches())[0]?.comment, 'Gateway batch');
     chain.down = true;
-    const cleared = await service.setBatchComment(BATCH, { comment: null, requestedBy: 'bob' });
+    const cleared = await service.editBatch(BATCH, { comment: null, requestedBy: 'bob' });
     assert.equal(cleared.comment, null);
     assert.equal(cleared.state, 'unknown', 'a change answers even when the chain is silent');
     assert.equal(store.batchRows[0]?.comment, null);
     assert.equal(store.batchRows[0]?.label, 'Chat');
     await refusedWith(
-      service.setBatchComment(`0x${'d4'.repeat(32)}`, { comment: 'x', requestedBy: 'bob' }),
+      service.editBatch(`0x${'d4'.repeat(32)}`, { comment: 'x', requestedBy: 'bob' }),
+      'added_refused',
+      /not on the list/,
+    );
+  });
+
+  it('renames a listed batch, alone or with its comment, answering the label it had before', async () => {
+    const { service, store } = setup();
+    await service.addBatch(add(BATCH, 'operator', 'Chat'));
+    const renamed = await service.editBatch(BATCH, { label: 'Gateway', requestedBy: 'bob' });
+    assert.equal(renamed.label, 'Gateway');
+    assert.equal(renamed.previousLabel, 'operator');
+    assert.equal(renamed.comment, 'Chat', 'a rename leaves the comment');
+    assert.equal(renamed.depth, 20);
+    const both = await service.editBatch(BATCH, { label: 'Events', comment: null, requestedBy: 'bob' });
+    assert.equal(both.previousLabel, 'Gateway');
+    assert.deepEqual(
+      store.batchRows.map((row) => [row.label, row.comment]),
+      [['Events', null]],
+    );
+    assert.equal((await service.batches())[0]?.label, 'Events');
+    await refusedWith(
+      service.editBatch(`0x${'d4'.repeat(32)}`, { label: 'x', requestedBy: 'bob' }),
       'added_refused',
       /not on the list/,
     );
@@ -353,14 +381,30 @@ describe('adding a chequebook', () => {
   it('keeps the comment it was added with, and sets and clears it later', async () => {
     const { service, store } = setup();
     assert.equal((await service.addChequebook(addCheque(CHEQUEBOOK, 'Viewer', 'Viewer node'))).comment, 'Viewer node');
-    const changed = await service.setChequebookComment(CHEQUEBOOK, { comment: 'Second viewer', requestedBy: 'bob' });
+    const changed = await service.editChequebook(CHEQUEBOOK, { comment: 'Second viewer', requestedBy: 'bob' });
     assert.equal(changed.comment, 'Second viewer');
     assert.equal(changed.totalPlur, '7000');
+    assert.equal(changed.previousLabel, 'Viewer');
     assert.equal((await service.chequebooks())[0]?.comment, 'Second viewer');
-    assert.equal((await service.setChequebookComment(CHEQUEBOOK, { comment: null, requestedBy: 'bob' })).comment, null);
+    assert.equal((await service.editChequebook(CHEQUEBOOK, { comment: null, requestedBy: 'bob' })).comment, null);
     assert.equal(store.chequebookRows[0]?.comment, null);
     await refusedWith(
-      service.setChequebookComment(OWNER, { comment: 'x', requestedBy: 'bob' }),
+      service.editChequebook(OWNER, { comment: 'x', requestedBy: 'bob' }),
+      'added_refused',
+      /not on the list/,
+    );
+  });
+
+  it('renames a listed chequebook, answering the label it had before, and refuses one not listed', async () => {
+    const { service, store } = setup();
+    await service.addChequebook(addCheque(CHEQUEBOOK, 'operator', 'Stream watching'));
+    const renamed = await service.editChequebook(CHEQUEBOOK, { label: 'Viewer', requestedBy: 'bob' });
+    assert.equal(renamed.label, 'Viewer');
+    assert.equal(renamed.previousLabel, 'operator');
+    assert.equal(renamed.comment, 'Stream watching');
+    assert.equal(store.chequebookRows[0]?.label, 'Viewer');
+    await refusedWith(
+      service.editChequebook(OWNER, { label: 'x', requestedBy: 'bob' }),
       'added_refused',
       /not on the list/,
     );
@@ -438,9 +482,10 @@ describe('the routes for added batches and chequebooks', () => {
     assert.equal(set.body.comment, 'Gateway');
     const cleared = await call('PATCH', `/added-batches/${BATCH}`, { comment: '', requestedBy: 'alice' });
     assert.equal(cleared.body.comment, null);
+    assert.equal(set.body.previousLabel, 'Chat');
     const noComment = await call('PATCH', `/added-batches/${BATCH}`, { requestedBy: 'alice' });
     assert.equal(noComment.status, 422);
-    assert.match(String(noComment.body.message), /comment/);
+    assert.match(String(noComment.body.message), /a label, a comment or both/);
     const long = await call('PATCH', `/added-batches/${BATCH}`, { comment: 'x'.repeat(121), requestedBy: 'alice' });
     assert.equal(long.status, 422);
     await call('POST', '/added-chequebooks', addCheque(CHEQUEBOOK, 'V'));
@@ -456,6 +501,31 @@ describe('the routes for added batches and chequebooks', () => {
       404,
     );
     assert.equal((await call('PATCH', '/added-batches/not-a-batch', { comment: null, requestedBy: 'a' })).status, 404);
+  });
+
+  it('renames with 200, the item and the label it had before, and refuses a label the contract does not take', async (t) => {
+    const { call, store } = await api(t);
+    await call('POST', '/added-batches', add(BATCH, 'operator', 'Chat'));
+    const renamed = await call('PATCH', `/added-batches/${BATCH}`, { label: ' Gateway ', requestedBy: 'alice' });
+    assert.equal(renamed.status, 200);
+    assert.equal(renamed.body.label, 'Gateway');
+    assert.equal(renamed.body.previousLabel, 'operator');
+    assert.equal(renamed.body.comment, 'Chat');
+    const empty = await call('PATCH', `/added-batches/${BATCH}`, { label: '  ', requestedBy: 'alice' });
+    assert.equal(empty.status, 422);
+    assert.match(String(empty.body.message), /label/);
+    assert.equal(store.batchRows[0]?.label, 'Gateway');
+    await call('POST', '/added-chequebooks', addCheque(CHEQUEBOOK, 'operator'));
+    const cheque = await call('PATCH', `/added-chequebooks/${CHEQUEBOOK}`, {
+      label: 'Viewer',
+      comment: 'Stream watching',
+      requestedBy: 'alice',
+    });
+    assert.equal(cheque.status, 200);
+    assert.deepEqual(
+      [cheque.body.label, cheque.body.comment, cheque.body.previousLabel],
+      ['Viewer', 'Stream watching', 'operator'],
+    );
   });
 
   it('removes a batch, and refuses one that is not listed with 422', async (t) => {
