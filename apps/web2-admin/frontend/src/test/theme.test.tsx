@@ -380,3 +380,18 @@ describe('the look the console wears', () => {
     expect(screen.getByTestId('accent')).toHaveTextContent(THEME_TOKENS.swarm.colors.primary);
   });
 });
+
+describe('the page', () => {
+  /** The CSS rules the page's style tags carry, one per tag, as written: `selector{declarations}`. */
+  const pageRules = () => [...document.head.querySelectorAll('style')].map((style) => style.textContent ?? '');
+
+  it.each(ADMIN_THEME_NAMES)('scrolls with no scrollbar of its own in %s', (name) => {
+    saveThemeChoice(name);
+    renderWithProviders(<AppShell>{null}</AppShell>);
+
+    const rules = pageRules();
+    expect(rules).toContainEqual(expect.stringMatching(/^html\{[^}]*scrollbar-width:none;/));
+    expect(rules).toContainEqual(expect.stringMatching(/^html::-webkit-scrollbar\{display:none;\}/));
+    expect(rules.filter((rule) => /^(html|body)\{/.test(rule))).not.toContainEqual(expect.stringContaining('overflow'));
+  });
+});

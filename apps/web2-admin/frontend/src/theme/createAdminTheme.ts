@@ -50,6 +50,16 @@ export function createAdminTheme(name: AdminThemeName): Theme {
     },
     shape: { borderRadius: tokens.radius },
     components: {
+      // The page scrolls with no scrollbar of its own, so a browser that keeps
+      // scrollbars in view draws none beside it. The wheel, the trackpad and the
+      // keys still scroll it, and a frame that scrolls inside the page keeps its
+      // own. `scrollbar-width` hides it, `::-webkit-scrollbar` in a browser that
+      // does not read that.
+      MuiCssBaseline: {
+        styleOverrides: {
+          html: { scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } },
+        },
+      },
       MuiAppBar: {
         styleOverrides: {
           root: {

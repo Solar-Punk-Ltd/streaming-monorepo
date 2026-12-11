@@ -283,6 +283,10 @@ Every page after sign-in has the same header, and it stays at the top while the 
 console's name, which leads to the streams, the indicators of the export, the archive and the
 [funding runs](#funding-runs) on the server, the build line, and the user menu.
 
+No page has a scrollbar of its own, in any look, so a browser that keeps scrollbars in view draws
+none beside it: the wheel, the trackpad and the keys scroll the page. A frame that scrolls inside a
+page, such as the History tab's table, keeps its own.
+
 ### Sign in, `#/login`
 
 Username, password and Log in. The API's error text shows inline. On a database with no users the
