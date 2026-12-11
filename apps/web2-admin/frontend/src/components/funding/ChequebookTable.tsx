@@ -196,7 +196,23 @@ function AddedCard({
   );
 }
 
-/** Who pays, in the wallet columns of a chequebook the brand wallet deposits into. */
+/**
+ * What the brand wallet holds after the deposits it makes by contract, into every ticked added chequebook and stage
+ * gateway's that moves, shown as a node's wallet after is, and named under it: the row's own wallet, if it has one,
+ * pays nothing.
+ */
+function BrandWalletAfter({ ledger }: { ledger: ChequebookLedger | undefined }) {
+  return (
+    <Stack spacing={0.25} sx={{ alignItems: 'flex-end' }}>
+      <WalletAfter ledger={ledger} />
+      <Typography variant="caption" noWrap sx={{ color: 'text.secondary' }}>
+        Brand wallet
+      </Typography>
+    </Stack>
+  );
+}
+
+/** Who pays, in the wallet column of an added chequebook, which the brand wallet deposits into. */
 function BrandWallet() {
   return (
     <Typography variant="body2" noWrap sx={{ color: 'text.secondary' }}>
@@ -276,7 +292,7 @@ function ChequebookRow({
             {!line?.move ? (
               <Dash />
             ) : contract ? (
-              <BrandWallet />
+              <BrandWalletAfter ledger={check?.brandLedger ?? undefined} />
             ) : (
               <WalletAfter ledger={check?.ledgerOf.get(node.nodeId)} />
             )}

@@ -180,6 +180,21 @@ function WalletAfter({ ledger }: { ledger: NodeLedger | undefined }) {
   );
 }
 
+/**
+ * What the brand wallet holds after the top-ups it pays by contract, those of every ticked added batch, shown as a
+ * node's wallet after is, and named under it: an added batch has no node of its own.
+ */
+function BrandWalletAfter({ ledger }: { ledger: NodeLedger | undefined }) {
+  return (
+    <Stack spacing={0.25} sx={{ alignItems: 'flex-end' }}>
+      <WalletAfter ledger={ledger} />
+      <Typography variant="caption" noWrap sx={{ color: 'text.secondary' }}>
+        Brand wallet
+      </Typography>
+    </Stack>
+  );
+}
+
 /** A ticked dilution's time left after, in red with the quote's own refusal under it when it would be under 7 days. */
 function DiluteAfter({ line }: { line: StampLine }) {
   if (line.ttlAfterSeconds === null) return <Dash />;
@@ -245,9 +260,7 @@ function AfterCells({
         {!line ? (
           <Dash />
         ) : isAddedFundingId(node.nodeId) ? (
-          <Typography variant="body2" noWrap sx={{ color: 'text.secondary' }}>
-            Brand wallet
-          </Typography>
+          <BrandWalletAfter ledger={check?.brandLedger ?? undefined} />
         ) : (
           <WalletAfter ledger={check?.ledgerOf.get(node.nodeId)} />
         )}
