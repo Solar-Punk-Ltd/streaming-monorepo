@@ -79,8 +79,11 @@ const TOPUP_ABI = [
   },
 ] as const;
 
-/** The account of a manager that relays contract calls: its suggested gas for an approval and a top-up. */
-const CALLS_ACCOUNT = { gasBzzApprove: '65000', gasPostageTopUp: '300000' };
+/**
+ * The account of a manager that relays contract calls: its suggested gas for an approval and a top-up, the manager's
+ * own figures, since a top-up on Gnosis Chain can take over 600,000 gas.
+ */
+const CALLS_ACCOUNT = { gasBzzApprove: '65000', gasPostageTopUp: '1000000' };
 
 function addedBatch(over: Partial<FundingAddedBatch> = {}): FundingAddedBatch {
   return {
@@ -179,7 +182,7 @@ describe('a top-up of an added batch by contract', () => {
       args: [getAddress(FUNDING_POSTAGE_STAMP), BigInt(QUOTE.costPlur)],
     });
     assert.equal(topUp?.to, FUNDING_POSTAGE_STAMP.toLowerCase());
-    assert.equal(topUp?.gas, 300_000n);
+    assert.equal(topUp?.gas, 1_000_000n);
     assert.deepEqual(decodeFunctionData({ abi: TOPUP_ABI, data: topUp?.data as Hex }), {
       functionName: 'topUp',
       args: [ADDED_BATCH, BigInt(QUOTE.amountPerChunkPlur)],

@@ -682,7 +682,8 @@ batch or chequebook it may not make a call for is 404 `unknown_node`. None sends
 - **The postage contract's `topUp`** reverts for a batch it does not hold, one that has expired,
   one no deeper than its minimum bucket depth, a top-up that leaves less than a day of balance at
   today's price, and while the contract is paused. It cannot be estimated before its approval is
-  mined, which is why the manager suggests a fixed gas limit for it.
+  mined, which is why the manager suggests a fixed gas limit for it: 1,000,000, since taking the
+  batch out of the contract's ordered tree and putting it back can cost over 600,000 gas.
 
 ### Added batches and chequebooks
 

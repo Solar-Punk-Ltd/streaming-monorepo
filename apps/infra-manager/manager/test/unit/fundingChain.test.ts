@@ -284,6 +284,12 @@ describe('GET /api/admin-funding/accounts/:address', () => {
     });
   });
 
+  it('suggests a top-up gas limit with a quarter to spare above the 639,558 gas a top-up took on Gnosis Chain', () => {
+    // The postage contract's tree work, not the batch's size, sets a top-up's gas. The figure is the estimate of a
+    // `topUp` of a depth-18 batch that ran out of gas at a limit of 300,000.
+    assert.ok(FUNDING_GAS_POSTAGE_TOPUP >= (639_558n * 5n) / 4n, `${FUNDING_GAS_POSTAGE_TOPUP} leaves too little room`);
+  });
+
   it('answers chain_unreachable when the chain does not answer, or the manager has no endpoint for it', async () => {
     const down = setup();
     down.chain.down = true;

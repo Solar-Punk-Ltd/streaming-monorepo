@@ -1823,8 +1823,8 @@ back, one top-up or deposit at a time. The approval allows exactly the top-up's 
 `topUp` is relayed only once the approval is confirmed, at the next refresh of its bulk. `approve`
 sets the allowance: a `topUp` that fails leaves its allowance behind, and the next approval
 replaces it. The gas limits are the manager's suggestion, held to the admin's ceilings: 100,000 for
-an approval and a deposit, as for an xBZZ transfer, and 500,000 for a top-up. The audit entry is
-`funding.transfer.request` with every call.
+an approval and a deposit, as for an xBZZ transfer, and 1,500,000 for a top-up, which can take over
+600,000 gas. The audit entry is `funding.transfer.request` with every call.
 
 ### Buying a new batch
 

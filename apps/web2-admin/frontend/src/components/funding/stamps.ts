@@ -10,6 +10,7 @@ import {
   XBZZ_DECIMALS,
   type AdminFundingNode,
   type ArchiveStamp,
+  type BrandWalletView,
   type FundingAddedBatch,
   type FundingBatch,
   type FundingDiluteSteps,
@@ -86,6 +87,8 @@ type Inventory = Pick<FundingView, 'stages' | 'catalogue'> & {
   archiveStamps?: readonly ArchiveStamp[] | null;
   /** The batches added by hand, which the brand wallet tops up by contract. Absent, the tab lists no such group. */
   addedBatches?: readonly FundingAddedBatch[];
+  /** The brand wallet as the view read it, which pays for the added batches. Absent or null, it was not read. */
+  wallet?: BrandWalletView | null;
 };
 
 /** Said in an added batch's row on a dilution: the brand wallet tops it up by contract, and dilutes nothing. */
@@ -413,6 +416,12 @@ export interface StampCheck {
    * is listed: the nodes the funding wizard funds come from it.
    */
   ledgerOf: ReadonlyMap<string, NodeLedger>;
+  /**
+   * The ledger of the brand wallet, which tops up every ticked added batch by contract: what those top-ups cost in all
+   * and what it holds after them. Null when no added batch is ticked or the view did not read the brand wallet. It is
+   * not among the funding wizard's needs, which only nodes have.
+   */
+  brandLedger: NodeLedger | null;
   /** What the ticked top-ups cost in all, in PLUR, or null for a dilution and while a cost is not known. */
   totalCostPlur: string | null;
   /** Why the operation cannot be asked for, in the order the page says them; empty when it can. */
@@ -518,7 +527,7 @@ export function checkStamps(view: Inventory & Pick<FundingView, 'postage'>, sele
 
   if (lines.length === 0) {
     problems.push(topUp ? 'Tick a batch to top it up.' : 'Tick a batch to dilute it.');
-    return { lines, lineOf, ledgerOf: ledgers, totalCostPlur: topUp ? '0' : null, problems };
+    return { lines, lineOf, ledgerOf: ledgers, brandLedger: null, totalCostPlur: topUp ? '0' : null, problems };
   }
 
   if (topUp && days.kind === 'invalid') problems.push(days.problem);
@@ -556,7 +565,33 @@ export function checkStamps(view: Inventory & Pick<FundingView, 'postage'>, sele
   }
 
   const totalCostPlur = priced ? sumBaseUnits(lines.map((line) => line.costPlur ?? '0')) : null;
-  return { lines, lineOf, ledgerOf: ledgers, totalCostPlur, problems };
+  return {
+    lines,
+    lineOf,
+    ledgerOf: ledgers,
+    brandLedger: brandLedgerOf(view.wallet, lines, priced),
+    totalCostPlur,
+    problems,
+  };
+}
+
+/**
+ * The brand wallet's ledger for the ticked added batches, which it tops up by contract: what they cost in all against
+ * what it holds, worked out as a node's ledger is for its own batches. Null when none of them is ticked or the view did
+ * not read the brand wallet. A shortfall is said in the rows of the added batches and does not hold Start Wizard back:
+ * the run's operation refuses it before any call is signed.
+ */
+function brandLedgerOf(
+  wallet: BrandWalletView | null | undefined,
+  lines: readonly StampLine[],
+  priced: boolean,
+): NodeLedger | null {
+  const added = lines.filter((line) => isAddedFundingId(line.node.nodeId));
+  const xbzz = unitsOf(wallet?.xbzzPlur ?? null);
+  const xdai = unitsOf(wallet?.xdaiWei ?? null);
+  if (added.length === 0 || xbzz === null || xdai === null) return null;
+  const cost = priced ? added.reduce((sum, line) => sum + BigInt(line.costPlur ?? '0'), 0n) : null;
+  return ledgerFor(cost, xbzz, xdai);
 }
 
 /**

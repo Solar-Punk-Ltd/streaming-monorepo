@@ -6,6 +6,7 @@ import {
   type ArchiveBuyChoice,
   type BatchBuyChoice,
   type FundingRunBatch,
+  type FundingRunHold,
   type FundingRunNeedRequest,
   type FundingRunStartRequest,
 } from '@streaming-monorepo/web2-admin-common';
@@ -209,4 +210,23 @@ export function useRunChanges(onChange: () => void): void {
     seen.current = changes;
     onChange();
   }, [changes, onChange]);
+}
+
+/**
+ * Calls `onFinish` with what a run held, its batches or chequebooks, each time a read of the runs finds a run finished,
+ * done or failed, that an earlier read found open: what it held is free again for another operation, so a tab can
+ * untick it and it is not asked for twice by mistake. The holds are worked out from the run's choice, since a finished
+ * run holds nothing any more. Not for a run already finished when it is first read, nor for one that left the list
+ * while open, cancelled with nothing moved.
+ */
+export function useRunFinishes(onFinish: (held: readonly FundingRunHold[]) => void): void {
+  const { runs } = useFundingRuns();
+  const open = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const wasOpen = open.current;
+    open.current = new Set(runs.filter((run) => run.state === 'open').map((run) => run.id));
+    for (const run of runs) {
+      if (run.state !== 'open' && wasOpen.has(run.id)) onFinish(fundingRunHolds(run.choice));
+    }
+  }, [runs, onFinish]);
 }
