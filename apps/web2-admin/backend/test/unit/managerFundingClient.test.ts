@@ -808,16 +808,20 @@ describe('ManagerFundingClient: added batches and chequebooks', () => {
     ...over,
   });
 
-  it('adds with the comment, and sets or clears a comment with PATCH, naming the admin user who asked', async () => {
-    const { client, seen } = clientOn(({ url }) =>
-      Response.json(
-        url.includes('chequebooks') ? listedChequebook({ comment: null }) : listedBatch({ comment: 'Gateway' }),
-      ),
+  it('adds with the comment, and changes a label or a comment with PATCH, naming the admin user who asked', async () => {
+    const { client, seen } = clientOn(({ method, url }) =>
+      Response.json({
+        ...(url.includes('chequebooks') ? listedChequebook({ comment: null }) : listedBatch({ comment: 'Gateway' })),
+        ...(method === 'PATCH' ? { previousLabel: 'operator' } : {}),
+      }),
     );
 
     assert.equal((await client.addBatch(ADDED_BATCH, 'Partner batch', 'Gateway', 'alice')).comment, 'Gateway');
-    assert.equal((await client.setBatchComment(ADDED_BATCH, 'Gateway', 'alice')).comment, 'Gateway');
-    assert.equal((await client.setChequebookComment(ADDED_CHEQUEBOOK, null, 'alice')).comment, null);
+    const edited = await client.editBatch(ADDED_BATCH, { comment: 'Gateway' }, 'alice');
+    assert.equal(edited.comment, 'Gateway');
+    assert.equal(edited.previousLabel, 'operator');
+    const renamed = await client.editChequebook(ADDED_CHEQUEBOOK, { label: 'Viewer', comment: null }, 'alice');
+    assert.equal(renamed.previousLabel, 'operator');
     await client.addChequebook(ADDED_CHEQUEBOOK, 'Partner chequebook', null, 'alice');
 
     assert.deepEqual(
@@ -834,7 +838,7 @@ describe('ManagerFundingClient: added batches and chequebooks', () => {
       [
         { batchId: ADDED_BATCH, label: 'Partner batch', comment: 'Gateway', requestedBy: 'alice' },
         { comment: 'Gateway', requestedBy: 'alice' },
-        { comment: null, requestedBy: 'alice' },
+        { label: 'Viewer', comment: null, requestedBy: 'alice' },
         { address: ADDED_CHEQUEBOOK, label: 'Partner chequebook', comment: null, requestedBy: 'alice' },
       ],
     );
@@ -853,11 +857,19 @@ describe('ManagerFundingClient: added batches and chequebooks', () => {
     assert.equal(read.addedChequebooks?.[0]?.comment, null);
   });
 
-  it("carries the manager's refusal of a comment change with its code and sentence", async () => {
+  it('takes a change answered without the label before it as a bad answer', async () => {
+    const { client } = clientOn(() => Response.json(listedBatch()));
+
+    const error = await failure(() => client.editBatch(ADDED_BATCH, { label: 'x' }, 'alice'));
+
+    assert.equal(error.code, 'bad_answer');
+  });
+
+  it("carries the manager's refusal of a change with its code and sentence", async () => {
     const sentence = 'This batch is not on the list of added batches.';
     const { client } = clientOn(() => Response.json({ error: 'added_refused', message: sentence }, { status: 422 }));
 
-    const error = await failure(() => client.setBatchComment(ADDED_BATCH, 'x', 'alice'));
+    const error = await failure(() => client.editBatch(ADDED_BATCH, { comment: 'x' }, 'alice'));
 
     assert.equal(error.code, 'added_refused');
     assert.equal(error.message, sentence);

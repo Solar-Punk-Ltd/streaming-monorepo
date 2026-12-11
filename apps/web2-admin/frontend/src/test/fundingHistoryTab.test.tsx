@@ -848,6 +848,14 @@ describe("the History tab: the brand wallet's contract calls and added items", (
       node: { id: `added:${CHEQUEBOOK}`, label: 'Partner chequebook' },
       detail: { added: 'chequebook', id: CHEQUEBOOK, comment: null },
     },
+    {
+      ...base,
+      kind: 'added_label',
+      id: 'audit:a5',
+      at: '2026-11-29T11:53:00.000Z',
+      node: { id: `added:${CHEQUEBOOK}`, label: 'Viewer' },
+      detail: { added: 'chequebook', id: CHEQUEBOOK, previousLabel: 'operator', label: 'Viewer' },
+    },
   ];
 
   it('shows each call and each add or removal by its action, its target as the label and the id, and its user', async () => {
@@ -913,5 +921,23 @@ describe("the History tab: the brand wallet's contract calls and added items", (
     fireEvent.click(opener('audit:a4', 'Comment changed'));
     const cleared = within(await screen.findByRole('dialog', { name: 'Comment changed' }));
     expect(cleared.getByText('Comment').nextSibling).toHaveTextContent('Cleared');
+  });
+
+  it('shows a rename by its new label, with the label before under it, and both in its details', async () => {
+    serve(() => makeHistoryView(LINES));
+    await openLines();
+
+    expect(row('audit:a5').getByText('Renamed')).toBeInTheDocument();
+    expect(row('audit:a5').getByText('Viewer')).toBeInTheDocument();
+    expect(row('audit:a5').getByText('from operator')).toBeInTheDocument();
+    expect(
+      row('audit:a5').getByRole('button', { name: `Copy chequebook address ${shortHex(CHEQUEBOOK)}` }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(opener('audit:a5', 'Renamed'));
+    const renamed = within(await screen.findByRole('dialog', { name: 'Renamed' }));
+    expect(renamed.getByText('Chequebook').nextSibling).toHaveTextContent(CHEQUEBOOK);
+    expect(renamed.getByText('Label').nextSibling).toHaveTextContent('operator → Viewer');
+    expect(renamed.getByText('On chain').nextSibling).toHaveTextContent('Nothing changed');
   });
 });

@@ -26,7 +26,9 @@ import type {
   FundingStampOperationStatus,
   FundingTransferAnswer,
   FundingAddedBatch,
+  FundingAddedBatchEditAnswer,
   FundingAddedChequebook,
+  FundingAddedChequebookEditAnswer,
   FundingRelayRequest,
   FundingTransferRequest,
   FundingTransferState,
@@ -71,7 +73,7 @@ import {
   type NewFundingTransfer,
   type SendLockOutcome,
 } from '../../../src/domain/funding/FundingTransferRepository.js';
-import { ManagerFundingError } from '../../../src/domain/funding/ManagerFundingClient.js';
+import { type FundingAddedChange, ManagerFundingError } from '../../../src/domain/funding/ManagerFundingClient.js';
 
 import { STAGE_ID } from './stageFakes.js';
 
@@ -478,28 +480,36 @@ export class FakeFundingManager implements FundingManager, FundingStampManager, 
     return { address, label, comment, totalPlur: '0', readError: null, addedAt: '2026-12-09T10:00:00.000Z' };
   }
 
-  /** The label a comment change answers its item with. */
-  commentedLabel = 'Partner';
+  /** The label a change finds its item with, which it answers as `previousLabel`. */
+  previousLabel = 'Partner';
 
-  async setBatchComment(batchId: string, comment: string | null, requestedBy: string): Promise<FundingAddedBatch> {
-    this.addedCalls.push(`comment batch ${batchId}${commentNote(comment)} by ${requestedBy}`);
-    await Promise.resolve();
-    if (this.addedError) throw this.addedError;
-    return this.addedBatchOf(batchId, this.commentedLabel, comment);
-  }
-
-  async setChequebookComment(
-    address: string,
-    comment: string | null,
+  async editBatch(
+    batchId: string,
+    change: FundingAddedChange,
     requestedBy: string,
-  ): Promise<FundingAddedChequebook> {
-    this.addedCalls.push(`comment chequebook ${address}${commentNote(comment)} by ${requestedBy}`);
+  ): Promise<FundingAddedBatchEditAnswer> {
+    this.addedCalls.push(`edit batch ${batchId}${changeNote(change)} by ${requestedBy}`);
     await Promise.resolve();
     if (this.addedError) throw this.addedError;
     return {
+      ...this.addedBatchOf(batchId, change.label ?? this.previousLabel, change.comment ?? null),
+      previousLabel: this.previousLabel,
+    };
+  }
+
+  async editChequebook(
+    address: string,
+    change: FundingAddedChange,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebookEditAnswer> {
+    this.addedCalls.push(`edit chequebook ${address}${changeNote(change)} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return {
+      previousLabel: this.previousLabel,
       address,
-      label: this.commentedLabel,
-      comment,
+      label: change.label ?? this.previousLabel,
+      comment: change.comment ?? null,
       totalPlur: '0',
       readError: null,
       addedAt: '2026-12-09T10:00:00.000Z',
@@ -1043,4 +1053,12 @@ export class InMemoryFundingChequebookStore implements FundingChequebookStore {
 /** A comment as a fake call names it: none, or the comment in quotes. */
 function commentNote(comment: string | null): string {
   return comment === null ? '' : ` "${comment}"`;
+}
+
+/** A change as the fake's calls name it: ` label "…"`, then ` comment "…"` or ` comment cleared`. */
+function changeNote(change: FundingAddedChange): string {
+  const label = change.label === undefined ? '' : ` label "${change.label}"`;
+  const comment =
+    change.comment === undefined ? '' : change.comment === null ? ' comment cleared' : ` comment "${change.comment}"`;
+  return `${label}${comment}`;
 }

@@ -8,6 +8,7 @@ import {
   DILUTE_MAX_STEPS,
   FUNDING_STAMP_OPERATION_KINDS,
   FUNDING_TRANSFER_KINDS,
+  type FundingAddedEditRequest,
   type FundingChequebookOperationsRequest,
   type FundingStampOperationKind,
   type FundingTransferKind,
@@ -346,10 +347,20 @@ export const fundingAddedChequebookSchema = object({
 /** `DELETE` an added batch or chequebook: `FundingAddedRemovalRequest`. */
 export const fundingAddedRemovalSchema = object({ password }).noUnknown(true);
 
-/** `PATCH` an added batch or chequebook: `FundingAddedCommentRequest`. The comment is named, as a string or null. */
-export const fundingAddedCommentSchema = object({
-  comment: addedComment.defined('comment is required'),
-}).noUnknown(true);
+/**
+ * `PATCH` an added batch or chequebook: `FundingAddedEditRequest`. The label as for an addition, the comment as a string
+ * or null, and at least one of the two. It takes no password.
+ */
+export const fundingAddedEditSchema = object({
+  label: addedLabel.optional(),
+  comment: addedComment.optional(),
+})
+  .noUnknown(true)
+  .test(
+    'label-or-comment',
+    'label or comment is required',
+    (value) => value.label !== undefined || value.comment !== undefined,
+  );
 
 /** A comment as the manager is asked for it: trimmed, and null for none. */
 export function addedCommentOf(comment: string | null | undefined): string | null {
@@ -357,7 +368,15 @@ export function addedCommentOf(comment: string | null | undefined): string | nul
   return trimmed === '' ? null : trimmed;
 }
 
-/** The batch id in the path of an added batch's removal or comment. */
+/** A change as the manager is asked for it: the label trimmed and the comment as {@link addedCommentOf} gives it. */
+export function addedChangeOf(body: FundingAddedEditRequest): { label?: string; comment?: string | null } {
+  return {
+    ...(body.label !== undefined ? { label: body.label.trim() } : {}),
+    ...(body.comment !== undefined ? { comment: addedCommentOf(body.comment) } : {}),
+  };
+}
+
+/** The batch id in the path of an added batch's removal or change. */
 export const fundingAddedBatchParamSchema = object({
   batchId: string().required().matches(BATCH_ID_RE, 'batchId must be 0x and 64 hex digits'),
 }).strict();

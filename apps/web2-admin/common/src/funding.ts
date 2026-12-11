@@ -76,11 +76,12 @@ export const FUNDING_CHEQUEBOOK_OPERATIONS_ADMIN_PATH = `${FUNDING_PATH}/chequeb
  * `POST` {@link FundingAddedBatchRequest}: add a batch the brand wallet tops up by contract, without the password; 201
  * `FundingAddedBatch`. `DELETE` {@link fundingAddedBatchAdminPath} with {@link FundingAddedRemovalRequest} takes one off
  * the list behind the acting user's password, changing nothing on the chain. `PATCH` it with
- * {@link FundingAddedCommentRequest} sets or clears its comment, without the password; 200 `FundingAddedBatch`.
+ * {@link FundingAddedEditRequest} changes its label, sets or clears its comment, or both, without the password; 200
+ * `FundingAddedBatch`.
  */
 export const FUNDING_ADDED_BATCHES_ADMIN_PATH = `${FUNDING_PATH}/added-batches`;
 
-/** `DELETE` {@link FundingAddedRemovalRequest}: take an added batch off the list. `PATCH`: set or clear its comment. */
+/** `DELETE` {@link FundingAddedRemovalRequest}: take an added batch off the list. `PATCH`: change its label or comment. */
 export function fundingAddedBatchAdminPath(batchId: string): string {
   return `${FUNDING_ADDED_BATCHES_ADMIN_PATH}/${batchId.toLowerCase()}`;
 }
@@ -88,11 +89,11 @@ export function fundingAddedBatchAdminPath(batchId: string): string {
 /**
  * `POST` {@link FundingAddedChequebookRequest}: add a chequebook the brand wallet deposits into by contract, without the
  * password; 201 `FundingAddedChequebook`. `DELETE` {@link fundingAddedChequebookAdminPath} takes one off, behind the
- * acting user's password, and `PATCH` sets or clears its comment, as for a batch.
+ * acting user's password, and `PATCH` changes its label or comment, as for a batch.
  */
 export const FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH = `${FUNDING_PATH}/added-chequebooks`;
 
-/** `DELETE` {@link FundingAddedRemovalRequest}: take an added chequebook off the list. `PATCH`: set its comment. */
+/** `DELETE` {@link FundingAddedRemovalRequest}: take an added chequebook off the list. `PATCH`: change it. */
 export function fundingAddedChequebookAdminPath(address: string): string {
   return `${FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH}/${address.toLowerCase()}`;
 }
@@ -121,11 +122,13 @@ export interface FundingAddedRemovalRequest {
 }
 
 /**
- * `PATCH` an added batch or chequebook: its comment, at most `FUNDING_ADDED_COMMENT_MAX_LENGTH` characters once
- * trimmed, or null or empty to clear it. It asks for no password, and changes nothing on the chain.
+ * `PATCH` an added batch or chequebook: its new label, as for an addition, its comment, at most
+ * `FUNDING_ADDED_COMMENT_MAX_LENGTH` characters once trimmed or null or empty to clear it, or both; at least one of the
+ * two. What is left out stays. It asks for no password, and changes nothing on the chain.
  */
-export interface FundingAddedCommentRequest {
-  comment: string | null;
+export interface FundingAddedEditRequest {
+  label?: string;
+  comment?: string | null;
 }
 
 /** `GET`: the items of one chequebook bulk, by the `bulkId` its request answered. */

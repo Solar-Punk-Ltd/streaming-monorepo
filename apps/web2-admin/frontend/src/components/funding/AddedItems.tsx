@@ -14,9 +14,9 @@ import { PasswordDialog } from './PasswordDialog';
 
 /**
  * Adding a batch or a chequebook by hand, which the brand wallet then tops up or deposits into by contract, taking one
- * off the list, and its comment. Removing asks for the acting user's password; adding and a comment ask for none. The
- * manager checks an added item on the chain before it lists it, and a removal or a comment changes nothing on the
- * chain. `docs/architecture/funding.md`, "Added batches and chequebooks".
+ * off the list, and changing its label or its comment. Removing asks for the acting user's password; adding and a
+ * change ask for none. The manager checks an added item on the chain before it lists it, and a removal or a change
+ * changes nothing on the chain. `docs/architecture/funding.md`, "Added batches and chequebooks".
  */
 
 export type AddedKind = 'batch' | 'chequebook';
@@ -168,8 +168,8 @@ function AddAddedDialog({ kind, onClose, onAdded }: { kind: AddedKind; onClose: 
   );
 }
 
-/** An added item whose comment is to be set, changed or cleared: its comment now, null when it has none. */
-export interface AddedCommentEdit {
+/** An added item to rename or comment on: its label and its comment now, null when it has none. */
+export interface AddedEdit {
   kind: AddedKind;
   id: string;
   label: string;
@@ -177,33 +177,51 @@ export interface AddedCommentEdit {
 }
 
 /**
- * Sets, changes or clears the comment of an added item, an empty field clearing it. It asks for no password: nothing
- * changes on the chain, and nothing is paid. Open for as long as it is mounted.
+ * Changes the label of an added item, sets, changes or clears its comment, an empty field clearing it, or both. Save
+ * sends only what changed, and does nothing when nothing did. It asks for no password: nothing changes on the chain,
+ * and nothing is paid. Open for as long as it is mounted; its X is the only way out.
  */
-export function AddedCommentDialog({
+export function AddedEditDialog({
   edit,
   onClose,
   onSaved,
 }: {
-  edit: AddedCommentEdit;
+  edit: AddedEdit;
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [label, setLabel] = useState(edit.label);
   const [comment, setComment] = useState(edit.comment ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const problem = addedCommentProblem(comment);
+  const labelProblem = addedLabelProblem(label);
+  const commentProblem = addedCommentProblem(comment);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy || problem) return;
+    if (busy) return;
+    if (label.trim() === '' || labelProblem) {
+      setError(labelProblem ?? 'Type a label.');
+      return;
+    }
+    if (commentProblem) {
+      setError(commentProblem);
+      return;
+    }
+    const change: { label?: string; comment?: string | null } = {};
+    if (label.trim() !== edit.label) change.label = label.trim();
+    if (commentOf(comment) !== edit.comment) change.comment = commentOf(comment);
+    if (change.label === undefined && change.comment === undefined) {
+      onClose();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await api.setFundingAddedComment(edit.kind, edit.id, commentOf(comment));
+      await api.editFundingAdded(edit.kind, edit.id, change);
       onSaved();
     } catch (err: unknown) {
-      setError(errorMessage(err, 'The comment could not be saved.'));
+      setError(errorMessage(err, `The ${edit.kind} could not be saved.`));
       setBusy(false);
     }
   };
@@ -211,27 +229,33 @@ export function AddedCommentDialog({
   return (
     <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
       <form onSubmit={(e) => void submit(e)} noValidate>
-        <DialogTitle>{`Comment on ${edit.label}`}</DialogTitle>
+        <DialogTitle>{`Edit ${edit.label}`}</DialogTitle>
         <DialogContent>
           <Stack spacing={2}>
-            <Typography variant="body2">
-              {`Shown in the ${edit.kind}'s row, under its label. Leave it empty to clear it.`}
-            </Typography>
-            {error ? <Alert severity="error">{error}</Alert> : null}
+            <TextField
+              label="Label"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              disabled={busy}
+              error={labelProblem !== null}
+              helperText={labelProblem ?? ' '}
+              autoFocus
+              fullWidth
+            />
             <TextField
               label="Comment"
               value={comment}
               onChange={(e) => setComment(e.target.value)}
               disabled={busy}
-              error={problem !== null}
-              helperText={problem ?? ' '}
-              autoFocus
+              error={commentProblem !== null}
+              helperText={commentProblem ?? COMMENT_HELP}
               fullWidth
             />
+            {error ? <Alert severity="error">{error}</Alert> : null}
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button type="submit" variant="contained" disabled={busy || problem !== null}>
+          <Button type="submit" variant="contained" disabled={busy || labelProblem !== null || commentProblem !== null}>
             Save
           </Button>
         </DialogActions>
