@@ -44,6 +44,9 @@ its own reading of the node.
   again." A finished run holds no place.
 - **A run holds what its operation acts on.** Start Wizard on anything an open run holds opens that
   run's wizard. A finished run holds nothing.
+- **A run takes the ticks.** A run that starts takes the ticks of the Stamps or the Chequebooks tab.
+  Once it finishes, done or failed, the Funding page unticks the batches or chequebooks it held,
+  should any still be ticked, so an operation that is done is not asked for again by mistake.
 - **The holder comes first.** A start on something an open run holds answers with that run, also
   while all five places are in use.
 - **With nothing to fund** the run starts at Run.

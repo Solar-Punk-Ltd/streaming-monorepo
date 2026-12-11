@@ -662,8 +662,11 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   problem turns it off, as does a start on its way. A bulk of its kind still on its way, which the
   tab follows above the tables, leaves it on: a run started then waits for its turn at Run. A ticked
   batch that an open run holds opens that run's wizard instead, and a refused start, such as all
-  five places being in use, is said in the bar. A run that starts takes the ticks, and the tab reads
-  its view again each time a run moves on. The run's wizard opens over the page
+  five places being in use, is said in the bar. A run that starts takes the ticks, and once it
+  finishes, done or failed, the page unticks the batches it held, should any still be ticked, so a
+  top-up that is done is not asked for again by mistake (`useRunFinishes` in
+  `components/funding/fundingRunStart.ts`). The tab reads its view again each time a run moves on.
+  The run's wizard opens over the page
   (`components/funding/FundingRunWizard.tsx`, [Funding runs](#funding-runs)).
   It draws the run as the admin reads it: what each node needs and whether the brand wallet holds
   it, Send behind the password, Arrival until the admin reads each node holding its target, and then
@@ -691,8 +694,9 @@ the funding wizard.
   "Brand wallet" under it, and in red what it lacks (`brandLedger` in `chequebooks.ts`).
 - The target is in xBZZ, at least 1. Each ticked row then shows its move: a deposit from the node's
   wallet when it is under the target, a withdrawal into the node's wallet when it is over, or no
-  change. Start Wizard starts a funding run as on the Stamps tab (`chequebookRunStart`), with the
-  target and every ticked chequebook, named for the moves by their count, such as "Apply 2
+  change. Start Wizard starts a funding run as on the Stamps tab (`chequebookRunStart`), which takes
+  the ticks and unticks the chequebooks it held once it finishes, with the target and every ticked
+  chequebook, named for the moves by their count, such as "Apply 2
   chequebook moves", a chequebook at the target not counted. The run sends exactly what a deposit
   lacks, with no margin (`fundNeeds` in `components/funding/balance.ts`), and its wizard runs the
   moves in `RunOperation`: their confirm step, then `ChequebookProgress`. While other chequebook

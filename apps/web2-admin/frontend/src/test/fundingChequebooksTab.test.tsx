@@ -76,10 +76,10 @@ const viewsOf = (fetchMock: ReturnType<typeof mockFetch>) =>
  * runs, and `moveOn`, which tells the page a run moved on.
  */
 async function openChequebooks(runs: FakeFundingRuns = fakeFundingRuns()) {
-  const { moveOn } = renderWithRuns(<FundingPage />, runs);
+  const { moveOn, setRuns } = renderWithRuns(<FundingPage />, runs);
   fireEvent.click(screen.getByRole('tab', { name: 'Chequebooks' }));
   await screen.findByRole('heading', { name: 'Main stage' });
-  return { runs, moveOn };
+  return { runs, moveOn, setRuns };
 }
 
 const table = (stage: string) => within(screen.getByRole('table', { name: `Chequebooks of ${stage}` }));
@@ -583,6 +583,21 @@ describe('starting a run for the moves', () => {
     const views = viewsOf(fetchMock);
     await moveOn();
     await waitFor(() => expect(viewsOf(fetchMock)).toBe(views + 1));
+  });
+
+  it('unticks the chequebooks a run held once it finishes, and keeps every other tick and the target', async () => {
+    serve(() => makeChequebookView());
+    const held = makeRun({ choice: moves('2', 'stage-1:bee') });
+    const { setRuns } = await openChequebooks(fakeFundingRuns({ runs: [held] }));
+    typeTarget('2');
+    // Ticked while the run holds it, as Start Wizard leaves a chequebook when it opens that run in place of a new one.
+    tick('stage-1-uploader');
+    tick('rung-720p');
+
+    await setRuns([{ ...held, state: 'done', finishedAt: '2026-12-01T10:10:00.000Z', actions: ['dismiss'] }]);
+    expect(rowOf('Main stage', 'stage-1-uploader').getByRole('checkbox')).not.toBeChecked();
+    expect(rowOf('Main stage', 'rung-720p').getByRole('checkbox')).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Target' })).toHaveValue('2');
   });
 });
 

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Stack, Tab, Tabs, Typography } from '@mui/material';
+import type { FundingRunHold } from '@streaming-monorepo/web2-admin-common';
 
 import { FIRST_AUTO_TOPUP_DRAFT, type AutoTopUpDraft } from '../components/funding/autoTopUp';
 import { AutoTopUpTab } from '../components/funding/AutoTopUpTab';
@@ -7,11 +8,23 @@ import { BalanceTab } from '../components/funding/BalanceTab';
 import type { Drafts } from '../components/funding/balance';
 import { FIRST_CHEQUEBOOK_SELECTION, type ChequebookSelection } from '../components/funding/chequebooks';
 import { ChequebooksTab } from '../components/funding/ChequebooksTab';
+import { useRunFinishes } from '../components/funding/fundingRunStart';
 import { HistoryTab } from '../components/funding/HistoryTab';
 import { FIRST_STAMP_SELECTION, type StampSelection } from '../components/funding/stamps';
 import { StampsTab } from '../components/funding/StampsTab';
+import { withTicks } from '../components/funding/Ticks';
 
 type FundingTab = 'balance' | 'stamps' | 'chequebooks' | 'autotopup' | 'history';
+
+/** `selection` with none of `keys` ticked, or `selection` itself when none of them is. */
+function unticked<S extends { ticked: ReadonlySet<string> }>(selection: S, keys: readonly string[]): S {
+  if (!keys.some((key) => selection.ticked.has(key))) return selection;
+  return { ...selection, ticked: withTicks(selection.ticked, keys, false) };
+}
+
+/** The keys of the holds of one kind. */
+const keysOf = (held: readonly FundingRunHold[], kind: FundingRunHold['kind']) =>
+  held.filter((hold) => hold.kind === kind).map((hold) => hold.key);
 
 /**
  * Funding: keeping the brand's stages alive from the admin. The Balance tab funds the node wallets from the brand
@@ -24,6 +37,8 @@ type FundingTab = 'balance' | 'stamps' | 'chequebooks' | 'autotopup' | 'history'
  * the Stamps tab's operation, days, steps and ticks, the Chequebooks tab's target and ticks, and the Auto top-up tab's
  * numbers as typed. Switching tabs keeps them; a reload or leaving the page does not. Each tab still reads the view
  * afresh when it is shown, and clears its own ticks, with the Balance tab's amounts, once what they ask for is sent.
+ * A funding run that finishes unticks the batches and the chequebooks it held, however they came to be ticked, so an
+ * operation that is done is not asked for again by mistake.
  *
  * Every operation of the Stamps and the Chequebooks tabs runs through the funding wizard as a funding run on the admin
  * server: Start Wizard starts it, and its wizard, which the header holds on every page, sends each node what the
@@ -36,6 +51,15 @@ export function FundingPage() {
   const [stamps, setStamps] = useState<StampSelection>(FIRST_STAMP_SELECTION);
   const [chequebooks, setChequebooks] = useState<ChequebookSelection>(FIRST_CHEQUEBOOK_SELECTION);
   const [autoTopUp, setAutoTopUp] = useState<AutoTopUpDraft>(FIRST_AUTO_TOPUP_DRAFT);
+
+  useRunFinishes(
+    useCallback((held: readonly FundingRunHold[]) => {
+      const batches = keysOf(held, 'batch');
+      const nodes = keysOf(held, 'chequebook');
+      if (batches.length > 0) setStamps((current) => unticked(current, batches));
+      if (nodes.length > 0) setChequebooks((current) => unticked(current, nodes));
+    }, []),
+  );
 
   return (
     <Stack spacing={3}>
