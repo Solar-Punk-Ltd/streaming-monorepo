@@ -627,10 +627,11 @@ describe('the added batches and chequebooks', () => {
       200,
     );
     assert.deepEqual(app.manager.addedCalls, [
-      `comment batch ${ADDED.toLowerCase()} "Gateway batch" by ${USERNAME}`,
-      `comment chequebook ${CHEQUEBOOK} by ${USERNAME}`,
-      `comment chequebook ${CHEQUEBOOK} by ${USERNAME}`,
+      `edit batch ${ADDED.toLowerCase()} comment "Gateway batch" by ${USERNAME}`,
+      `edit chequebook ${CHEQUEBOOK} comment cleared by ${USERNAME}`,
+      `edit chequebook ${CHEQUEBOOK} comment cleared by ${USERNAME}`,
     ]);
+    assert.deepEqual(app.audit.withAction('funding.added.label'), [], 'a comment alone renames nothing');
     assert.deepEqual(
       app.audit.withAction('funding.added.comment').map((entry) => entry.details),
       [
@@ -641,10 +642,51 @@ describe('the added batches and chequebooks', () => {
     );
   });
 
-  it('refuses a comment change of the wrong shape with 400, and one the manager refuses with 409', async () => {
+  it('renames without the password, audited with the new label and the one before, and both at once as two', async () => {
+    const renamed = await fundingCall('PATCH', fundingAddedChequebookAdminPath(CHEQUEBOOK), {
+      label: ' Viewer ',
+      password: 'not-the-password',
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal((renamed.body as { label: string }).label, 'Viewer');
+    assert.equal((renamed.body as { previousLabel?: string }).previousLabel, undefined, 'the browser gets the item');
+    const both = await fundingCall('PATCH', fundingAddedBatchAdminPath(ADDED), {
+      label: 'Gateway',
+      comment: 'Paid by the events team',
+    });
+    assert.equal(both.status, 200);
+    assert.deepEqual(app.manager.addedCalls, [
+      `edit chequebook ${CHEQUEBOOK} label "Viewer" by ${USERNAME}`,
+      `edit batch ${ADDED.toLowerCase()} label "Gateway" comment "Paid by the events team" by ${USERNAME}`,
+    ]);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.label').map((entry) => entry.details),
+      [
+        { kind: 'chequebook', id: CHEQUEBOOK, label: 'Viewer', previousLabel: 'Partner' },
+        { kind: 'batch', id: ADDED.toLowerCase(), label: 'Gateway', previousLabel: 'Partner' },
+      ],
+    );
+    assert.deepEqual(
+      app.audit.withAction('funding.added.comment').map((entry) => entry.details),
+      [{ kind: 'batch', id: ADDED.toLowerCase(), label: 'Gateway', comment: 'Paid by the events team' }],
+    );
+    assert.doesNotMatch(JSON.stringify(app.audit.entries), /not-the-password/);
+  });
+
+  it('audits no rename when the manager had the label already', async () => {
+    const same = await fundingCall('PATCH', fundingAddedBatchAdminPath(ADDED), { label: 'Partner' });
+    assert.equal(same.status, 200);
+    assert.deepEqual(app.audit.withAction('funding.added.label'), []);
+  });
+
+  it('refuses a change of the wrong shape with 400, and one the manager refuses with 409', async () => {
     const path = fundingAddedBatchAdminPath(ADDED);
     assert.equal((await fundingCall('PATCH', path, {})).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { password: 'x' })).status, 400);
     assert.equal((await fundingCall('PATCH', path, { comment: 'x'.repeat(121) })).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { label: '   ' })).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { label: 'x'.repeat(65) })).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { label: null })).status, 400);
     assert.equal(
       (await fundingCall('PATCH', `${FUNDING_ADDED_BATCHES_ADMIN_PATH}/0x12`, { comment: 'x' })).status,
       400,
@@ -655,9 +697,10 @@ describe('the added batches and chequebooks', () => {
     assert.equal(refused.status, 409);
     assert.match(JSON.stringify(refused.body), /not on the list/);
     assert.deepEqual(app.audit.withAction('funding.added.comment'), []);
+    assert.deepEqual(app.audit.withAction('funding.added.label'), []);
   });
 
-  it('refuses a comment change without the cross-site header, and one without a session', async () => {
+  it('refuses a change without the cross-site header, and one without a session', async () => {
     const path = fundingAddedChequebookAdminPath(CHEQUEBOOK);
     const crossSite = await call(app, 'PATCH', path, { cookie, requestedWith: false, body: { comment: 'x' } });
     assert.equal(crossSite.status, 403);

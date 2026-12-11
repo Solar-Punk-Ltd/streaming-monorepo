@@ -72,7 +72,7 @@ while its filter is on, and Clear empties that filter alone. A change reads the 
   | Dilute                        | Each stamp's dilution                                                                                    |
   | Chequebook deposit            | Each node's chequebook deposit, and each deposit by contract                                             |
   | Chequebook withdrawal         | Each node's chequebook withdrawal                                                                        |
-  | Added batches and chequebooks | Each batch or chequebook added to its tab, each one taken off, and each change of its comment            |
+  | Added batches and chequebooks | Each batch or chequebook added to its tab, each one taken off, renamed, and each change of its comment   |
   | Auto top-up settings          | The numbers saved, stamps marked and unmarked, a job paused or resumed, Run now                          |
   | Notifications                 | Each notice on each channel, and each test notice                                                        |
 
@@ -108,6 +108,7 @@ filters, so each page holds only matching lines.
 | Chequebook deposit, withdrawal | the chequebook journal, `funding_chequebook_operations`  | the move's, xBZZ        |
 | Buy stamp                      | `batch_purchases` and `archive_stamp_purchases`          | the batch's cost, xBZZ  |
 | Added to, taken off the list   | the audit log, `funding.added.add` and `.remove`         | none                    |
+| Renamed                        | the audit log, `funding.added.label`                     | none                    |
 | Comment changed                | the audit log, `funding.added.comment`                   | none                    |
 | Auto top-up settings saved     | the audit log, `funding.auto_topup.settings`             | none                    |
 | Marked, mark taken off         | the audit log, `funding.auto_topup.mark` and `.unmark`   | none                    |

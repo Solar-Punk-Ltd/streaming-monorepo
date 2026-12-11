@@ -354,6 +354,22 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           <Fact label="On chain">Nothing changed</Fact>
         </Stack>
       );
+    case 'added_label':
+      return (
+        <Stack spacing={0.5}>
+          <Fact label={line.detail.added === 'batch' ? 'Batch' : 'Chequebook'}>
+            <CopyOnClick
+              value={line.detail.id}
+              label={line.detail.added === 'batch' ? 'Batch id' : 'Chequebook address'}
+              whole
+            />
+          </Fact>
+          <Fact label="Label">
+            {line.detail.previousLabel} → {line.detail.label}
+          </Fact>
+          <Fact label="On chain">Nothing changed</Fact>
+        </Stack>
+      );
     case 'added_comment':
       return (
         <Stack spacing={0.5}>

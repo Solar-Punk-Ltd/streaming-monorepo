@@ -372,16 +372,16 @@ function RemoveAction({ name, onRemove }: { name: string; onRemove: () => void }
 
 /**
  * Under an added batch's id, in place of a node's card: its label, its comment when it has one, and the pencil that
- * sets the comment and the trash button that takes it off the list, behind the password.
+ * changes the label or the comment and the trash button that takes it off the list, behind the password.
  */
 function AddedLines({
   added,
   onRemove,
-  onComment,
+  onEdit,
 }: {
   added: FundingAddedBatch;
   onRemove: ((added: FundingAddedBatch) => void) | null;
-  onComment: ((added: FundingAddedBatch) => void) | null;
+  onEdit: ((added: FundingAddedBatch) => void) | null;
 }) {
   return (
     <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
@@ -396,13 +396,9 @@ function AddedLines({
         ) : null}
       </Stack>
       <Stack direction="row" sx={{ flexShrink: 0 }}>
-        {onComment ? (
-          <Tooltip title="Comment">
-            <IconButton
-              size="small"
-              aria-label={`Comment on the added batch ${added.label}`}
-              onClick={() => onComment(added)}
-            >
+        {onEdit ? (
+          <Tooltip title="Edit">
+            <IconButton size="small" aria-label={`Edit the added batch ${added.label}`} onClick={() => onEdit(added)}>
               <EditIcon fontSize="small" />
             </IconButton>
           </Tooltip>
@@ -533,7 +529,7 @@ function BatchRowView({
   auto,
   onRemove,
   onRemoveAdded,
-  onCommentAdded,
+  onEditAdded,
 }: {
   row: BatchRow;
   group: BatchGroup;
@@ -550,8 +546,8 @@ function BatchRowView({
   onRemove: ((stamp: ArchiveStamp) => void) | null;
   /** Asks for an added batch's removal from the list; null, no row offers it. */
   onRemoveAdded: ((added: FundingAddedBatch) => void) | null;
-  /** Asks to set an added batch's comment; null, no row offers it. */
-  onCommentAdded: ((added: FundingAddedBatch) => void) | null;
+  /** Asks to change an added batch's label or comment; null, no row offers it. */
+  onEditAdded: ((added: FundingAddedBatch) => void) | null;
 }) {
   const { node, batch } = row;
   const why = whyNoTickBox(row, operation);
@@ -594,7 +590,7 @@ function BatchRowView({
                 warningDays={warningDays}
               />
             ) : row.added ? (
-              <AddedLines added={row.added} onRemove={onRemoveAdded} onComment={onCommentAdded} />
+              <AddedLines added={row.added} onRemove={onRemoveAdded} onEdit={onEditAdded} />
             ) : (
               <NodeCard node={node} group={group.nodes} />
             )}
@@ -685,7 +681,7 @@ function tableLabel(group: BatchGroup): string {
  *
  * The added batches' group lists each batch with its label and its comment, when it has one, in place of a node's card,
  * and no fill, which only the node that writes with it knows; with `onRemoveAdded`, each has a trash button that asks
- * for its removal from the list, and with `onCommentAdded` a pencil that sets its comment.
+ * for its removal from the list, and with `onEditAdded` a pencil that changes its label or comment.
  */
 export function BatchTable({
   group,
@@ -700,7 +696,7 @@ export function BatchTable({
   auto = null,
   onRemove = null,
   onRemoveAdded = null,
-  onCommentAdded = null,
+  onEditAdded = null,
 }: {
   group: BatchGroup;
   operation: FundingStampOperationKind;
@@ -720,8 +716,8 @@ export function BatchTable({
   onRemove?: ((stamp: ArchiveStamp) => void) | null;
   /** Asks for an added batch's removal from the list; left out, no row offers it. */
   onRemoveAdded?: ((added: FundingAddedBatch) => void) | null;
-  /** Asks to set an added batch's comment; left out, no row offers it. */
-  onCommentAdded?: ((added: FundingAddedBatch) => void) | null;
+  /** Asks to change an added batch's label or comment; left out, no row offers it. */
+  onEditAdded?: ((added: FundingAddedBatch) => void) | null;
 }) {
   const verb = operation === 'topup' ? 'Top up' : 'Dilute';
   return (
@@ -766,7 +762,7 @@ export function BatchTable({
                   auto={auto}
                   onRemove={onRemove}
                   onRemoveAdded={onRemoveAdded}
-                  onCommentAdded={onCommentAdded}
+                  onEditAdded={onEditAdded}
                 />
               ))}
               {group.missing.map((node) => (

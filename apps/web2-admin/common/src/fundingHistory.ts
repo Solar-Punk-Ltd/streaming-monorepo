@@ -29,6 +29,7 @@ export const FUNDING_HISTORY_PATH = `${FUNDING_PATH}/history`;
  *   approval of the postage contract, and the postage contract's topUp.
  * - `contract_deposit`: the brand wallet's xBZZ transfer into an added chequebook or a stage gateway's.
  * - `added_add`, `added_remove`: a batch or a chequebook added to the Stamps or Chequebooks tab, or taken off it.
+ * - `added_label`: an added batch or chequebook renamed.
  * - `added_comment`: the comment of an added batch or chequebook set, changed or cleared.
  * - `auto_topup_settings`: stamp auto top-up's numbers saved.
  * - `auto_topup_mark`, `auto_topup_unmark`: stamps marked for auto top-up, or the mark taken off them.
@@ -49,6 +50,7 @@ export const FUNDING_HISTORY_KINDS = [
   'contract_deposit',
   'added_add',
   'added_remove',
+  'added_label',
   'added_comment',
   'auto_topup_settings',
   'auto_topup_mark',
@@ -77,6 +79,7 @@ export const FUNDING_HISTORY_KIND_NAMES: Readonly<Record<FundingHistoryKind, str
   contract_deposit: 'Chequebook deposit by contract',
   added_add: 'Added to the list',
   added_remove: 'Taken off the list',
+  added_label: 'Renamed',
   added_comment: 'Comment changed',
   auto_topup_settings: 'Auto top-up settings saved',
   auto_topup_mark: 'Marked for auto top-up',
@@ -131,6 +134,7 @@ export const FUNDING_HISTORY_KIND_GROUP: Readonly<Record<FundingHistoryKind, Fun
   contract_deposit: 'chequebook_deposit',
   added_add: 'added',
   added_remove: 'added',
+  added_label: 'added',
   added_comment: 'added',
   auto_topup_settings: 'auto_topup',
   auto_topup_mark: 'auto_topup',
@@ -350,6 +354,7 @@ export interface FundingHistoryDetailByKind {
   contract_deposit: FundingHistoryContractDetail;
   added_add: FundingHistoryAddedDetail;
   added_remove: FundingHistoryAddedDetail;
+  added_label: FundingHistoryLabelDetail;
   added_comment: FundingHistoryCommentDetail;
   auto_topup_settings: {
     /** The numbers before this save: the save before it, or the defaults when it is the first. */
@@ -418,6 +423,13 @@ export interface FundingHistoryAddedDetail {
   added: 'batch' | 'chequebook';
   /** The batch id, or the chequebook's address, `0x` and hex digits in lower case. */
   id: string;
+}
+
+/** An added batch or chequebook renamed: its label before and after. Nothing changes on the chain. */
+export interface FundingHistoryLabelDetail extends FundingHistoryAddedDetail {
+  /** The label it had before, and the label it has since. */
+  previousLabel: string;
+  label: string;
 }
 
 /** The comment of an added batch or chequebook as a change left it. Nothing changes on the chain. */

@@ -33,8 +33,8 @@ export function historyAmountShort(amount: FundingHistoryAmount): string {
 /**
  * What the Target column says of a line: the node, by the label it had then, and under it the address the action was
  * on, the stamp's batch id or a send's wallet, with what that address is. A line with no node names its stamp by its
- * label, and a change of marks on several stamps counts them. A chequebook move names its node alone, since the admin
- * keeps no chequebook's address.
+ * label, and a change of marks on several stamps counts them. A rename names the item by its new label, and its note
+ * the label before. A chequebook move names its node alone, since the admin keeps no chequebook's address.
  */
 export interface HistoryTarget {
   name: string | null;
@@ -54,7 +54,10 @@ export function historyTarget(line: FundingHistoryLine): HistoryTarget {
   const chequebook =
     line.kind === 'contract_deposit'
       ? line.detail.toAddress
-      : (line.kind === 'added_add' || line.kind === 'added_remove' || line.kind === 'added_comment') &&
+      : (line.kind === 'added_add' ||
+            line.kind === 'added_remove' ||
+            line.kind === 'added_label' ||
+            line.kind === 'added_comment') &&
           line.detail.added === 'chequebook'
         ? line.detail.id
         : null;
@@ -68,7 +71,14 @@ export function historyTarget(line: FundingHistoryLine): HistoryTarget {
         : chequebook !== null
           ? 'Chequebook address'
           : null,
-    note: stamps === 0 ? null : stamps === 1 ? '1 stamp' : `${stamps} stamps`,
+    note:
+      line.kind === 'added_label'
+        ? `from ${line.detail.previousLabel}`
+        : stamps === 0
+          ? null
+          : stamps === 1
+            ? '1 stamp'
+            : `${stamps} stamps`,
   };
 }
 

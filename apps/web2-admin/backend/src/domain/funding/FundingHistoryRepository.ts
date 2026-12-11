@@ -298,6 +298,7 @@ const PURCHASES: HistoryPart = {
 const AUDIT_ENTRIES: readonly { action: string; kind: FundingHistoryKind; resultSql?: string }[] = [
   { action: 'funding.added.add', kind: 'added_add' },
   { action: 'funding.added.remove', kind: 'added_remove' },
+  { action: 'funding.added.label', kind: 'added_label' },
   { action: 'funding.added.comment', kind: 'added_comment' },
   { action: 'funding.auto_topup.settings', kind: 'auto_topup_settings' },
   { action: 'funding.auto_topup.mark', kind: 'auto_topup_mark' },
@@ -441,6 +442,19 @@ function auditLine(row: Row): FundingHistoryLine {
         detail: { added, id },
       } as const;
       return row.kind === 'added_add' ? { ...target, kind: 'added_add' } : { ...target, kind: 'added_remove' };
+    }
+    case 'added_label': {
+      const added = details.kind === 'chequebook' ? 'chequebook' : 'batch';
+      const id = prefixed(String(details.id));
+      const label = textOrNull(details.label) ?? id;
+      const previousLabel = textOrNull(details.previousLabel) ?? id;
+      return {
+        ...common,
+        kind: 'added_label',
+        node: { id: `added:${id}`, label },
+        stamp: added === 'batch' ? { batchId: id, label } : null,
+        detail: { added, id, previousLabel, label },
+      };
     }
     case 'added_comment': {
       const added = details.kind === 'chequebook' ? 'chequebook' : 'batch';
