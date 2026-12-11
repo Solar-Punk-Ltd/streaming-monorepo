@@ -90,11 +90,14 @@ password, because each node pays from its own wallet and nothing more leaves the
   ([Added batches and chequebooks](#added-batches-and-chequebooks)). Each row shows the batch id,
   then, under it, a node's card in which its label is the name and its comment, when it has one, the
   grey line under it, with the pencil and the trash button at the end of the card's last line; then
-  depth and time left, and "Brand wallet" as its wallet. It shows no fill. An added batch takes top-ups only, no dilution and no Buy new, and
-  an expired one is not topped up. It can be marked for auto top-up. **Add batch**, under the
-  group, asks for the batch id, a label and an optional comment, without the password. The pencil
-  on its row, **Edit**, changes the label and sets, changes or clears the comment without the
-  password. The trash button beside it asks for the password and takes the batch off the list.
+  depth and time left. Ticked, it shows its time left after, its cost, and as its wallet after what
+  the brand wallet holds once it has paid for every ticked added batch, with "Brand wallet" under
+  it, in red with what it lacks when it cannot pay. It shows no fill. An added batch takes top-ups
+  only, no dilution and no Buy new, and an expired one is not topped up. It can be marked for auto
+  top-up. **Add batch**, under the group, asks for the batch id, a label and an optional comment,
+  without the password. The pencil on its row, **Edit**, changes the label and sets, changes or
+  clears the comment without the password. The trash button beside it asks for the password and
+  takes the batch off the list.
 
 ### Chequebooks tab
 
@@ -124,7 +127,9 @@ confirm step without the password.
   address in short with a copy button, the pencil and the trash button beside it where a node's
   chip sits. Then its total, read from the chain; its
   available balance is not known, so its deposit is worked out against its total. It takes deposits
-  only, paid by the brand wallet by contract, and its Wallet column says "Brand wallet". **Add
+  only, paid by the brand wallet by contract, and its Wallet column says "Brand wallet". Ticked,
+  its Wallet after, as a gateway's, shows what the brand wallet holds once it has paid for every
+  deposit it makes by contract, with "Brand wallet" under it. **Add
   chequebook**, under the group, asks for the address, a label and an optional comment, without the
   password. The pencil, **Edit**, changes the label and sets, changes or clears the comment without
   the password. The trash button asks for the password and takes the chequebook off the list.

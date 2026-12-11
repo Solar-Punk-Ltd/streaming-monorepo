@@ -11,10 +11,12 @@ import {
   FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH,
   fundingAddedBatchAdminPath,
   fundingAddedChequebookAdminPath,
+  XBZZ_DECIMALS,
   type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
 
 import { addedCommentProblem, addedIdProblem, addedLabelProblem } from '../components/funding/AddedItems';
+import { formatShort, formatUnits } from '../components/funding/amounts';
 import {
   byContract,
   checkChequebooks,
@@ -29,16 +31,19 @@ import {
   checkStamps,
   hasTickBox,
   whyNoTickBox,
+  type StampSelection,
 } from '../components/funding/stamps';
 import { shortHex } from '../format';
 import { FundingPage } from '../pages/FundingPage';
 import {
   ADDED_BATCH_ID,
   ADDED_CHEQUEBOOK_ADDRESS,
+  BATCH,
   makeAddedBatch,
   makeAddedChequebook,
   makeChequebookView,
   makeStampView,
+  WALLET,
   xbzz,
 } from './fundingFixtures';
 import { fakeFundingRuns, renderWithRuns } from './fundingRunsFake';
@@ -49,6 +54,15 @@ const ADDED_CHEQUEBOOK_NODE = addedFundingId(ADDED_CHEQUEBOOK_ADDRESS);
 
 const stampView = (): FundingView => makeStampView({ addedBatches: [makeAddedBatch()] });
 const chequebookView = (): FundingView => makeChequebookView({ addedChequebooks: [makeAddedChequebook()] });
+
+/** A 30-day top-up of the added batch alone. */
+const ADDED_TOP_UP: StampSelection = { operation: 'topup', days: '30', steps: 1, ticked: new Set([ADDED_BATCH_ID]) };
+
+/** An amount of xBZZ as a row shows it, and the exact amount its title gives on hover. */
+const shownXbzz = (plur: string) => ({
+  text: `${formatShort(plur, XBZZ_DECIMALS)} xBZZ`,
+  title: `${formatUnits(plur, XBZZ_DECIMALS)} xBZZ`,
+});
 
 const addedRowOf = (groups: ReturnType<typeof batchGroups>) => {
   const row = groups.find((group) => group.kind === 'added')?.rows[0];
@@ -77,17 +91,38 @@ describe('the added batches, as the Stamps tab reckons them', () => {
     expect(hasTickBox(expired, 'topup')).toBe(false);
   });
 
-  it("asks for its top-up by its added id, and counts no node's wallet for it", () => {
-    const check = checkStamps(stampView(), {
-      operation: 'topup',
-      days: '30',
-      steps: 1,
-      ticked: new Set([ADDED_BATCH_ID]),
-    });
+  it("asks for its top-up by its added id, and counts the brand wallet's for it, no node's", () => {
+    const check = checkStamps(stampView(), ADDED_TOP_UP);
     expect(check.lines.map((line) => line.node.nodeId)).toEqual([ADDED_BATCH_NODE]);
-    expect(check.lines[0]?.costPlur).not.toBeNull();
+    const cost = check.lines[0]?.costPlur ?? null;
+    expect(cost).not.toBeNull();
     expect(check.ledgerOf.size).toBe(0);
+    // The brand wallet's 12.5 xBZZ, less what the top-up costs.
+    expect(check.brandLedger).toEqual({
+      costPlur: cost,
+      afterPlur: (BigInt(xbzz('12.5')) - BigInt(cost ?? '0')).toString(),
+      shortPlur: null,
+      fundPlur: null,
+      noGas: false,
+    });
     expect(check.problems).toEqual([]);
+  });
+
+  it('says what the brand wallet lacks for a top-up it cannot pay, which the operation refuses, not the tab', () => {
+    const poor = makeStampView({
+      addedBatches: [makeAddedBatch()],
+      wallet: { address: WALLET, xdaiWei: '0', xbzzPlur: '1' },
+    });
+    const check = checkStamps(poor, ADDED_TOP_UP);
+    const cost = BigInt(check.lines[0]?.costPlur ?? '0');
+    expect(check.brandLedger).toMatchObject({ afterPlur: null, shortPlur: (cost - 1n).toString(), noGas: true });
+    expect(check.problems).toEqual([]);
+  });
+
+  it('has no brand wallet ledger while it was not read, nor for a node’s batch alone', () => {
+    const unread = makeStampView({ addedBatches: [makeAddedBatch()], wallet: null });
+    expect(checkStamps(unread, ADDED_TOP_UP).brandLedger).toBeNull();
+    expect(checkStamps(stampView(), { ...ADDED_TOP_UP, ticked: new Set([BATCH.catalogue]) }).brandLedger).toBeNull();
   });
 });
 
@@ -113,7 +148,7 @@ describe('the added and gateway chequebooks, as the Chequebooks tab reckons them
     expect([...(chequebookGroups(view).at(-1)?.comments ?? [])]).toEqual([[ADDED_CHEQUEBOOK_NODE, 'Viewer node']]);
   });
 
-  it("deposits into one against its total, and into a gateway's, with no node's wallet counted", () => {
+  it("deposits into one against its total, and into a gateway's, with the brand wallet's counted and no node's", () => {
     const check = checkChequebooks(chequebookView(), {
       target: '2',
       ticked: new Set([ADDED_CHEQUEBOOK_NODE, 'stage-1:bee-gateway']),
@@ -123,6 +158,8 @@ describe('the added and gateway chequebooks, as the Chequebooks tab reckons them
       [ADDED_CHEQUEBOOK_NODE, { direction: 'deposit', amountPlur: xbzz('1') }],
     ]);
     expect(check.ledgerOf.size).toBe(0);
+    // Both deposits, 1 xBZZ each, from the brand wallet's 12.5.
+    expect(check.brandLedger).toEqual({ afterPlur: xbzz('10.5'), shortPlur: null, fundPlur: null, noGas: false });
     expect(check.problems).toEqual([]);
   });
 
@@ -250,6 +287,18 @@ describe('the Stamps tab: added batches', () => {
       },
     });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a batch' })).not.toBeInTheDocument());
+  });
+
+  it("shows what the brand wallet holds after a ticked added batch's top-up, named under it", async () => {
+    serve(stampView, []);
+    await openTab('Stamps');
+    const table = within(screen.getByRole('table', { name: 'Added batches' }));
+    fireEvent.click(table.getByRole('checkbox', { name: 'Top up the added batch Partner batch' }));
+
+    const row = within(table.getByText('Partner batch').closest('tr') as HTMLElement);
+    const after = shownXbzz(checkStamps(stampView(), ADDED_TOP_UP).brandLedger?.afterPlur ?? '');
+    expect(row.getByTitle(after.title)).toHaveTextContent(after.text);
+    expect(row.getByText('Brand wallet')).toBeInTheDocument();
   });
 
   it('shows the comment under the label, and sets, changes and clears it with the pencil, asking no password', async () => {
@@ -402,6 +451,21 @@ describe('the Chequebooks tab: added chequebooks', () => {
         comment: null,
       },
     });
+  });
+
+  it("shows what the brand wallet holds after a ticked added chequebook's deposit, named under it", async () => {
+    serve(chequebookView, []);
+    await openTab('Chequebooks');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Target' }), { target: { value: '2' } });
+    const table = within(screen.getByRole('table', { name: 'Chequebooks of Added chequebooks' }));
+    fireEvent.click(table.getByRole('checkbox', { name: 'Bring the chequebook of Partner chequebook to the target' }));
+
+    // Its total of 1 xBZZ brought to 2: the brand wallet's 12.5 less the deposit of 1.
+    const row = within(table.getByText('Partner chequebook').closest('tr') as HTMLElement);
+    const after = shownXbzz(xbzz('11.5'));
+    expect(row.getByTitle(after.title)).toHaveTextContent(after.text);
+    // Who pays in the wallet column, and whose wallet the estimate is under it.
+    expect(row.getAllByText('Brand wallet')).toHaveLength(2);
   });
 
   it('shows the comment in place of the sentence on who pays, and changes it with the pencil, asking no password', async () => {

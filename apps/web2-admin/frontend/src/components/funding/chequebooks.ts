@@ -7,6 +7,7 @@ import {
   sumBaseUnits,
   XBZZ_DECIMALS,
   type AdminFundingNode,
+  type BrandWalletView,
   type ChequebookMove,
   type FundingAddedChequebook,
   type FundingChequebookOperationsRequest,
@@ -80,6 +81,8 @@ export const NO_CATALOGUE_CHEQUEBOOK = 'The manager reports no chequebook for th
 type Inventory = Pick<FundingView, 'stages' | 'catalogue'> & {
   /** The chequebooks added by hand, which the brand wallet deposits into. Absent, the tab lists no such group. */
   addedChequebooks?: readonly FundingAddedChequebook[];
+  /** The brand wallet as the view read it, which deposits by contract. Absent or null, it was not read. */
+  wallet?: BrandWalletView | null;
 };
 
 /** The title of the group of added chequebooks, under the stages' chequebooks. */
@@ -289,6 +292,12 @@ export interface ChequebookCheck {
    * chequebook moves, the ones the funding wizard may fund.
    */
   ledgerOf: ReadonlyMap<string, ChequebookLedger>;
+  /**
+   * What the brand wallet holds after the deposits it makes by contract, into every ticked added chequebook and stage
+   * gateway's that moves. Null when none of them moves or the view did not read the brand wallet. It is not among the
+   * funding wizard's needs, which only nodes have.
+   */
+  brandLedger: ChequebookLedger | null;
   deposits: ChequebookTotal;
   withdrawals: ChequebookTotal;
   /**
@@ -321,6 +330,24 @@ function ledgerFor(move: ChequebookMove, xbzz: bigint, xdai: bigint): Chequebook
     fundPlur: roundUpUnits(short, XBZZ_DECIMALS).toString(),
     noGas,
   };
+}
+
+/**
+ * The brand wallet's ledger for the deposits it makes by contract, those of the moving chequebooks it pays for, worked
+ * out as a node's ledger is for its own deposit. Null when none of them deposits or the view did not read the brand
+ * wallet. A shortfall is said in their rows and does not hold Start Wizard back: the run's operation refuses it before
+ * any call is signed. Such a chequebook's withdrawal is refused on its own, and costs the brand wallet nothing.
+ */
+function brandLedgerOf(
+  wallet: BrandWalletView | null | undefined,
+  moving: readonly MovingLine[],
+): ChequebookLedger | null {
+  const deposits = moving.filter((line) => byContract(line.node) && line.move.direction === 'deposit');
+  const xbzz = unitsOf(wallet?.xbzzPlur ?? null);
+  const xdai = unitsOf(wallet?.xdaiWei ?? null);
+  if (deposits.length === 0 || xbzz === null || xdai === null) return null;
+  const amountPlur = deposits.reduce((sum, line) => sum + BigInt(line.move.amountPlur), 0n).toString();
+  return ledgerFor({ direction: 'deposit', amountPlur }, xbzz, xdai);
 }
 
 function totalOf(lines: readonly MovingLine[], direction: ChequebookMove['direction']): ChequebookTotal {
@@ -393,6 +420,7 @@ export function checkChequebooks(view: Inventory, selection: ChequebookSelection
     lines,
     lineOf: new Map(lines.map((line) => [line.node.nodeId, line])),
     ledgerOf: ledgers,
+    brandLedger: brandLedgerOf(view.wallet, moving),
     deposits: totalOf(moving, 'deposit'),
     withdrawals: totalOf(moving, 'withdraw'),
     request,
