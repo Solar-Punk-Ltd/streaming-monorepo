@@ -112,10 +112,11 @@ export const FUNDING_MAX_GAS_BZZ_TRANSFER = 100_000n;
 
 /**
  * The most gas the admin signs a top-up of an added batch with, the postage contract's `topUp`: a ceiling on what the
- * manager may suggest, as {@link FUNDING_MAX_GAS_BZZ_TRANSFER} is for a transfer. The token's `approve` before it, and
- * a deposit into a chequebook, are held to {@link FUNDING_MAX_GAS_BZZ_TRANSFER}.
+ * manager may suggest, as {@link FUNDING_MAX_GAS_BZZ_TRANSFER} is for a transfer. A top-up on Gnosis Chain can take
+ * over 600,000 gas, and the manager suggests 1,000,000. The token's `approve` before it, and a deposit into a
+ * chequebook, are held to {@link FUNDING_MAX_GAS_BZZ_TRANSFER}.
  */
-export const FUNDING_MAX_GAS_POSTAGE_TOPUP = 500_000n;
+export const FUNDING_MAX_GAS_POSTAGE_TOPUP = 1_500_000n;
 
 /** The postage contract's `topUp`, the one call of it the brand wallet signs. */
 const POSTAGE_TOPUP_ABI = [
