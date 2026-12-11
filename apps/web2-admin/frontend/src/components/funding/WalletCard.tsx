@@ -2,9 +2,8 @@ import { Box, Paper, Stack, Typography } from '@mui/material';
 import { XBZZ_DECIMALS, XDAI_DECIMALS, type FundingView } from '@streaming-monorepo/web2-admin-common';
 import { QRCodeSVG } from 'qrcode.react';
 
-import { CopyButton } from '../CopyButton';
 import { formatUnits } from './amounts';
-import { monoFont } from '../../theme/createAdminTheme';
+import { HexValue } from '../HexValue';
 
 /** Said under the brand wallet: where its funds come from. Text alone: the page links to no wallet app. */
 export const FUND_IT_TEXT =
@@ -43,12 +42,7 @@ export function WalletCard({ wallet }: { wallet: FundingView['wallet'] }) {
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={3} sx={{ alignItems: { sm: 'center' } }}>
             <AddressQr address={wallet.address} />
             <Stack spacing={1} sx={{ minWidth: 0 }}>
-              <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-                <Typography variant="body2" sx={{ fontFamily: monoFont, wordBreak: 'break-all' }}>
-                  {wallet.address}
-                </Typography>
-                <CopyButton value={wallet.address} label="Wallet address" />
-              </Stack>
+              <HexValue value={wallet.address} label="Wallet address" whole />
               <Typography variant="body1">{balanceOf(wallet.xdaiWei, XDAI_DECIMALS)} xDAI</Typography>
               <Typography variant="body1">{balanceOf(wallet.xbzzPlur, XBZZ_DECIMALS)} xBZZ</Typography>
               <Typography variant="caption" sx={{ color: 'text.secondary' }}>

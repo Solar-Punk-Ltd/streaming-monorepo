@@ -98,6 +98,12 @@ export type AuditAction =
   | 'funding.auto_topup.job'
   | 'funding.auto_topup.run'
   | 'funding.pin'
+  // A batch or a chequebook added by hand, which the brand wallet pays for by contract, its removal from the list, and a
+  // change of its label or its comment.
+  | 'funding.added.add'
+  | 'funding.added.remove'
+  | 'funding.added.label'
+  | 'funding.added.comment'
   | 'funding.transfer.request'
   | 'funding.transfer.sent'
   | 'funding.transfer.confirmed'

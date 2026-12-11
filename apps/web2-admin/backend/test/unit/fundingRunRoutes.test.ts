@@ -460,6 +460,50 @@ describe('POST /api/funding/runs/:id/operation', () => {
     ]);
   });
 
+  it('checks the password of an operation the brand wallet pays for, and never passes the password on', async () => {
+    const added = `added:${BATCH}`;
+    const request = {
+      items: [
+        {
+          kind: 'topup',
+          nodeId: added,
+          batchId: BATCH,
+          expectedDepth: 20,
+          days: 7,
+          pricePerChunkPerBlockPlur: '24000',
+        },
+      ],
+    };
+    assert.deepEqual(
+      sentencesOf(await runsCall('POST', fundingRunOperationPath(RUN_ID), { kind: 'stamps', request })),
+      ['password is required: the brand wallet pays for this operation'],
+    );
+    const wrong = await runsCall('POST', fundingRunOperationPath(RUN_ID), { kind: 'stamps', request, password: WRONG });
+    assert.equal(wrong.status, 401);
+    assert.deepEqual(app.runs.calls, []);
+
+    const deposit = {
+      kind: 'chequebooks',
+      request: { targetPlur: '10000000000000000', items: [{ nodeId: 'stage-1:bee-gateway', availablePlur: '0' }] },
+    };
+    assert.equal((await runsCall('POST', fundingRunOperationPath(RUN_ID), deposit)).status, 400);
+
+    const res = await runsCall('POST', fundingRunOperationPath(RUN_ID), {
+      kind: 'stamps',
+      request,
+      password: PASSWORD,
+    });
+    assert.equal(res.status, 202);
+    assert.equal(
+      (await runsCall('POST', fundingRunOperationPath(RUN_ID), { ...deposit, password: PASSWORD })).status,
+      202,
+    );
+    assert.deepEqual(app.runs.calls, [
+      { method: 'operation', actor: ME(), runId: RUN_ID, request: { kind: 'stamps', request } },
+      { method: 'operation', actor: ME(), runId: RUN_ID, request: deposit },
+    ]);
+  });
+
   it('reads each kind’s request with the schema of its own route', async () => {
     const operations = [
       {

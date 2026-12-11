@@ -1,5 +1,8 @@
 import {
+  addedAsNode,
+  addedBatchAsBatch,
   batchOffersPurchase,
+  isAddedFundingId,
   operableBatch,
   stampDiluteQuote,
   stampTopUpQuote,
@@ -7,6 +10,8 @@ import {
   XBZZ_DECIMALS,
   type AdminFundingNode,
   type ArchiveStamp,
+  type BrandWalletView,
+  type FundingAddedBatch,
   type FundingBatch,
   type FundingDiluteSteps,
   type FundingPostage,
@@ -78,7 +83,19 @@ export const NO_PRICE_PROBLEM =
  * What the tab lists: the Funding view's nodes and their batches, and the archive stamps as `GET /api/archive/stamps`
  * answers them, each naming the node that holds it. Absent or empty, there is no archive stamp to list.
  */
-type Inventory = Pick<FundingView, 'stages' | 'catalogue'> & { archiveStamps?: readonly ArchiveStamp[] | null };
+type Inventory = Pick<FundingView, 'stages' | 'catalogue'> & {
+  archiveStamps?: readonly ArchiveStamp[] | null;
+  /** The batches added by hand, which the brand wallet tops up by contract. Absent, the tab lists no such group. */
+  addedBatches?: readonly FundingAddedBatch[];
+  /** The brand wallet as the view read it, which pays for the added batches. Absent or null, it was not read. */
+  wallet?: BrandWalletView | null;
+};
+
+/** Said in an added batch's row on a dilution: the brand wallet tops it up by contract, and dilutes nothing. */
+export const ADDED_TOP_UP_ONLY_TEXT = 'An added batch is topped up only.';
+
+/** The title of the group of added batches, under the stages' batches. */
+export const ADDED_GROUP_TITLE = 'Added batches';
 
 /**
  * One batch as a row lists it: the node that holds it and pays for it, and the batch as that node reported it. An
@@ -89,6 +106,8 @@ export interface BatchRow {
   node: AdminFundingNode;
   batch: FundingBatch;
   archive?: ArchiveStamp;
+  /** The batch as it was added by hand, for a row of the added batches: the brand wallet tops it up by contract. */
+  added?: FundingAddedBatch;
   /**
    * True for an archive stamp on a node the Funding view lists nowhere, which is the catalogue node no longer and no
    * stage's: the admin does not top it up or dilute it, and its row says so in place of a tick box.
@@ -157,7 +176,12 @@ function walletRead(node: AdminFundingNode): boolean {
 
 /** Whether a row takes this operation at all: an archive stamp that is not written any more takes top-ups only. */
 function takesOperation(row: BatchRow, operation: FundingStampOperationKind): boolean {
-  return operation === 'topup' || row.archive?.writable !== false;
+  return operation === 'topup' || (row.archive?.writable !== false && row.added === undefined);
+}
+
+/** An added batch's node, as the tables name a node: the batch itself, paid for by the brand wallet. */
+function addedNodeOf(added: FundingAddedBatch): AdminFundingNode {
+  return { ...addedAsNode(added), pin: 'new', pinnedAddress: null };
 }
 
 /**
@@ -168,7 +192,9 @@ function takesOperation(row: BatchRow, operation: FundingStampOperationKind): bo
  * counted nor asked for.
  */
 export function hasTickBox(row: BatchRow, operation: FundingStampOperationKind = 'topup'): row is TickableRow {
-  return operableBatch(row.batch) && !row.formerCatalogue && walletRead(row.node) && takesOperation(row, operation);
+  // The brand wallet pays for an added batch, so no node's wallet has to be read.
+  const payer = row.added !== undefined || walletRead(row.node);
+  return operableBatch(row.batch) && !row.formerCatalogue && payer && takesOperation(row, operation);
 }
 
 /**
@@ -177,7 +203,7 @@ export function hasTickBox(row: BatchRow, operation: FundingStampOperationKind =
  */
 export interface BatchGroup {
   key: string;
-  kind: 'catalogue' | 'archive' | 'stage';
+  kind: 'catalogue' | 'archive' | 'stage' | 'added';
   title: string;
   nodes: NodeGroup;
   rows: BatchRow[];
@@ -220,7 +246,22 @@ export function batchGroups(view: Inventory): BatchGroup[] {
     return [{ key: group.key, kind: 'catalogue', title: 'Catalogue batch', nodes: group, rows, missing }, archiveGroup];
   });
   // With no catalogue node designated, stamps left on other nodes still need their top-ups: their group comes first.
-  return view.catalogue || stamps.length === 0 ? groups : [archiveGroup, ...groups];
+  const listed = view.catalogue || stamps.length === 0 ? groups : [archiveGroup, ...groups];
+  if (view.addedBatches === undefined) return listed;
+  const addedRows: BatchRow[] = view.addedBatches.map((added) => ({
+    node: addedNodeOf(added),
+    batch: addedBatchAsBatch(added),
+    added,
+  }));
+  const addedGroup: BatchGroup = {
+    key: 'added',
+    kind: 'added',
+    title: ADDED_GROUP_TITLE,
+    nodes: { key: 'added', title: ADDED_GROUP_TITLE, catalogue: false, nodes: addedRows.map((row) => row.node) },
+    rows: addedRows,
+    missing: [],
+  };
+  return [...listed, addedGroup];
 }
 
 /**
@@ -273,6 +314,7 @@ export function whyNoTickBox(row: BatchRow, operation: FundingStampOperationKind
   const why = whyNotOperable(row.batch);
   if (why !== null) return why;
   if (row.formerCatalogue) return FORMER_CATALOGUE_NODE_TEXT;
+  if (row.added) return takesOperation(row, operation) ? null : ADDED_TOP_UP_ONLY_TEXT;
   if (!walletRead(row.node)) return WALLET_UNREAD_TEXT;
   return takesOperation(row, operation) ? null : TOP_UP_ONLY_TEXT;
 }
@@ -374,6 +416,12 @@ export interface StampCheck {
    * is listed: the nodes the funding wizard funds come from it.
    */
   ledgerOf: ReadonlyMap<string, NodeLedger>;
+  /**
+   * The ledger of the brand wallet, which tops up every ticked added batch by contract: what those top-ups cost in all
+   * and what it holds after them. Null when no added batch is ticked or the view did not read the brand wallet. It is
+   * not among the funding wizard's needs, which only nodes have.
+   */
+  brandLedger: NodeLedger | null;
   /** What the ticked top-ups cost in all, in PLUR, or null for a dilution and while a cost is not known. */
   totalCostPlur: string | null;
   /** Why the operation cannot be asked for, in the order the page says them; empty when it can. */
@@ -479,7 +527,7 @@ export function checkStamps(view: Inventory & Pick<FundingView, 'postage'>, sele
 
   if (lines.length === 0) {
     problems.push(topUp ? 'Tick a batch to top it up.' : 'Tick a batch to dilute it.');
-    return { lines, lineOf, ledgerOf: ledgers, totalCostPlur: topUp ? '0' : null, problems };
+    return { lines, lineOf, ledgerOf: ledgers, brandLedger: null, totalCostPlur: topUp ? '0' : null, problems };
   }
 
   if (topUp && days.kind === 'invalid') problems.push(days.problem);
@@ -492,6 +540,8 @@ export function checkStamps(view: Inventory & Pick<FundingView, 'postage'>, sele
   // Each node once, in the order its first ticked batch is listed, with the costs of all its ticked batches.
   const byNode = new Map<string, { node: AdminFundingNode; costs: (string | null)[] }>();
   for (const line of lines) {
+    // The brand wallet pays for an added batch: no node's wallet is counted, and no node is funded for it.
+    if (isAddedFundingId(line.node.nodeId)) continue;
     const entry = byNode.get(line.node.nodeId) ?? { node: line.node, costs: [] };
     entry.costs.push(line.costPlur);
     byNode.set(line.node.nodeId, entry);
@@ -515,7 +565,33 @@ export function checkStamps(view: Inventory & Pick<FundingView, 'postage'>, sele
   }
 
   const totalCostPlur = priced ? sumBaseUnits(lines.map((line) => line.costPlur ?? '0')) : null;
-  return { lines, lineOf, ledgerOf: ledgers, totalCostPlur, problems };
+  return {
+    lines,
+    lineOf,
+    ledgerOf: ledgers,
+    brandLedger: brandLedgerOf(view.wallet, lines, priced),
+    totalCostPlur,
+    problems,
+  };
+}
+
+/**
+ * The brand wallet's ledger for the ticked added batches, which it tops up by contract: what they cost in all against
+ * what it holds, worked out as a node's ledger is for its own batches. Null when none of them is ticked or the view did
+ * not read the brand wallet. A shortfall is said in the rows of the added batches and does not hold Start Wizard back:
+ * the run's operation refuses it before any call is signed.
+ */
+function brandLedgerOf(
+  wallet: BrandWalletView | null | undefined,
+  lines: readonly StampLine[],
+  priced: boolean,
+): NodeLedger | null {
+  const added = lines.filter((line) => isAddedFundingId(line.node.nodeId));
+  const xbzz = unitsOf(wallet?.xbzzPlur ?? null);
+  const xdai = unitsOf(wallet?.xdaiWei ?? null);
+  if (added.length === 0 || xbzz === null || xdai === null) return null;
+  const cost = priced ? added.reduce((sum, line) => sum + BigInt(line.costPlur ?? '0'), 0n) : null;
+  return ledgerFor(cost, xbzz, xdai);
 }
 
 /**

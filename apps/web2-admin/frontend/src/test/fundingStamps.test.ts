@@ -61,6 +61,7 @@ describe('the batches, grouped', () => {
       ['Archive stamps', false, []],
       ['Main stage', false, ['stage-1-uploader', 'rung-720p', 'rung-1080p']],
       ['Second stage', false, ['pool-360p']],
+      ['Added batches', false, []],
     ]);
   });
 
@@ -130,6 +131,7 @@ describe('the batches, grouped', () => {
       ['Archive stamps', 0],
       ['Main stage', 0],
       ['Second stage', 0],
+      ['Added batches', 0],
     ]);
   });
 
@@ -239,6 +241,7 @@ describe('which batches can be ticked', () => {
       [BATCH.catalogue],
       [],
       [BATCH.stage],
+      [],
       [],
     ]);
 

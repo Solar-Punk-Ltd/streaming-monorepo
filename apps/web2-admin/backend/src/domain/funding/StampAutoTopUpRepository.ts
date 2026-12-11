@@ -374,9 +374,14 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
     if (batchIds.length === 0) return [];
     // A row is updated no more once it is confirmed, so its updated_at is when the admin recorded it so.
     const result = await this.pool.query<{ batch_id: string; confirmed_at: Date }>(
-      `SELECT batch_id, MAX(updated_at) AS confirmed_at
-         FROM funding_stamp_operations
-        WHERE kind = 'topup' AND state = 'confirmed' AND batch_id = ANY($1::text[])
+      `SELECT batch_id, MAX(confirmed_at) AS confirmed_at
+         FROM (SELECT batch_id, updated_at AS confirmed_at
+                 FROM funding_stamp_operations
+                WHERE kind = 'topup' AND state = 'confirmed' AND batch_id = ANY($1::text[])
+               UNION ALL
+               SELECT batch_id, updated_at AS confirmed_at
+                 FROM funding_transfers
+                WHERE kind = 'postage_topup' AND state = 'confirmed' AND batch_id = ANY($1::text[])) AS topups
         GROUP BY batch_id`,
       [batchIds],
     );
@@ -389,7 +394,8 @@ export class StampAutoTopUpRepository implements StampAutoTopUpStore {
 
   async systemSendsSince(since: Date): Promise<AutoTopUpJournalledSends> {
     const result = await this.pool.query<{ xbzz_plur: string; gas_node_ids: string[] | null }>(
-      `SELECT COALESCE(SUM(amount) FILTER (WHERE kind = 'xbzz'), 0)::text AS xbzz_plur,
+      // A top-up by contract counts once, by its topUp: its approval allows the same amount.
+      `SELECT COALESCE(SUM(amount) FILTER (WHERE kind IN ('xbzz', 'postage_topup')), 0)::text AS xbzz_plur,
               array_agg(DISTINCT node_id ORDER BY node_id) FILTER (WHERE kind = 'xdai') AS gas_node_ids
          FROM funding_transfers
         WHERE requested_by_kind = 'system' AND state <> 'failed' AND created_at >= $1`,

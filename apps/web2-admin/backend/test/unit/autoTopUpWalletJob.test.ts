@@ -18,12 +18,15 @@ import {
   autoTopUpMonthlyEstimatePlur,
   autoTopUpStampPlan,
   NODE_GAS_FUND_WEI,
+  stampTopUpQuote,
   type AutoTopUpSettings,
   type FundingTransferItemRequest,
 } from '@streaming-monorepo/web2-admin-common';
 
 import { STAMP_AUTO_TOPUP } from '../../src/domain/actor.js';
 import { markedStampsOf, type AutoTopUpTickContext } from '../../src/domain/funding/autoTopUpJobs.js';
+import { estimateDepthsOf } from '../../src/domain/funding/autoTopUpReadings.js';
+import { AutoTopUpStampJob } from '../../src/domain/funding/AutoTopUpStampJob.js';
 import { AutoTopUpWalletJob } from '../../src/domain/funding/AutoTopUpWalletJob.js';
 import { FundingChequebookService } from '../../src/domain/funding/FundingChequebookService.js';
 import { FundingService } from '../../src/domain/funding/FundingService.js';
@@ -501,5 +504,211 @@ describe('the wallet job', () => {
       failures()[0]![1],
       /\. Main stage uploader needs [\d.]+ xBZZ; there is no brand wallet \(BRAND_WALLET_SECRET is unset\)\.\nFund Main stage uploader by hand, or give the admin a brand wallet\.$/,
     );
+  });
+});
+
+describe('the wallet job: an added batch, which the brand wallet tops up by contract', () => {
+  const ADDED = `0x${'ad'.repeat(32)}`;
+  const ADDED_NODE = `added:${ADDED}`;
+  /** The brand wallet's account with the gas limits of an approval and a top-up. */
+  const CALLS = { gasBzzApprove: '65000', gasPostageTopUp: '300000' };
+
+  /** The stage's batch healthy, and an added batch of depth 17 with `days` left. */
+  function addedInventory(days: number): FundingInventory {
+    const read = inventory({ days: 30 });
+    read.addedBatches = [
+      {
+        batchId: ADDED,
+        label: 'Partner batch',
+        comment: null,
+        owner: WALLET_B,
+        depth: DEPTH,
+        immutable: false,
+        ttlSeconds: days * DAY,
+        state: 'active',
+        readError: null,
+        addedAt: '2026-11-01T00:00:00.000Z',
+      },
+    ];
+    return read;
+  }
+
+  /** What the rule's top-up of the added batch at `days` left costs. */
+  function costAt(days: number): string {
+    return stampTopUpQuote(planAt(days).days, DEPTH, days * DAY, POSTAGE).costPlur;
+  }
+
+  /** A tick over `read` whose stamps read the added batch with the brand wallet as its wallet. */
+  async function addedContext(
+    marks: AutoTopUpMarkRow[],
+    read: FundingInventory,
+    options: { account?: Partial<FundingAccountAnswer>; settings?: Partial<AutoTopUpSettings> } = {},
+  ): Promise<AutoTopUpTickContext> {
+    const account = { ...CALLS, ...options.account };
+    const given = await context(marks, read, { ...options, account });
+    return { ...given, stamps: markedStampsOf(read, marks, given.funding.brandWallet) };
+  }
+
+  it('reads the mark with the brand wallet as its wallet, and counts it in the monthly estimate', async () => {
+    const tick = await addedContext([mark(ADDED_NODE, ADDED, null)], addedInventory(5));
+    const [stamp] = tick.stamps;
+    assert.equal(stamp?.added?.label, 'Partner batch');
+    assert.equal(stamp?.node?.nodeId, ADDED_NODE);
+    assert.equal(stamp?.node?.walletAddress, wallet.address()!.toLowerCase());
+    assert.equal(stamp?.chainCurrent, true);
+    assert.deepEqual(estimateDepthsOf(tick.stamps), [DEPTH]);
+
+    // Taken off the list, it is gone.
+    const gone = await addedContext([mark(ADDED_NODE, ADDED, null)], inventory({ days: 30 }));
+    assert.equal(gone.stamps[0]?.node, null);
+    assert.equal(gone.stamps[0]?.batch, null);
+  });
+
+  it('tops it up a look-ahead after its alert: an approval of exactly the cost, then the topUp once it is confirmed', async () => {
+    const cost = costAt(5);
+    const marks = [mark(ADDED_NODE, ADDED, alert(25, cost))];
+    const tick = await addedContext(marks, addedInventory(5));
+
+    const result = await job.run(tick);
+    assert.equal(result.ok, true, result.outcome);
+    assert.match(
+      result.outcome,
+      /^Asked the postage contract to top up Partner batch for .* paid by the brand wallet\./,
+    );
+    assert.deepEqual(
+      manager.contractCalls.map((call) => call.kind),
+      ['postage_approve'],
+    );
+    const rows = [...transfers.rows.values()];
+    assert.deepEqual(
+      rows.map((row) => [row.kind, row.nodeId, row.batchId, row.amount, row.requestedByKind]),
+      [
+        ['postage_approve', ADDED_NODE, ADDED, cost, 'system'],
+        ['postage_topup', ADDED_NODE, ADDED, cost, 'system'],
+      ],
+    );
+    // The daily ceiling counts it once.
+    assert.equal((await store.systemSendsSince(new Date(NOW - DAY * 1000))).xbzzPlur, cost);
+
+    // The next run follows it up: the approval is confirmed, so the top-up goes; once confirmed, the warning clears.
+    await store.raiseWarning({ kind: 'topup_failed', batchId: ADDED }, 'Top-up failed: Added batch', new Date(NOW));
+    manager.journalState.set(rows[0]!.requestId, 'confirmed');
+    const next = await job.run(tick);
+    // The batch reads as due still, and the top-up asked for counts toward the ceiling, so no second one goes.
+    assert.match(next.outcome, /would pass the daily ceiling of .*, of which .* went in the last 24 hours/);
+    assert.deepEqual(
+      manager.contractCalls.map((call) => call.kind),
+      ['postage_approve', 'postage_topup'],
+    );
+    manager.journalState.set(rows[1]!.requestId, 'confirmed');
+    await job.run(await addedContext(marks, addedInventory(14)));
+    assert.deepEqual(failures(), []);
+    assert.equal((await store.lastConfirmedTopUps([ADDED]))[0]?.batchId, ADDED);
+  });
+
+  it('waits for its notice, and for a new alert when it costs more than the alert said', async () => {
+    let result = await job.run(await addedContext([mark(ADDED_NODE, ADDED, alert(2, costAt(5)))], addedInventory(5)));
+    assert.match(result.outcome, /Added batches waiting for their top-up's alert to be a look-ahead old: 1\./);
+    result = await job.run(await addedContext([mark(ADDED_NODE, ADDED, alert(25, '1'))], addedInventory(5)));
+    assert.match(result.outcome, /costs more than their alert said, waiting for a new alert: 1\./);
+    assert.deepEqual(manager.contractCalls, []);
+  });
+
+  it('does not top it up again in the run that finds its top-up confirmed, from a reading made before it', async () => {
+    const read = addedInventory(5);
+    // The reading the tick works from was made a minute before the run, before the top-up was confirmed.
+    read.observedAt = new Date(NOW - 60_000).toISOString();
+    const tick = await addedContext([mark(ADDED_NODE, ADDED, alert(25, costAt(5)))], read, {
+      settings: { dailyCeilingPlur: `1${'0'.repeat(20)}` },
+    });
+
+    await job.run(tick);
+    const [approve, topUp] = [...transfers.rows.values()];
+    manager.journalState.set(approve!.requestId, 'confirmed');
+    await job.run(tick);
+    assert.deepEqual(
+      manager.contractCalls.map((call) => call.kind),
+      ['postage_approve', 'postage_topup'],
+    );
+
+    // The top-up is confirmed: the reading still shows the batch due, and the send lock is free.
+    manager.journalState.set(topUp!.requestId, 'confirmed');
+    const result = await job.run(tick);
+    assert.deepEqual(
+      manager.contractCalls.map((call) => call.kind),
+      ['postage_approve', 'postage_topup'],
+    );
+    assert.equal(transfers.rows.size, 2);
+    assert.match(result.outcome, /Partner batch was topped up after the reading this run works from/);
+  });
+
+  it('tops it up at once, with no alert, under two look-aheads left', async () => {
+    const result = await job.run(await addedContext([mark(ADDED_NODE, ADDED, null)], addedInventory(1.5)));
+    assert.match(result.outcome, /without the day of notice/);
+    assert.deepEqual(
+      manager.contractCalls.map((call) => call.kind),
+      ['postage_approve'],
+    );
+  });
+
+  it('holds it at the daily ceiling, and warns once it has been due for an hour', async () => {
+    const cost = costAt(5);
+    const tick = await addedContext([mark(ADDED_NODE, ADDED, alert(25, cost))], addedInventory(5), {
+      settings: { dailyCeilingPlur: (BigInt(cost) - 1n).toString() },
+    });
+    const result = await job.run(tick);
+    assert.equal(result.ok, false);
+    assert.match(result.outcome, /Partner batch was not topped up: its .* would pass the daily ceiling/);
+    assert.deepEqual(manager.contractCalls, []);
+    assert.deepEqual(
+      failures().map(([batchId]) => batchId),
+      [ADDED],
+    );
+    assert.match(failures()[0]![1], /over the daily ceiling/);
+  });
+
+  it('holds it while the brand wallet cannot cover it, or the manager gives no gas limits for the calls', async () => {
+    let result = await job.run(
+      await addedContext([mark(ADDED_NODE, ADDED, alert(25, costAt(5)))], addedInventory(5), {
+        account: { xbzzPlur: '1' },
+      }),
+    );
+    assert.match(result.outcome, /the brand wallet cannot cover its .* in full, gas counted/);
+    result = await job.run(
+      await addedContext([mark(ADDED_NODE, ADDED, alert(25, costAt(5)))], addedInventory(5), {
+        account: { gasBzzApprove: undefined, gasPostageTopUp: undefined },
+      }),
+    );
+    assert.match(result.outcome, /the manager gives no gas limits for a top-up by contract/);
+    assert.deepEqual(manager.contractCalls, []);
+  });
+
+  it('asks for nothing while an earlier send from the brand wallet is not settled', async () => {
+    await funding.send(STAMP_AUTO_TOPUP, [{ nodeId: NODE_A, kind: 'xdai', amount: '1' }]);
+    const result = await job.run(
+      await addedContext([mark(ADDED_NODE, ADDED, alert(25, costAt(5)))], addedInventory(5)),
+    );
+    assert.equal(result.ok, true);
+    assert.match(result.outcome, /not settled yet, so Partner batch was not topped up/);
+    assert.deepEqual(manager.contractCalls, []);
+  });
+
+  it('is left alone by the stamp job', async () => {
+    const asked: unknown[] = [];
+    const stampJob = new AutoTopUpStampJob({
+      stamps: {
+        request: async (...args: unknown[]) => {
+          asked.push(args);
+          throw new Error('not asked for');
+        },
+        bulk: async () => ({ items: [] }),
+      },
+      store,
+    });
+    const result = await stampJob.run(
+      await addedContext([mark(ADDED_NODE, ADDED, alert(25, costAt(5)))], addedInventory(5)),
+    );
+    assert.deepEqual(asked, []);
+    assert.match(result.outcome, /^No marked stamp is due/);
   });
 });

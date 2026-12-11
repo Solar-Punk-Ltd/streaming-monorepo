@@ -430,7 +430,7 @@ describe("the history's query", () => {
       other: 'passed over',
     });
     assert.deepEqual(read, {
-      kinds: ['chequebook_deposit', 'chequebook_withdraw', 'notice', 'test_notice'],
+      kinds: ['chequebook_deposit', 'chequebook_withdraw', 'contract_deposit', 'notice', 'test_notice'],
       results: ['failed', 'unknown'],
       from: new Date('2026-11-01T00:00:00.000Z'),
       to: new Date('2026-11-30T11:00:00.000Z'),
@@ -462,7 +462,7 @@ describe("the history's query", () => {
         }),
       (error: { problems?: string[] }) => {
         assert.deepEqual(error.problems, [
-          'group is one or more of wallet, buy, topup, dilute, chequebook_deposit, chequebook_withdraw, auto_topup, notification, joined by commas',
+          'group is one or more of wallet, buy, topup, dilute, chequebook_deposit, chequebook_withdraw, added, auto_topup, notification, joined by commas',
           'result is one or more of pending, done, failed, unknown, joined by commas',
           'from is a moment in ISO 8601, such as 2026-11-30T12:00:00Z',
           'to is a moment in ISO 8601, such as 2026-11-30T12:00:00Z',
@@ -482,7 +482,10 @@ describe("the history's query", () => {
   });
 
   it('reads each chequebook move as a group of its own, and no longer knows one chequebook group', () => {
-    assert.deepEqual(readFundingHistoryQuery({ group: 'chequebook_deposit' }).kinds, ['chequebook_deposit']);
+    assert.deepEqual(readFundingHistoryQuery({ group: 'chequebook_deposit' }).kinds, [
+      'chequebook_deposit',
+      'contract_deposit',
+    ]);
     assert.deepEqual(readFundingHistoryQuery({ group: 'chequebook_withdraw' }).kinds, ['chequebook_withdraw']);
     assert.throws(() => readFundingHistoryQuery({ group: 'chequebook' }), RequestShapeError);
   });
@@ -561,7 +564,7 @@ describe('GET /api/funding/history', () => {
     assert.deepEqual(await res.json(), {
       error: 'validation_error',
       errors: [
-        'group is one or more of wallet, buy, topup, dilute, chequebook_deposit, chequebook_withdraw, auto_topup, notification, joined by commas',
+        'group is one or more of wallet, buy, topup, dilute, chequebook_deposit, chequebook_withdraw, added, auto_topup, notification, joined by commas',
         'limit is a whole number from 1 to 200',
       ],
     });

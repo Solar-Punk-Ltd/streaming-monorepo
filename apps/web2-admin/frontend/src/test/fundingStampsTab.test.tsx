@@ -79,10 +79,10 @@ const viewsOf = (fetchMock: ReturnType<typeof mockFetch>) =>
  * `moveOn`, which tells the page a run moved on.
  */
 async function openStamps(runs: FakeFundingRuns = fakeFundingRuns()) {
-  const { moveOn } = renderWithRuns(<FundingPage />, runs);
+  const { moveOn, setRuns } = renderWithRuns(<FundingPage />, runs);
   fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
   await screen.findByRole('heading', { name: 'Catalogue batch' });
-  return { runs, moveOn };
+  return { runs, moveOn, setRuns };
 }
 
 const table = (name: string) => within(screen.getByRole('table', { name }));
@@ -132,6 +132,7 @@ describe('the batches', () => {
       'Archive stamps',
       'Main stage',
       'Second stage',
+      'Added batches',
     ]);
     expect(screen.getByText(/^Batches as the manager read them/)).toBeInTheDocument();
 
@@ -139,7 +140,7 @@ describe('the batches', () => {
     expect(catalogue.getByText('0xaaaaaa…aaaaaa')).toHaveAttribute('title', BATCH.catalogue);
     expect(catalogue.getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
     expect(catalogue.getByText('uploader')).toBeInTheDocument();
-    expect(catalogue.getByText('Confirmed')).toBeInTheDocument();
+    expect(catalogue.queryByText('Confirmed')).not.toBeInTheDocument();
     expect(catalogue.getByText('20')).toBeInTheDocument();
     expect(catalogue.getByText('40 days')).toBeInTheDocument();
     expect(catalogue.getByText('25%')).toBeInTheDocument();
@@ -753,6 +754,29 @@ describe('starting a run for a stamp bulk', () => {
     const views = viewsOf(fetchMock);
     await moveOn();
     await waitFor(() => expect(viewsOf(fetchMock)).toBe(views + 1));
+  });
+
+  it('unticks the batches a run held once it finishes, however they came to be ticked, and keeps every other tick', async () => {
+    serve(() => makeStampView());
+    const held = makeRun({ choice: topUp({ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }) });
+    const { setRuns } = await openStamps(fakeFundingRuns({ runs: [held] }));
+    // Ticked while the run holds it, as Start Wizard leaves a batch when it opens that run in place of a new one.
+    tick('catalogue-node');
+    tick('pool-360p');
+
+    await setRuns([{ ...held, state: 'done', finishedAt: '2026-12-01T10:10:00.000Z', actions: ['dismiss'] }]);
+    expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Top up the batch of pool-360p' })).toBeChecked();
+  });
+
+  it('keeps the ticks of a run that leaves the list while open, cancelled with nothing moved', async () => {
+    serve(() => makeStampView());
+    const held = makeRun({ choice: topUp({ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }) });
+    const { setRuns } = await openStamps(fakeFundingRuns({ runs: [held] }));
+    tick('catalogue-node');
+
+    await setRuns([]);
+    expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).toBeChecked();
   });
 });
 

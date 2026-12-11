@@ -1,6 +1,11 @@
 import { type NextFunction, type Request, type Response, Router } from 'express';
 
-import { UUID_PATTERN, fundingTransferRequestSchema } from '@streaming-monorepo/contracts';
+import {
+  FUNDING_CONTRACT_CALL_KINDS,
+  UUID_PATTERN,
+  fundingContractCallRequestSchema,
+  fundingTransferRequestSchema,
+} from '@streaming-monorepo/contracts';
 
 import { FundingApiError } from '../../domain/funding/FundingApiError.js';
 import type { FundingChainService } from '../../domain/funding/FundingChainService.js';
@@ -10,8 +15,9 @@ const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 /**
  * The funding API's chain routes, mounted behind its gate beside the inventory: `GET /accounts/:address`,
- * `POST /transfers` and `GET /transfers/:requestId`. A transfer body is parsed by the contract's schema, and one it
- * does not take is 422 `bad_transaction` naming the field. A path parameter that is no address or request id is the
+ * `POST /transfers` and `GET /transfers/:requestId`. A transfer body, or a contract call's (`postage_approve`,
+ * `postage_topup`, `chequebook_deposit`), is parsed by the contract's schema, and one it does not take is 422
+ * `bad_transaction` naming the field. A path parameter that is no address or request id is the
  * manager's own 404, as for any path no route names.
  */
 export function createFundingChainRouter(
@@ -36,7 +42,11 @@ export function createFundingChainRouter(
   router.post(
     '/transfers',
     asyncHandler(async (req: Request, res: Response) => {
-      const parsed = fundingTransferRequestSchema.safeParse(req.body);
+      // A contract call is parsed by its own schema, and anything else as a transfer, so a refusal names the field.
+      const kind = (req.body as { kind?: unknown } | undefined)?.kind;
+      const parsed = (FUNDING_CONTRACT_CALL_KINDS as readonly unknown[]).includes(kind)
+        ? fundingContractCallRequestSchema.safeParse(req.body)
+        : fundingTransferRequestSchema.safeParse(req.body);
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
         const field = issue?.path.join('.') || 'the body';

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type {
+  FundingAddedBatch,
   FundingArchiveBatch,
   FundingBatch,
   FundingErrorCode,
@@ -10,6 +11,10 @@ import type {
   FundingStampOperationStatus,
 } from '@streaming-monorepo/contracts';
 import {
+  addedAsNode,
+  addedBatchAsBatch,
+  addedFundingId,
+  type FundingRoute,
   type FundingStampBulkAnswer,
   type FundingStampItem,
   type FundingStampOperationsAnswer,
@@ -17,6 +22,7 @@ import {
   type OperableBatch,
   operableBatch,
   type StampOperationItemRequest,
+  stampRouteOf,
   stampDiluteQuote,
   stampTopUpQuote,
   XBZZ_DECIMALS,
@@ -46,11 +52,11 @@ import {
 import {
   holdsStampBulk,
   isStampAsked,
-  stampRequestOf,
   type FundingStampRow,
   type FundingStampStore,
   type NewFundingStampOperation,
 } from './FundingStampRepository.js';
+import { nodeStampRoute, type StampOperationRoute } from './fundingRoutes.js';
 import { ManagerFundingError, type ManagerFundingClient } from './ManagerFundingClient.js';
 
 /**
@@ -139,6 +145,11 @@ export function waitsOnItsNode(row: FundingStampRow, rows: readonly FundingStamp
  */
 export interface StampTarget {
   item: StampOperationItemRequest;
+  /**
+   * How it is paid for: `node`, by the node that holds the batch, from its wallet; `contract`, for an added batch, by
+   * the brand wallet itself, whose balance the request checks at its relay.
+   */
+  route: FundingRoute;
   node: FundingNode;
   batch: OperableBatch;
   newDepth: number | null;
@@ -228,8 +239,10 @@ export function stampTargetsOf(
     ...(inventory.catalogue ? [inventory.catalogue] : []),
   ];
   const archived = inventory.archiveBatches ?? [];
+  const added = inventory.addedBatches ?? [];
   const postage = inventory.chain.postage ?? null;
   return items.map((item) => {
+    if (stampRouteOf(item.nodeId) === 'contract') return addedTargetOf(item, added, postage);
     const named = entries.filter((node) => node.nodeId === item.nodeId);
     const held = archived.find((archive) => archive.nodeId === item.nodeId && archive.batchId === item.batchId);
     const [first] = named;
@@ -279,6 +292,7 @@ export function stampTargetsOf(
       const quote = stampTopUpQuote(item.days, batch.depth, batch.ttlSeconds, postage);
       return {
         item,
+        route: 'node',
         node,
         batch,
         newDepth: null,
@@ -294,8 +308,62 @@ export function stampTargetsOf(
         `The ${which} cannot be diluted ${plural(item.steps, 'step')}: ${quote.problem} Nothing was sent.`,
       );
     }
-    return { item, node, batch, newDepth: quote.newDepth, amountPerChunkPlur: null, costPlur: null };
+    return { item, route: 'node', node, batch, newDepth: quote.newDepth, amountPerChunkPlur: null, costPlur: null };
   });
+}
+
+/**
+ * An item that names an added batch, by its `added:` id, checked against the inventory's `addedBatches` as the
+ * postage contract was read now: listed, read whole, held with time left, at the depth the page showed, and a top-up,
+ * since an added batch takes no dilution. It is priced as any top-up is, at the price of now and never above the
+ * page's. Its node is the batch itself ({@link addedAsNode}): the brand wallet pays for it.
+ */
+function addedTargetOf(
+  item: StampOperationItemRequest,
+  added: readonly FundingAddedBatch[],
+  postage: FundingInventory['chain']['postage'],
+): StampTarget {
+  const listed = added.find((each) => addedFundingId(each.batchId) === item.nodeId && each.batchId === item.batchId);
+  if (!listed) {
+    throw new FundingRefusedError(
+      'batch',
+      `Batch ${shortBatch(item.batchId)} is not on the list of added batches, so nothing was sent.`,
+    );
+  }
+  const which = `added batch ${listed.label} (${shortBatch(listed.batchId)})`;
+  const batch = addedBatchAsBatch(listed);
+  if (!operableBatch(batch)) throw new FundingRefusedError('batch', inoperable(batch, which));
+  if (item.kind !== 'topup') {
+    throw new FundingRefusedError('batch', `The ${which} takes top-ups only, never a dilution. Nothing was sent.`);
+  }
+  if (batch.depth !== item.expectedDepth) {
+    throw new FundingRefusedError(
+      'batch',
+      `The ${which} is at depth ${batch.depth} now, not the ${item.expectedDepth} the page showed: read the page again. Nothing was sent.`,
+    );
+  }
+  if (!postage) {
+    throw new FundingRefusedError(
+      'price',
+      'The manager could not read the price of postage from any node, so no top-up can be priced. Nothing was sent.',
+    );
+  }
+  if (BigInt(postage.pricePerChunkPerBlockPlur) > BigInt(item.pricePerChunkPerBlockPlur)) {
+    throw new FundingRefusedError(
+      'price',
+      'The price of postage has risen since the page read it. Read the page again. Nothing was sent.',
+    );
+  }
+  const quote = stampTopUpQuote(item.days, batch.depth, batch.ttlSeconds, postage);
+  return {
+    item,
+    route: 'contract',
+    node: addedAsNode(listed),
+    batch,
+    newDepth: null,
+    amountPerChunkPlur: quote.amountPerChunkPlur,
+    costPlur: quote.costPlur,
+  };
 }
 
 /**
@@ -312,7 +380,9 @@ export function checkStampFunds(targets: readonly StampTarget[]): void {
     costPlur: bigint;
   }
   const wallets = new Map<string, Wallet>();
-  for (const { node, costPlur } of targets) {
+  for (const { node, costPlur, route } of targets) {
+    // The brand wallet pays for an added batch, and its balance is checked when the calls are signed.
+    if (route === 'contract') continue;
     if (node.walletAddress === null || node.xdaiWei === null || node.xbzzPlur === null) {
       throw new FundingRefusedError(
         'node',
@@ -406,6 +476,11 @@ function describeItem(row: FundingStampRow): string {
 export interface FundingStampServiceDeps {
   /** The client of the manager's funding API, or null while the admin has no manager funding settings. */
   manager: FundingStampManager | null;
+  /**
+   * The route an item is asked for and read back through ({@link StampOperationRoute}): the node route over `manager`
+   * by default.
+   */
+  routeOf?: (row: FundingStampRow) => StampOperationRoute;
   journal: FundingStampStore;
   audit: AuditLog;
   /** A new request id or bulk id: `randomUUID` by default. */
@@ -421,6 +496,7 @@ export interface FundingStampServiceDeps {
 
 export class FundingStampService {
   private readonly manager: FundingStampManager | null;
+  private readonly routeOf: ((row: FundingStampRow) => StampOperationRoute) | null;
   private readonly journal: FundingStampStore;
   private readonly audit: AuditLog;
   private readonly newId: () => string;
@@ -431,6 +507,8 @@ export class FundingStampService {
 
   constructor(deps: FundingStampServiceDeps) {
     this.manager = deps.manager;
+    const node = deps.manager ? nodeStampRoute(deps.manager) : null;
+    this.routeOf = deps.routeOf ?? (node ? () => node : null);
     this.journal = deps.journal;
     this.audit = deps.audit;
     this.newId = deps.newId ?? randomUUID;
@@ -472,7 +550,7 @@ export class FundingStampService {
         ...(await this.journal.askedBulkIds(FUNDING_REFRESH_LIMIT)),
         ...(await this.journal.openBulkIds(FUNDING_REFRESH_LIMIT, new Date(this.now()))),
       ]);
-      await this.within(Promise.all([...earlier].map((bulkId) => this.refreshBulk(manager, bulkId))));
+      await this.within(Promise.all([...earlier].map((bulkId) => this.refreshBulk(bulkId))));
       if (await this.journal.hasUnsettled(new Date(this.now()))) throw new FundingBusyError('stamp bulk');
       const journal: NewFundingStampOperation[] = targets.map((target, position) => ({
         requestId: this.newId(),
@@ -531,7 +609,7 @@ export class FundingStampService {
       items: journalled.map((row) => toFundingStampItem(row, now)),
     };
     // Not waited on: the run never rejects, and a read of the bulk shares it while it goes on.
-    void this.run(bulkId, () => this.relayAll(manager, journalled, actor));
+    void this.run(bulkId, () => this.relayAll(journalled, actor));
     return answer;
   }
 
@@ -543,7 +621,7 @@ export class FundingStampService {
   async bulk(bulkId: string): Promise<FundingStampBulkAnswer> {
     const rows = await this.journal.listBulk(bulkId);
     if (rows.length === 0) throw new FundingBulkNotFoundError(bulkId, 'stamp bulk');
-    if (this.manager && rows.some(isStampAsked)) await this.within(this.refreshBulk(this.manager, bulkId));
+    if (this.manager && rows.some(isStampAsked)) await this.within(this.refreshBulk(bulkId));
     return { items: await this.itemsOf(bulkId) };
   }
 
@@ -553,10 +631,9 @@ export class FundingStampService {
    * without manager settings.
    */
   async refreshAsked(): Promise<void> {
-    const manager = this.manager;
-    if (!manager) return;
+    if (!this.manager) return;
     const bulkIds = await this.journal.askedBulkIds(FUNDING_REFRESH_LIMIT);
-    await this.within(Promise.all(bulkIds.map((bulkId) => this.refreshBulk(manager, bulkId))));
+    await this.within(Promise.all(bulkIds.map((bulkId) => this.refreshBulk(bulkId))));
   }
 
   /** The latest stamp bulk with an item that holds up a new one, or null: the page follows it after a reload. */
@@ -609,10 +686,10 @@ export class FundingStampService {
   }
 
   /** A refresh of one bulk, run as {@link run} runs it: shared with the run under way, if any. */
-  private refreshBulk(manager: FundingStampManager, bulkId: string): Promise<void> {
+  private refreshBulk(bulkId: string): Promise<void> {
     return this.run(bulkId, async () => {
       const rows = await this.journal.listBulk(bulkId);
-      if (rows.some(isStampAsked)) await this.refresh(manager, rows);
+      if (rows.some(isStampAsked)) await this.refresh(rows);
     });
   }
 
@@ -621,15 +698,11 @@ export class FundingStampService {
    * `queued` for a later refresh, and the next is relayed. A refusal fails its item, and the next is relayed; a relay
    * the manager could not answer leaves its item and the ones after it `queued`, for a refresh.
    */
-  private async relayAll(
-    manager: FundingStampManager,
-    journalled: readonly FundingStampRow[],
-    actor: Actor,
-  ): Promise<void> {
+  private async relayAll(journalled: readonly FundingStampRow[], actor: Actor): Promise<void> {
     const rows = [...journalled];
     for (const [index, row] of rows.entries()) {
       if (row.state !== 'queued' || waitsOnItsNode(row, rows, this.now())) continue;
-      const relayed = await this.relay(manager, row, actor);
+      const relayed = await this.relay(row, actor);
       rows[index] = relayed.row;
       if (relayed.outcome === 'held') return;
     }
@@ -643,14 +716,14 @@ export class FundingStampService {
    * is, never relayed again, since a second run would pay again. The refresh stops at the first item the manager cannot
    * answer for, and leaves it and those after it as they are.
    */
-  private async refresh(manager: FundingStampManager, journalled: readonly FundingStampRow[]): Promise<void> {
+  private async refresh(journalled: readonly FundingStampRow[]): Promise<void> {
     const rows = [...journalled];
     for (const [index, row] of rows.entries()) {
       if (!isStampAsked(row)) continue;
       if (row.state === 'queued' && waitsOnItsNode(row, rows, this.now())) continue;
       let status: FundingStampOperationStatus;
       try {
-        status = await manager.stampOperationStatus(row.requestId);
+        status = await this.route(row).status(row);
       } catch (error) {
         if (managerCode(error) !== 'unknown_request') {
           logger.warn(
@@ -665,7 +738,7 @@ export class FundingStampService {
           continue;
         }
         // The manager never received it: relayed again as journalled.
-        const relayed = await this.relay(manager, row, FUNDING_SYSTEM);
+        const relayed = await this.relay(row, FUNDING_SYSTEM);
         rows[index] = relayed.row;
         if (relayed.outcome === 'held') return;
         continue;
@@ -700,10 +773,10 @@ export class FundingStampService {
    * it could not reach, fails with the manager's sentence; one it answers `failed`, which the node refused, takes the
    * manager's sentence from a status read, since the answer carries none.
    */
-  private async relay(manager: FundingStampManager, row: FundingStampRow, actor: Actor): Promise<Relayed> {
+  private async relay(row: FundingStampRow, actor: Actor): Promise<Relayed> {
     let answer: FundingStampOperationAnswer;
     try {
-      answer = await manager.stampOperation(stampRequestOf(row));
+      answer = await this.route(row).relay(row);
     } catch (error) {
       const failure = relayFailure(error);
       if (failure) {
@@ -718,7 +791,7 @@ export class FundingStampService {
     }
     // Once the answer is back, so at or after the manager's own journal moment: an unknown item's window starts here.
     const answeredAt = new Date(this.now());
-    const error = answer.state === 'failed' ? await this.failureReason(manager, row.requestId) : null;
+    const error = answer.state === 'failed' ? await this.failureReason(row) : null;
     const updated = await this.journal.update(row.requestId, {
       state: answer.state,
       error,
@@ -730,14 +803,20 @@ export class FundingStampService {
   }
 
   /** The manager's sentence for an operation it answered failed, or the admin's own when it cannot be read. */
-  private async failureReason(manager: FundingStampManager, requestId: string): Promise<string> {
+  private async failureReason(row: FundingStampRow): Promise<string> {
     try {
-      const status = await manager.stampOperationStatus(requestId);
+      const status = await this.route(row).status(row);
       if (status.error) return status.error;
     } catch (error) {
-      logger.warn(`[Funding] could not read why stamp operation ${requestId} failed: ${getErrorMessage(error)}`);
+      logger.warn(`[Funding] could not read why stamp operation ${row.requestId} failed: ${getErrorMessage(error)}`);
     }
     return FAILED_WITHOUT_REASON;
+  }
+
+  /** The route of an item. Only asked for once a manager is set up, which every route goes through. */
+  private route(row: FundingStampRow): StampOperationRoute {
+    if (!this.routeOf) throw new Error(`Stamp operation ${row.requestId} has no route: funding is not set up.`);
+    return this.routeOf(row);
   }
 
   /**

@@ -629,8 +629,8 @@ path to the api. The shapes are in `packages/contracts/src/funding.ts`.
 | Method | Path                                      | Answer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/admin-funding/inventory`            | `{ observedAt, chain: { chainId, bzzToken, postage }, stages: [{ stageId, name, nodes }], catalogue }`, `no-store`. A stage's nodes are its own Bee node, its gateway when that runs light, and its pool's rungs run by this manager, lowest first. Each node is `{ nodeId, label, role, walletAddress, xdaiWei, xbzzPlur, readError, batch, chequebook, replacement, chainLagBlocks }`: an opaque `<instance_id>:<service>` id, its wallet read now (five seconds at most each), amounts in wei and PLUR as decimal strings, or nulls and a sentence saying why, and the [batch, replacement and chain view](#batches-and-the-price-of-postage) and [chequebook](#chequebooks) below. Never a Bee API address, an RPC endpoint or a key |
-| GET    | `/api/admin-funding/accounts/:address`    | `{ address, chainId, xdaiWei, xbzzPlur, nonce, maxFeePerGasWei, maxPriorityFeePerGasWei, gasNative, gasBzzTransfer }`, `no-store`: the address's xDAI and xBZZ, its pending nonce, a fee cap of twice the latest base fee plus the suggested tip, that tip, and the suggested gas limits, 21000 for xDAI and 65000 for an xBZZ `transfer`. 502 `chain_unreachable` when the chain does not answer or no endpoint is set                                                                                                                                                                                                                                                                                                                  |
-| POST   | `/api/admin-funding/transfers`            | 202 `{ requestId, state, txHash }`. Takes `{ requestId, nodeId, kind, to, amount, rawTransaction }`. See [Transfers](#transfers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| GET    | `/api/admin-funding/accounts/:address`    | `{ address, chainId, xdaiWei, xbzzPlur, nonce, maxFeePerGasWei, maxPriorityFeePerGasWei, gasNative, gasBzzTransfer, gasBzzApprove, gasPostageTopUp }`, `no-store`: the address's xDAI and xBZZ, its pending nonce, a fee cap of twice the latest base fee plus the suggested tip, that tip, and the suggested gas limits, 21000 for xDAI, 65000 for an xBZZ `transfer` and for its `approve`, and 300000 for the postage contract's `topUp`. 502 `chain_unreachable` when the chain does not answer or no endpoint is set                                                                                                                                                                                                                |
+| POST   | `/api/admin-funding/transfers`            | 202 `{ requestId, state, txHash }`. Takes `{ requestId, nodeId, kind, to, amount, rawTransaction }`, or a [contract call](#contract-calls). See [Transfers](#transfers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | GET    | `/api/admin-funding/transfers/:requestId` | `{ requestId, state, txHash, blockNumber, error }`, `no-store`. See [Transfers](#transfers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ### Transfers
@@ -658,6 +658,78 @@ still holds is `submitted`, and one it no longer knows thirty minutes after it w
 answer with an error and keep the transaction. The chain is read at most once every five seconds
 per request id. In between, and when the chain does not answer, the recorded state is answered.
 404 `unknown_request` means the id was never recorded, so it is safe to send again.
+
+### Contract calls
+
+The brand wallet tops up a batch or deposits into a chequebook itself when no node of the manager
+can: an [added batch or chequebook](#added-batches-and-chequebooks), or a stage gateway's
+chequebook. The admin signs the call, and `POST /api/admin-funding/transfers` relays it with every
+rule of a transfer above, the chain, the bounds, the journal, the repeat and the `GET`, held to the
+call instead of a node's wallet. Each refusal of the call itself is 422 `bad_transaction`, and a
+batch or chequebook it may not make a call for is 404 `unknown_node`. None sends a value.
+
+| `kind`               | Takes                                                                      | The transaction                                                                                                                                                                                      |
+| -------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `postage_approve`    | `{ requestId, kind, batchId, amountPerChunkPlur, amount, rawTransaction }` | The BZZ token's `approve(postage contract, amount)`. `batchId` is an added batch the postage contract holds now, and `amount` exactly `amountPerChunkPlur × 2^depth` at the depth the contract holds |
+| `postage_topup`      | `{ requestId, kind, batchId, amountPerChunkPlur, rawTransaction }`         | The postage contract's `topUp(batchId, amountPerChunkPlur)` of an added batch the contract holds now. It takes `amountPerChunkPlur × 2^depth` from the brand wallet under the allowance              |
+| `chequebook_deposit` | `{ requestId, kind, to, amount, rawTransaction }`                          | The BZZ token's `transfer(to, amount)`, where `to` is an added chequebook, or the chequebook of a stage's gateway as the inventory reads it now                                                      |
+
+- **The row** in `funding_transfers` names no node. `to_address` is the postage contract for an
+  approval and a top-up, and the chequebook for a deposit. `amount` is the xBZZ the call lets go or
+  moves. `batch_id` and `amount_per_chunk` are kept for the two postage calls.
+- **`approve` sets the allowance**: a top-up that failed leaves its allowance behind, and the next
+  approval replaces it.
+- **The postage contract's `topUp`** reverts for a batch it does not hold, one that has expired,
+  one no deeper than its minimum bucket depth, a top-up that leaves less than a day of balance at
+  today's price, and while the contract is paused. It cannot be estimated before its approval is
+  mined, which is why the manager suggests a fixed gas limit for it: 1,000,000, since taking the
+  batch out of the contract's ordered tree and putting it back can cost over 600,000 gas.
+
+### Added batches and chequebooks
+
+The admin adds a batch or a chequebook that no node of the manager holds, such as a batch of a
+gateway the manager does not run, so the brand wallet can top it up by a contract call. The manager
+keeps the list in `funding_added_batches` and `funding_added_chequebooks` and lists each item in
+the inventory, read from the chain through the funding endpoint, `FUNDING_RPC_URL` or else
+`BEE_RPC_ENDPOINT`. Each item has a label and an optional comment, which the admin shows in the
+item's row.
+
+| Method | Path                                            | Answer                                                                                                                                                                                                                                                                                                                                                            |
+| ------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/admin-funding/added-batches`              | 201, the batch as the inventory lists it. Takes `{ batchId, label, comment?, requestedBy }`: the label 1 to 64 characters, trimmed; the comment at most 120 characters, trimmed, with none, null or empty meaning no comment; and the admin user who asked, 1 to 64 letters, digits or `._-`                                                                      |
+| DELETE | `/api/admin-funding/added-batches/:batchId`     | `{ batchId }`, `no-store`. Takes `{ requestedBy }`. A `:batchId` that is not `0x` and 64 hex digits is a 404                                                                                                                                                                                                                                                      |
+| PATCH  | `/api/admin-funding/added-batches/:batchId`     | 200, the batch as the inventory lists it with `previousLabel`, its label before the change, `no-store`. Takes `{ label?, comment?, requestedBy }`, at least one of `label` and `comment`: the label as for an addition; the comment as for an addition, null or empty clearing it. What is absent stays. A `:batchId` that is not `0x` and 64 hex digits is a 404 |
+| POST   | `/api/admin-funding/added-chequebooks`          | 201, the chequebook as the inventory lists it. Takes `{ address, label, comment?, requestedBy }`                                                                                                                                                                                                                                                                  |
+| DELETE | `/api/admin-funding/added-chequebooks/:address` | `{ address }`, `no-store`. Takes `{ requestedBy }`. An `:address` that is not `0x` and 40 hex digits is a 404                                                                                                                                                                                                                                                     |
+| PATCH  | `/api/admin-funding/added-chequebooks/:address` | 200, the chequebook as the inventory lists it with `previousLabel`, `no-store`. Takes `{ label?, comment?, requestedBy }`, as for a batch. An `:address` that is not `0x` and 40 hex digits is a 404                                                                                                                                                              |
+
+- **A batch is added** only when the postage contract holds it, it has not expired, it is none of
+  the manager's own (a stage's node's, a rung's, the catalogue node's or an archive batch), and it
+  is not on the list already.
+- **A chequebook is added** only when Swarm's chequebook factory on Gnosis Chain says it deployed it
+  (`deployedContracts(address)`), it is not the chequebook of a node the inventory lists, gateways
+  included, and it is not on the list already.
+- **Every refusal**, and a body that does not fit the contract, is 422 `added_refused` with the
+  sentence why. A chain that does not answer is 502 `chain_unreachable`, and nothing is added.
+- **A removal** deletes the row, and one not on the list is 422 `added_refused`. Nothing changes on
+  the chain.
+- **A change** sets the label, sets or clears the comment (migration 060), or both, in one write,
+  and one not on the list is 422 `added_refused`. A body with neither is 422 `added_refused` too.
+  Nothing changes on the chain, and what the body leaves out stays as it was.
+- **The log** names the admin user of each addition, removal and change, and a rename's old and
+  new label.
+- **In the inventory**, each of `addedBatches` is
+  `{ batchId, label, comment, owner, depth, immutable, ttlSeconds, state, readError, addedAt }`,
+  with `comment` null when the item has none. `ttlSeconds` is the batch's remaining balance per
+  chunk over the contract's `lastPrice`, times 5 seconds a block, 0 once it has expired. `state` is
+  `active`, `expired`, `gone` once the contract holds it no more, or `unknown` with every reading
+  null and `readError` saying why. The fill is not known: only the node that writes with a batch
+  knows it. Each of `addedChequebooks` is
+  `{ address, label, comment, totalPlur, readError, addedAt }`, with the total the BZZ token's
+  `balanceOf` gives for the chequebook. The cheques not cashed yet, and so the available balance,
+  are known only to the node that wrote them.
+- **The contracts** are pinned in `@streaming-monorepo/contracts`: `FUNDING_POSTAGE_STAMP`, and
+  `FUNDING_CHEQUEBOOK_FACTORY`, Bee's own factory address for Gnosis Chain.
 
 ### Batches and the price of postage
 

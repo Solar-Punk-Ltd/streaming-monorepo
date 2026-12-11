@@ -1,12 +1,19 @@
 import { randomUUID } from 'node:crypto';
 
-import type {
-  FundingAccountAnswer,
-  FundingErrorCode,
-  FundingInventory,
-  FundingNode,
-  FundingTransferAnswer,
-  FundingTransferStatus,
+import {
+  type FundingAccountAnswer,
+  type FundingAddedBatch,
+  type FundingAddedBatchEditAnswer,
+  type FundingAddedChequebook,
+  type FundingAddedChequebookEditAnswer,
+  type FundingContractCallKind,
+  type FundingErrorCode,
+  type FundingInventory,
+  type FundingNode,
+  type FundingRelayRequest,
+  type FundingTransferAnswer,
+  type FundingTransferStatus,
+  FUNDING_POSTAGE_STAMP,
 } from '@streaming-monorepo/contracts';
 import {
   type AdminFundingNode,
@@ -54,12 +61,13 @@ import {
   holdsSend,
   isAsked,
   isOpen,
+  type FundingSendKind,
   type FundingTransferRow,
   type FundingTransferStore,
   type FundingTransferUpdate,
   type NewFundingTransfer,
 } from './FundingTransferRepository.js';
-import { ManagerFundingError, type ManagerFundingClient } from './ManagerFundingClient.js';
+import { type FundingAddedChange, ManagerFundingError, type ManagerFundingClient } from './ManagerFundingClient.js';
 
 /**
  * The Funding page's service (docs/architecture/funding.md): the brand wallet and every node the manager funds, the
@@ -102,6 +110,81 @@ export const FUNDING_GAS_NATIVE = 21_000n;
 /** The most gas an xBZZ transfer, the token's `transfer` call, is signed with. */
 export const FUNDING_MAX_GAS_BZZ_TRANSFER = 100_000n;
 
+/**
+ * The most gas the admin signs a top-up of an added batch with, the postage contract's `topUp`: a ceiling on what the
+ * manager may suggest, as {@link FUNDING_MAX_GAS_BZZ_TRANSFER} is for a transfer. A top-up on Gnosis Chain can take
+ * over 600,000 gas, and the manager suggests 1,000,000. The token's `approve` before it, and a deposit into a
+ * chequebook, are held to {@link FUNDING_MAX_GAS_BZZ_TRANSFER}.
+ */
+export const FUNDING_MAX_GAS_POSTAGE_TOPUP = 1_500_000n;
+
+/** The postage contract's `topUp`, the one call of it the brand wallet signs. */
+const POSTAGE_TOPUP_ABI = [
+  {
+    type: 'function',
+    name: 'topUp',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: '_batchId', type: 'bytes32' },
+      { name: '_topupAmountPerChunk', type: 'uint256' },
+    ],
+    outputs: [],
+  },
+] as const;
+
+/**
+ * What the brand wallet pays for itself by contract, with no node between (docs/architecture/funding.md, "One top-up,
+ * two routes"). `targetId` names what it is for, `added:` and the batch id or the chequebook's address, or a stage
+ * gateway's node id, and `targetLabel` its label:
+ * - `stamp_topup`: a top-up of an added batch, two calls: the xBZZ token's `approve` of exactly `costPlur` for the
+ *   postage contract, then the contract's `topUp(batchId, amountPerChunkPlur)`, relayed once the approval is
+ *   confirmed. `costPlur` is `amountPerChunkPlur × 2^depth`.
+ * - `chequebook_deposit`: an xBZZ `transfer` of `amountPlur` into the chequebook at `chequebook`.
+ */
+export type FundingContractPlan =
+  | {
+      kind: 'stamp_topup';
+      targetId: string;
+      targetLabel: string;
+      batchId: string;
+      amountPerChunkPlur: string;
+      costPlur: string;
+    }
+  | { kind: 'chequebook_deposit'; targetId: string; targetLabel: string; chequebook: string; amountPlur: string };
+
+/** One signed call of a plan, before it is journalled. */
+interface PlannedCall {
+  kind: FundingContractCallKind;
+  to: string;
+  amount: string;
+  batchId: string | null;
+  amountPerChunkPlur: string | null;
+}
+
+/** The calls of a plan, in the order they are signed and relayed. */
+function callsOf(plan: FundingContractPlan): PlannedCall[] {
+  if (plan.kind === 'chequebook_deposit') {
+    return [
+      {
+        kind: 'chequebook_deposit',
+        to: plan.chequebook.toLowerCase(),
+        amount: plan.amountPlur,
+        batchId: null,
+        amountPerChunkPlur: null,
+      },
+    ];
+  }
+  const postage = { batchId: plan.batchId.toLowerCase(), amountPerChunkPlur: plan.amountPerChunkPlur };
+  return [
+    { kind: 'postage_approve', to: FUNDING_POSTAGE_STAMP, amount: plan.costPlur, ...postage },
+    { kind: 'postage_topup', to: FUNDING_POSTAGE_STAMP, amount: plan.costPlur, ...postage },
+  ];
+}
+
+/** The error of a top-up never relayed because the approval before it did not come to `confirmed`. */
+const TOPUP_NOT_SENT =
+  'Not sent: the approval before it was not confirmed, so the postage contract could not take the top-up. Ask for it again.';
+
 /** How many sends a refresh of the Funding page, or of a send refused for an open one, goes through at most. */
 export const FUNDING_REFRESH_LIMIT = 3;
 
@@ -112,7 +195,16 @@ export const FUNDING_SYSTEM: Actor = { kind: 'system', reason: 'funding' };
 export type FundingWallet = Pick<BrandWallet, 'address' | 'signTransaction'>;
 
 /** What the service uses of the client of the manager's funding API. */
-export type FundingManager = Pick<ManagerFundingClient, 'inventory' | 'account' | 'relay' | 'status'>;
+export type FundingManager = Pick<ManagerFundingClient, 'inventory' | 'account' | 'relay' | 'status'> &
+  Partial<
+    Pick<
+      ManagerFundingClient,
+      'addBatch' | 'removeBatch' | 'addChequebook' | 'removeChequebook' | 'editBatch' | 'editChequebook'
+    >
+  >;
+
+/** What is added by hand: a batch, by its id, or a chequebook, by its address. */
+export type FundingAddedKind = 'batch' | 'chequebook';
 
 /** What the service uses of the stamp service: the stamp routes it answers, and what the view says of stamp bulks. */
 export type FundingStamps = Pick<FundingStampService, 'request' | 'bulk' | 'refreshAsked' | 'openBulkId'>;
@@ -218,7 +310,8 @@ export function toFundingTransferItem(row: FundingTransferRow, now: number): Fun
   return {
     requestId: row.requestId,
     nodeId: row.nodeId,
-    kind: row.kind,
+    // A contract call moves xBZZ, or lets the postage contract move it.
+    kind: row.kind === 'xdai' ? 'xdai' : 'xbzz',
     amount: row.amount,
     state: row.state,
     txHash: row.txHash,
@@ -247,8 +340,22 @@ function itemDetails(row: FundingTransferRow): Record<string, unknown> {
   };
 }
 
-function unit(kind: 'xdai' | 'xbzz'): string {
+function unit(kind: FundingSendKind): string {
   return kind === 'xdai' ? 'xDAI' : 'xBZZ';
+}
+
+/** What a log line calls a row: a transfer, or the contract call it is. */
+export function callName(kind: FundingSendKind): string {
+  switch (kind) {
+    case 'postage_approve':
+      return 'approval for the postage contract';
+    case 'postage_topup':
+      return 'top-up by the postage contract';
+    case 'chequebook_deposit':
+      return 'deposit';
+    default:
+      return 'transfer';
+  }
 }
 
 /** One item of a send, checked against the inventory and the pins: the node, and the pinned wallet it goes to. */
@@ -355,6 +462,8 @@ export class FundingService {
       openBulkId,
       openStampBulkId,
       openChequebookBulkId,
+      addedBatches: [],
+      addedChequebooks: [],
     };
     if (!manager) return view;
 
@@ -384,7 +493,153 @@ export class FundingService {
       catalogue: inventory.catalogue ? withPin(inventory.catalogue, pins) : null,
       postage: inventory.chain.postage ?? null,
       observedAt: inventory.observedAt,
+      addedBatches: inventory.addedBatches ?? [],
+      addedChequebooks: inventory.addedChequebooks ?? [],
     };
+  }
+
+  /**
+   * `POST /api/funding/added-batches` or `/added-chequebooks`, which asks for no password: adds a batch or a
+   * chequebook the brand wallet pays for by contract to the manager's list, which checks it on the chain first. A
+   * refusal of the manager's is answered as `FundingRefusedError` with its sentence, and the manager out of reach as
+   * `FundingManagerUnavailableError`. Audited as `funding.added.add`.
+   */
+  async addBatch(
+    actor: OperatorActor,
+    batchId: string,
+    label: string,
+    comment: string | null = null,
+  ): Promise<FundingAddedBatch> {
+    const manager = this.requireManager();
+    if (!manager.addBatch) throw this.noAddedList();
+    const added = await this.onManager(
+      () => manager.addBatch?.(batchId.toLowerCase(), label, comment, actor.username),
+      'batch',
+    );
+    if (!added) throw this.noAddedList();
+    await this.auditAdded(actor, 'funding.added.add', 'batch', added.batchId, added.label);
+    return added;
+  }
+
+  /** As {@link addBatch}, for a chequebook. */
+  async addChequebook(
+    actor: OperatorActor,
+    address: string,
+    label: string,
+    comment: string | null = null,
+  ): Promise<FundingAddedChequebook> {
+    const manager = this.requireManager();
+    if (!manager.addChequebook) throw this.noAddedList();
+    const added = await this.onManager(
+      () => manager.addChequebook?.(address.toLowerCase(), label, comment, actor.username),
+      'chequebook',
+    );
+    if (!added) throw this.noAddedList();
+    await this.auditAdded(actor, 'funding.added.add', 'chequebook', added.address, added.label);
+    return added;
+  }
+
+  /**
+   * `DELETE /api/funding/added-batches/:batchId` or `/added-chequebooks/:address`, once the operator's password passed:
+   * takes an added item off the manager's list. Nothing changes on the chain. Audited as `funding.added.remove`, with
+   * the label it had.
+   */
+  async removeAdded(actor: OperatorActor, kind: FundingAddedKind, id: string): Promise<void> {
+    const manager = this.requireManager();
+    const wanted = id.toLowerCase();
+    const inventory = await this.readInventory(manager);
+    const label =
+      kind === 'batch'
+        ? (inventory.addedBatches ?? []).find((one) => one.batchId === wanted)?.label
+        : (inventory.addedChequebooks ?? []).find((one) => one.address === wanted)?.label;
+    const remove = kind === 'batch' ? manager.removeBatch : manager.removeChequebook;
+    if (!remove) throw this.noAddedList();
+    await this.onManager(() => remove.call(manager, wanted, actor.username), kind);
+    await this.auditAdded(actor, 'funding.added.remove', kind, wanted, label ?? null);
+  }
+
+  /**
+   * `PATCH /api/funding/added-batches/:batchId` or `/added-chequebooks/:address`: changes the label of an added item,
+   * sets its comment or clears it with null, or both, in one call of the manager. It asks for no password: nothing
+   * changes on the chain, and nothing is paid. A label that differs from the one the manager had is audited as
+   * `funding.added.label`, with the new label and the one before; a comment as `funding.added.comment`, with the item's
+   * label and the comment as it was set. A change of both writes both, the label's first.
+   */
+  async editAdded(
+    actor: OperatorActor,
+    kind: FundingAddedKind,
+    id: string,
+    change: FundingAddedChange,
+  ): Promise<FundingAddedBatch | FundingAddedChequebook> {
+    const manager = this.requireManager();
+    const wanted = id.toLowerCase();
+    if (!(kind === 'batch' ? manager.editBatch : manager.editChequebook)) throw this.noAddedList();
+    const edited = await this.onManager<FundingAddedBatchEditAnswer | FundingAddedChequebookEditAnswer | undefined>(
+      () =>
+        kind === 'batch'
+          ? manager.editBatch?.(wanted, change, actor.username)
+          : manager.editChequebook?.(wanted, change, actor.username),
+      kind,
+    );
+    if (!edited) throw this.noAddedList();
+    const { previousLabel, ...item } = edited;
+    if (change.label !== undefined && item.label !== previousLabel) {
+      logger.info(
+        `[Funding] ${describeActor(actor)} renamed the ${kind} ${wanted} from ${quoteForLog(previousLabel)} to ${quoteForLog(item.label)}`,
+      );
+      await recordAudit(this.audit, {
+        actor,
+        action: 'funding.added.label',
+        details: { kind, id: wanted, label: item.label, previousLabel },
+      });
+    }
+    if (change.comment !== undefined) {
+      const comment = change.comment;
+      logger.info(
+        `[Funding] ${describeActor(actor)} ${comment === null ? 'cleared the comment of' : 'set the comment of'} the ${kind} ${wanted} (${quoteForLog(item.label)})`,
+      );
+      await recordAudit(this.audit, {
+        actor,
+        action: 'funding.added.comment',
+        details: { kind, id: wanted, label: item.label, comment },
+      });
+    }
+    return item;
+  }
+
+  private noAddedList(): FundingRefusedError {
+    return new FundingRefusedError('not_set_up', 'This manager keeps no list of added batches and chequebooks.');
+  }
+
+  /** A call of the manager's list, its refusal in the admin's words. */
+  private async onManager<T>(call: () => Promise<T> | undefined, kind: FundingAddedKind): Promise<T | undefined> {
+    try {
+      return await call();
+    } catch (error) {
+      if (error instanceof ManagerFundingError && error.code === 'added_refused') {
+        throw new FundingRefusedError(kind === 'batch' ? 'batch' : 'chequebook', error.message);
+      }
+      if (error instanceof ManagerFundingError && error.code === 'chain_unreachable') {
+        throw new FundingManagerUnavailableError(`${managerProblem(error)} Nothing was changed.`);
+      }
+      logger.warn(`[Funding] the manager's list of added ${kind}s could not be changed: ${getErrorMessage(error)}`);
+      throw new FundingManagerUnavailableError(`${managerProblem(error)} Nothing was changed.`);
+    }
+  }
+
+  private async auditAdded(
+    actor: OperatorActor,
+    action: Extract<AuditAction, 'funding.added.add' | 'funding.added.remove'>,
+    kind: FundingAddedKind,
+    id: string,
+    label: string | null,
+  ): Promise<void> {
+    logger.info(
+      `[Funding] ${describeActor(actor)} ${action === 'funding.added.add' ? 'added' : 'removed'} the ${kind} ${id}${
+        label === null ? '' : ` (${quoteForLog(label)})`
+      }`,
+    );
+    await recordAudit(this.audit, { actor, action, details: { kind, id, label } });
   }
 
   /**
@@ -561,6 +816,134 @@ export class FundingService {
   }
 
   /**
+   * Signs and relays what the brand wallet pays for by contract itself ({@link FundingContractPlan}): a top-up of an
+   * added batch, or a deposit into an added chequebook or a stage gateway's. The calls are journalled in
+   * `funding_transfers` under `bulkId`, the stamp or chequebook item's own request id, and go the way a send goes:
+   * under the send lock, once every earlier send is settled, within the admin's ceilings and the wallet's balance, with
+   * consecutive nonces, relayed through the manager in order. A top-up's call waits, `queued`, until the approval
+   * before it is `confirmed`, and a later refresh relays it ({@link refreshCalls}); one whose approval failed or was
+   * lost is never sent. The refusals are a send's: `FundingBusyError` while another send holds the wallet, and
+   * `FundingRefusedError` for a fee over the ceilings, a manager that relays no contract calls, or a wallet that cannot
+   * pay. A plan journalled already under `bulkId` is answered as it stands and signed again never.
+   */
+  async callContracts(
+    actor: FundingRequester,
+    plan: FundingContractPlan,
+    bulkId: string,
+  ): Promise<FundingTransferRow[]> {
+    const manager = this.requireManager();
+    const known = await this.transfers.listBulk(bulkId);
+    if (known.length > 0) {
+      await this.refreshBulk(manager, bulkId);
+      return this.transfers.listBulk(bulkId);
+    }
+    const wallet = this.wallet;
+    const from = wallet?.address() ?? null;
+    if (!wallet || !from) {
+      throw new FundingRefusedError(
+        'not_set_up',
+        'There is no brand wallet to pay from: BRAND_WALLET_SECRET is unset.',
+      );
+    }
+    const inventory = await this.readInventory(manager);
+    if (inventory.chain.chainId !== ADMIN_FUNDING_CHAIN_ID) {
+      throw new FundingRefusedError('chain', this.otherChain(inventory.chain.chainId));
+    }
+    const calls = callsOf(plan);
+    const locked = await this.transfers.withSendLock(async () => {
+      const asked = new Set([
+        ...(await this.transfers.askedBulkIds(FUNDING_REFRESH_LIMIT)),
+        ...(await this.transfers.openBulkIds(FUNDING_REFRESH_LIMIT, new Date(this.now()))),
+      ]);
+      for (const each of asked) await this.refreshBulk(manager, each);
+      if (await this.transfers.hasUnsettled(new Date(this.now()))) throw new FundingBusyError();
+      const account = await this.readAccount(manager, from);
+      checkCallCeilings(account, calls);
+      checkCallBalance(account, calls);
+      const journal: NewFundingTransfer[] = [];
+      for (const [index, call] of calls.entries()) {
+        const nonce = account.nonce + index;
+        const rawTransaction = (
+          await wallet.signTransaction(callTransaction(call, account, inventory.chain.bzzToken, nonce))
+        ).toLowerCase() as Hex;
+        journal.push({
+          requestId: this.newId(),
+          bulkId,
+          nodeId: plan.targetId,
+          nodeLabel: plan.targetLabel,
+          toAddress: call.to,
+          kind: call.kind,
+          amount: call.amount,
+          batchId: call.batchId,
+          amountPerChunkPlur: call.amountPerChunkPlur,
+          nonce,
+          rawTransaction,
+          txHash: keccak256(rawTransaction),
+          ...requesterColumns(actor),
+        });
+      }
+      await this.transfers.insertAll(journal);
+      return bulkId;
+    });
+    if (!locked.locked) throw new FundingBusyError();
+
+    const journalled = await this.transfers.listBulk(bulkId);
+    logger.info(
+      `[Funding] ${describeActor(actor)} signed ${journalled.length} contract call(s) from the brand wallet ${from} for ${quoteForLog(
+        plan.targetLabel,
+      )} (${plan.targetId}, ${bulkId}): ${journalled
+        .map((row) => `${callName(row.kind)} of ${formatBaseUnits(row.amount, XBZZ_DECIMALS)} xBZZ, nonce ${row.nonce}`)
+        .join('; ')}`,
+    );
+    await recordAudit(this.audit, {
+      actor,
+      action: 'funding.transfer.request',
+      details: {
+        bulkId,
+        from,
+        items: journalled.map((row) => ({
+          requestId: row.requestId,
+          nodeId: row.nodeId,
+          nodeLabel: row.nodeLabel,
+          kind: row.kind,
+          amount: row.amount,
+          to: row.toAddress,
+          batchId: row.batchId ?? null,
+          amountPerChunkPlur: row.amountPerChunkPlur ?? null,
+          nonce: row.nonce,
+          txHash: row.txHash,
+        })),
+      },
+    });
+
+    let stopped: 'failed' | 'held' | null = null;
+    for (const row of journalled) {
+      if (stopped === 'held') break;
+      if (stopped === 'failed') {
+        const error = row.kind === 'postage_topup' ? TOPUP_NOT_SENT : NOT_SENT_AFTER_FAILURE;
+        await this.settle(row, { state: 'failed', error, watched: false }, actor);
+        continue;
+      }
+      // A top-up waits for its approval to be confirmed, which a refresh finds.
+      if (row.kind === 'postage_topup') break;
+      const outcome = await this.relay(manager, row, actor);
+      if (outcome !== 'taken') stopped = outcome;
+    }
+    return this.transfers.listBulk(bulkId);
+  }
+
+  /**
+   * The calls journalled under `bulkId` by {@link callContracts}, refreshed from the manager first, which relays a
+   * top-up whose approval is now confirmed. Empty when nothing is journalled under it. Without manager settings, the
+   * calls are answered as stored.
+   */
+  async refreshCalls(bulkId: string): Promise<FundingTransferRow[]> {
+    const rows = await this.transfers.listBulk(bulkId);
+    if (rows.length > 0 && this.manager && rows.some(isAsked)) await this.refreshBulk(this.manager, bulkId);
+    return rows.length > 0 ? this.transfers.listBulk(bulkId) : rows;
+  }
+
+  /**
    * `GET /api/funding/transfers?bulkId=`: the items of a send, refreshed from the manager first. Without manager
    * settings, the items are answered as stored.
    */
@@ -672,10 +1055,23 @@ export class FundingService {
    */
   private async refresh(manager: FundingManager, rows: readonly FundingTransferRow[]): Promise<void> {
     let earlierFailed = false;
+    /** The state of the row before, as this refresh leaves it: a top-up is relayed once its approval is confirmed. */
+    let before: FundingTransferRow['state'] | null = null;
     for (const row of rows) {
       if (!isAsked(row)) {
         if (row.state === 'failed') earlierFailed = true;
+        before = row.state;
         continue;
+      }
+      if (row.kind === 'postage_topup' && row.state === 'queued' && before !== 'confirmed') {
+        if (earlierFailed || before === 'failed' || before === 'unknown') {
+          await this.settle(row, { state: 'failed', error: TOPUP_NOT_SENT, watched: false }, FUNDING_SYSTEM);
+          earlierFailed = true;
+          before = 'failed';
+          continue;
+        }
+        // Its approval is still on its way: the top-up waits, and a later refresh relays it.
+        return;
       }
 
       let status: FundingTransferStatus;
@@ -703,6 +1099,7 @@ export class FundingService {
         const outcome = await this.relay(manager, row, FUNDING_SYSTEM);
         if (outcome === 'held') return;
         if (outcome === 'failed') earlierFailed = true;
+        before = outcome === 'failed' ? 'failed' : 'submitted';
         continue;
       }
 
@@ -728,6 +1125,7 @@ export class FundingService {
         if (updated) await this.auditMove(row, updated, FUNDING_SYSTEM, true);
       }
       if (status.state === 'failed' || status.state === 'unknown') earlierFailed = true;
+      before = status.state;
     }
   }
 
@@ -738,14 +1136,7 @@ export class FundingService {
   private async relay(manager: FundingManager, row: FundingTransferRow, actor: Actor): Promise<RelayOutcome> {
     let answer: FundingTransferAnswer;
     try {
-      answer = await manager.relay({
-        requestId: row.requestId,
-        nodeId: row.nodeId,
-        kind: row.kind,
-        to: row.toAddress,
-        amount: row.amount,
-        rawTransaction: row.rawTransaction,
-      });
+      answer = await manager.relay(relayRequestOf(row));
     } catch (error) {
       const failure = error instanceof ManagerFundingError ? error : null;
       if (failure && (RELAY_REFUSALS as readonly string[]).includes(failure.code)) {
@@ -796,7 +1187,7 @@ export class FundingService {
     if (after.state !== before.state && after.state === 'failed') actions.push('funding.transfer.failed');
     for (const action of actions) {
       logger.info(
-        `[Funding] ${describeActor(actor)}: transfer ${after.requestId} of ${formatBaseUnits(
+        `[Funding] ${describeActor(actor)}: ${callName(after.kind)} ${after.requestId} of ${formatBaseUnits(
           after.amount,
           after.kind === 'xdai' ? XDAI_DECIMALS : XBZZ_DECIMALS,
         )} ${unit(after.kind)} to ${quoteForLog(after.nodeLabel)} (${after.nodeId}) is ${after.state}${
@@ -981,4 +1372,154 @@ function transactionFor(
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [getAddress(target.to), amount] }),
     gas: BigInt(account.gasBzzTransfer),
   };
+}
+
+/**
+ * Refuses to sign a contract call over the admin's ceilings: the fee ceilings of a send ({@link checkCeilings}), and
+ * for each kind of call the gas the manager suggests for it: an approval and a deposit at most
+ * {@link FUNDING_MAX_GAS_BZZ_TRANSFER}, a top-up at most {@link FUNDING_MAX_GAS_POSTAGE_TOPUP}, none of them 0. A
+ * manager that suggests no gas for an approval or a top-up relays none, and is refused as well.
+ */
+export function checkCallCeilings(
+  account: FundingAccountAnswer,
+  calls: readonly { kind: FundingContractCallKind }[],
+): void {
+  checkCeilings(account, []);
+  const refuse = (reason: string) =>
+    new FundingRefusedError('fee', `The manager suggested ${reason}, so nothing was signed. Nothing was sent.`);
+  for (const kind of new Set(calls.map((call) => call.kind))) {
+    const suggested = callGas(account, kind);
+    if (suggested === null) {
+      throw new FundingRefusedError(
+        'not_set_up',
+        'The manager does not relay the brand wallet’s calls of the postage contract: update the manager. Nothing was sent.',
+      );
+    }
+    const ceiling = kind === 'postage_topup' ? FUNDING_MAX_GAS_POSTAGE_TOPUP : FUNDING_MAX_GAS_BZZ_TRANSFER;
+    if (suggested === 0n || suggested > ceiling) {
+      throw refuse(`a gas limit of ${suggested} for ${callName(kind)}, outside the admin's ceiling of 1 to ${ceiling}`);
+    }
+  }
+}
+
+/**
+ * Refuses contract calls the brand wallet cannot pay for: every call's gas limit at the fee cap must fit its xDAI, and
+ * the xBZZ the calls move its xBZZ: a top-up's cost, once, since its approval moves nothing, and a deposit's amount.
+ */
+export function checkCallBalance(
+  account: FundingAccountAnswer,
+  calls: readonly { kind: FundingContractCallKind; amount: string }[],
+): void {
+  const maxFee = BigInt(account.maxFeePerGasWei);
+  let xdai = 0n;
+  let xbzz = 0n;
+  for (const call of calls) {
+    xdai += (callGas(account, call.kind) ?? 0n) * maxFee;
+    if (call.kind !== 'postage_approve') xbzz += BigInt(call.amount);
+  }
+  const read = (value: bigint, decimals: number) => formatBaseUnits(value.toString(), decimals);
+  const shortfalls: string[] = [];
+  const xdaiHeld = BigInt(account.xdaiWei);
+  const xbzzHeld = BigInt(account.xbzzPlur);
+  if (xdai > xdaiHeld) {
+    shortfalls.push(
+      `${read(xdai - xdaiHeld, XDAI_DECIMALS)} xDAI short: the gas takes up to ${read(xdai, XDAI_DECIMALS)} xDAI, and the wallet holds ${read(xdaiHeld, XDAI_DECIMALS)}`,
+    );
+  }
+  if (xbzz > xbzzHeld) {
+    shortfalls.push(
+      `${read(xbzz - xbzzHeld, XBZZ_DECIMALS)} xBZZ short: it costs ${read(xbzz, XBZZ_DECIMALS)} xBZZ, and the wallet holds ${read(xbzzHeld, XBZZ_DECIMALS)}`,
+    );
+  }
+  if (shortfalls.length > 0) {
+    throw new FundingRefusedError(
+      'insufficient_funds',
+      `The brand wallet cannot pay for this: ${shortfalls.join('; ')}. Nothing was sent.`,
+    );
+  }
+}
+
+/** The gas limit the manager suggests for a kind of call, or null when it names none. */
+function callGas(account: FundingAccountAnswer, kind: FundingContractCallKind): bigint | null {
+  switch (kind) {
+    case 'postage_approve':
+      return account.gasBzzApprove === undefined ? null : BigInt(account.gasBzzApprove);
+    case 'postage_topup':
+      return account.gasPostageTopUp === undefined ? null : BigInt(account.gasPostageTopUp);
+    case 'chequebook_deposit':
+      return BigInt(account.gasBzzTransfer);
+  }
+}
+
+/** The transaction of one contract call. None sends a value. */
+function callTransaction(
+  call: PlannedCall,
+  account: FundingAccountAnswer,
+  bzzToken: string,
+  nonce: number,
+): BrandWalletTransaction {
+  const fees = {
+    chainId: ADMIN_FUNDING_CHAIN_ID,
+    nonce,
+    maxFeePerGas: BigInt(account.maxFeePerGasWei),
+    maxPriorityFeePerGas: BigInt(account.maxPriorityFeePerGasWei),
+    value: 0n,
+    gas: callGas(account, call.kind) ?? 0n,
+  };
+  const amount = BigInt(call.amount);
+  switch (call.kind) {
+    case 'postage_approve':
+      return {
+        ...fees,
+        to: getAddress(bzzToken) as Address,
+        data: encodeFunctionData({
+          abi: erc20Abi,
+          functionName: 'approve',
+          args: [getAddress(FUNDING_POSTAGE_STAMP), amount],
+        }),
+      };
+    case 'postage_topup':
+      return {
+        ...fees,
+        to: getAddress(FUNDING_POSTAGE_STAMP) as Address,
+        data: encodeFunctionData({
+          abi: POSTAGE_TOPUP_ABI,
+          functionName: 'topUp',
+          args: [call.batchId as Hex, BigInt(call.amountPerChunkPlur ?? '0')],
+        }),
+      };
+    case 'chequebook_deposit':
+      return {
+        ...fees,
+        to: getAddress(bzzToken) as Address,
+        data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [getAddress(call.to), amount] }),
+      };
+  }
+}
+
+/** The relay request of a journalled row: a transfer to a node's wallet, or the contract call it is. */
+function relayRequestOf(row: FundingTransferRow): FundingRelayRequest {
+  const base = { requestId: row.requestId, rawTransaction: row.rawTransaction };
+  switch (row.kind) {
+    case 'xdai':
+    case 'xbzz':
+      return { ...base, nodeId: row.nodeId, kind: row.kind, to: row.toAddress, amount: row.amount };
+    case 'postage_approve':
+      return {
+        ...base,
+        kind: 'postage_approve',
+        batchId: row.batchId ?? '',
+        amountPerChunkPlur: row.amountPerChunkPlur ?? '',
+        amount: row.amount,
+      };
+    case 'postage_topup':
+      return {
+        ...base,
+        kind: 'postage_topup',
+        batchId: row.batchId ?? '',
+        amountPerChunkPlur: row.amountPerChunkPlur ?? '',
+      };
+    case 'chequebook_deposit':
+      return { ...base, kind: 'chequebook_deposit', to: row.toAddress, amount: row.amount };
+  }
 }

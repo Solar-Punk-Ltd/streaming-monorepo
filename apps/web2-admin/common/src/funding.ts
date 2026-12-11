@@ -13,6 +13,9 @@
  */
 
 import {
+  type FundingAddedBatch,
+  type FundingAddedChequebook,
+  type FundingBatch,
   type FundingChequebookDirection,
   type FundingNode,
   type FundingPostage,
@@ -22,6 +25,10 @@ import {
 } from '@streaming-monorepo/contracts';
 
 export {
+  FUNDING_ADDED_COMMENT_MAX_LENGTH,
+  FUNDING_ADDED_LABEL_MAX_LENGTH,
+  type FundingAddedBatch,
+  type FundingAddedChequebook,
   FUNDING_CHEQUEBOOK_DIRECTIONS,
   FUNDING_NODE_ROLES,
   FUNDING_STAMP_OPERATION_KINDS,
@@ -65,6 +72,65 @@ export function fundingStampBulkPath(bulkId: string): string {
 /** `POST`: bring chequebooks to a target. `GET` with `?bulkId=`: where one such bulk stands. */
 export const FUNDING_CHEQUEBOOK_OPERATIONS_ADMIN_PATH = `${FUNDING_PATH}/chequebook-operations`;
 
+/**
+ * `POST` {@link FundingAddedBatchRequest}: add a batch the brand wallet tops up by contract, without the password; 201
+ * `FundingAddedBatch`. `DELETE` {@link fundingAddedBatchAdminPath} with {@link FundingAddedRemovalRequest} takes one off
+ * the list behind the acting user's password, changing nothing on the chain. `PATCH` it with
+ * {@link FundingAddedEditRequest} changes its label, sets or clears its comment, or both, without the password; 200
+ * `FundingAddedBatch`.
+ */
+export const FUNDING_ADDED_BATCHES_ADMIN_PATH = `${FUNDING_PATH}/added-batches`;
+
+/** `DELETE` {@link FundingAddedRemovalRequest}: take an added batch off the list. `PATCH`: change its label or comment. */
+export function fundingAddedBatchAdminPath(batchId: string): string {
+  return `${FUNDING_ADDED_BATCHES_ADMIN_PATH}/${batchId.toLowerCase()}`;
+}
+
+/**
+ * `POST` {@link FundingAddedChequebookRequest}: add a chequebook the brand wallet deposits into by contract, without the
+ * password; 201 `FundingAddedChequebook`. `DELETE` {@link fundingAddedChequebookAdminPath} takes one off, behind the
+ * acting user's password, and `PATCH` changes its label or comment, as for a batch.
+ */
+export const FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH = `${FUNDING_PATH}/added-chequebooks`;
+
+/** `DELETE` {@link FundingAddedRemovalRequest}: take an added chequebook off the list. `PATCH`: change it. */
+export function fundingAddedChequebookAdminPath(address: string): string {
+  return `${FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH}/${address.toLowerCase()}`;
+}
+
+/** `POST` {@link FUNDING_ADDED_BATCHES_ADMIN_PATH}. */
+export interface FundingAddedBatchRequest {
+  /** `0x` and 64 hex digits. */
+  batchId: string;
+  label: string;
+  /** Optional, at most `FUNDING_ADDED_COMMENT_MAX_LENGTH` characters once trimmed. Absent, null or empty is none. */
+  comment?: string | null;
+}
+
+/** `POST` {@link FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH}. */
+export interface FundingAddedChequebookRequest {
+  /** `0x` and 40 hex digits. */
+  address: string;
+  label: string;
+  /** As for a batch. */
+  comment?: string | null;
+}
+
+/** `DELETE` an added batch or chequebook. */
+export interface FundingAddedRemovalRequest {
+  password: string;
+}
+
+/**
+ * `PATCH` an added batch or chequebook: its new label, as for an addition, its comment, at most
+ * `FUNDING_ADDED_COMMENT_MAX_LENGTH` characters once trimmed or null or empty to clear it, or both; at least one of the
+ * two. What is left out stays. It asks for no password, and changes nothing on the chain.
+ */
+export interface FundingAddedEditRequest {
+  label?: string;
+  comment?: string | null;
+}
+
 /** `GET`: the items of one chequebook bulk, by the `bulkId` its request answered. */
 export function fundingChequebookBulkPath(bulkId: string): string {
   if (!UUID_PATTERN.test(bulkId)) throw new Error('A bulk id is a UUID.');
@@ -72,6 +138,100 @@ export function fundingChequebookBulkPath(bulkId: string): string {
 }
 
 /** xDAI's decimals: one xDAI is 10^18 wei. */
+/**
+ * The prefix of the id an added batch or chequebook goes by where an item names a node: `added:` and the batch id or
+ * the chequebook's address, in lower case. No node of the manager's has such an id, since the manager names a node
+ * `<instance_id>:<service>`.
+ */
+export const FUNDING_ADDED_ID_PREFIX = 'added:';
+
+/** The id an added batch or chequebook goes by where an item names a node. */
+export function addedFundingId(batchIdOrAddress: string): string {
+  return `${FUNDING_ADDED_ID_PREFIX}${batchIdOrAddress.toLowerCase()}`;
+}
+
+/** Whether an item's node id names an added batch or chequebook. */
+export function isAddedFundingId(nodeId: string): boolean {
+  return nodeId.startsWith(FUNDING_ADDED_ID_PREFIX);
+}
+
+/** The batch id or address an added item's id names. */
+export function addedTargetOf(nodeId: string): string {
+  return nodeId.slice(FUNDING_ADDED_ID_PREFIX.length);
+}
+
+/** The service a stage's gateway runs as, the end of its node id: `<instance_id>:bee-gateway`. */
+const GATEWAY_NODE_SUFFIX = ':bee-gateway';
+
+/**
+ * How the brand pays for an item's top-up or deposit (docs/architecture/funding.md, "One top-up, two routes"):
+ * - `node`: the brand wallet funds the node through the manager, and the node tops up or deposits through its own Bee
+ *   API and pays. The route of every node of the manager's, but for a gateway's chequebook.
+ * - `contract`: the brand wallet signs the contract call itself and pays, the manager relays it, and no node takes
+ *   part. The route of an added batch or chequebook, and of a stage gateway's chequebook.
+ */
+export type FundingRoute = 'node' | 'contract';
+
+/** The route of a stamp item, by the id it names. */
+export function stampRouteOf(nodeId: string): FundingRoute {
+  return isAddedFundingId(nodeId) ? 'contract' : 'node';
+}
+
+/** The route of a chequebook item, by the id it names: a gateway's chequebook goes by contract too. */
+export function chequebookRouteOf(nodeId: string): FundingRoute {
+  return isAddedFundingId(nodeId) || nodeId.endsWith(GATEWAY_NODE_SUFFIX) ? 'contract' : 'node';
+}
+
+/**
+ * An added batch as a batch the Stamps tab and the stamp checks read: usable while the postage contract holds it with
+ * time left, and its fill never known, since only the node that writes with it knows that.
+ */
+export function addedBatchAsBatch(added: FundingAddedBatch): FundingBatch {
+  return {
+    batchId: added.batchId,
+    depth: added.depth,
+    immutable: added.immutable,
+    usable: added.state === 'unknown' ? null : added.state === 'active',
+    ttlSeconds: added.ttlSeconds,
+    fillRatio: null,
+    readError: added.readError,
+    state: added.state,
+  };
+}
+
+/**
+ * The item an added batch or chequebook is named by where the checks name a node: its `added:` id and its label, with
+ * no wallet, since the brand wallet pays for it. Its chequebook, for an added chequebook, is its total, which stands
+ * for its available balance as well: only the node that wrote its cheques knows what is not cashed yet.
+ */
+export function addedAsNode(
+  added: { label: string } & (
+    | { batchId: string }
+    | { address: string; totalPlur: string | null; readError: string | null }
+  ),
+): FundingNode {
+  const id = 'batchId' in added ? added.batchId : added.address;
+  return {
+    nodeId: addedFundingId(id),
+    label: added.label,
+    role: 'uploader',
+    walletAddress: null,
+    xdaiWei: null,
+    xbzzPlur: null,
+    readError: null,
+    ...('address' in added
+      ? {
+          chequebook: {
+            address: added.address,
+            availablePlur: added.totalPlur,
+            totalPlur: added.totalPlur,
+            readError: added.readError,
+          },
+        }
+      : {}),
+  };
+}
+
 export const XDAI_DECIMALS = 18;
 
 /** xBZZ's decimals: one xBZZ is 10^16 PLUR. */
@@ -163,6 +323,10 @@ export interface FundingView {
    * sends. A chequebook bulk, a stamp bulk and a send do not hold each other up.
    */
   openChequebookBulkId: string | null;
+  /** The batches added by hand, which the brand wallet tops up by contract, as the manager read them from the chain. */
+  addedBatches: FundingAddedBatch[];
+  /** The chequebooks added by hand, which the brand wallet deposits into by contract, with their on-chain totals. */
+  addedChequebooks: FundingAddedChequebook[];
 }
 
 /** `POST /api/funding/pins`: confirm the current addresses of these nodes, behind the operator's password. */

@@ -3,6 +3,26 @@ import { describe, it } from 'node:test';
 
 import {
   ADMIN_FUNDING_PATH,
+  FUNDING_ADDED_BATCHES_PATH,
+  FUNDING_ADDED_CHEQUEBOOKS_PATH,
+  FUNDING_ADDED_COMMENT_MAX_LENGTH,
+  FUNDING_ADDED_LABEL_MAX_LENGTH,
+  FUNDING_CHEQUEBOOK_FACTORY,
+  FUNDING_CONTRACT_CALL_KINDS,
+  FUNDING_POSTAGE_STAMP,
+  fundingAddedBatchAddSchema,
+  fundingAddedBatchEditAnswerSchema,
+  fundingAddedBatchPath,
+  fundingAddedBatchSchema,
+  fundingAddedChequebookAddSchema,
+  fundingAddedChequebookEditAnswerSchema,
+  fundingAddedChequebookPath,
+  fundingAddedChequebookSchema,
+  fundingAddedEditSchema,
+  fundingAddedRemovalSchema,
+  fundingContractCallRequestSchema,
+  fundingRelayRequestSchema,
+  isFundingContractCall,
   FUNDING_ARCHIVE_BATCHES_PATH,
   FUNDING_BATCH_PURCHASE_PURPOSES,
   FUNDING_BATCH_PURCHASES_PATH,
@@ -246,6 +266,7 @@ describe('the closed lists', () => {
       'stamp_refused',
       'node_unreachable',
       'chequebook_refused',
+      'added_refused',
     ]);
     assert.deepEqual(Object.keys(FUNDING_ERROR_STATUS).sort(), [...FUNDING_ERROR_CODES].sort());
     assert.equal(FUNDING_ERROR_STATUS.funding_off, 404, 'an API that is off looks like no API');
@@ -254,6 +275,8 @@ describe('the closed lists', () => {
     assert.equal(FUNDING_ERROR_STATUS.stamp_refused, 422, 'a stamp operation a check refused');
     assert.equal(FUNDING_ERROR_STATUS.node_unreachable, 502, 'a node whose Bee API did not answer');
     assert.equal(FUNDING_ERROR_STATUS.chequebook_refused, 422, 'a chequebook operation a check refused');
+    assert.equal(FUNDING_ERROR_STATUS.added_refused, 422, 'an added batch or chequebook a check refused');
+    assert.deepEqual(FUNDING_CONTRACT_CALL_KINDS, ['postage_approve', 'postage_topup', 'chequebook_deposit']);
   });
 });
 
@@ -1274,5 +1297,198 @@ describe('what the inventory says for a purchase', () => {
       fundingNodeSchema.safeParse({ ...node(), replacement: { depth: 41, immutable: true } }).success,
       false,
     );
+  });
+});
+
+describe('added batches and chequebooks', () => {
+  const ADDED_AT = '2026-12-09T10:00:00.000Z';
+  const addedBatch = () => ({
+    batchId: BATCH_ID,
+    label: 'Chat batch',
+    owner: WALLET,
+    depth: 20,
+    immutable: false,
+    ttlSeconds: 86_400,
+    state: 'active',
+    readError: null,
+    addedAt: ADDED_AT,
+  });
+  const addedChequebook = () => ({
+    address: CHEQUEBOOK,
+    label: 'Viewer chequebook',
+    totalPlur: '10000000000000000',
+    readError: null,
+    addedAt: ADDED_AT,
+  });
+
+  it('names its paths under the prefix, in lower case, and refuses an id that is not one', () => {
+    assert.equal(FUNDING_ADDED_BATCHES_PATH, `${ADMIN_FUNDING_PATH}/added-batches`);
+    assert.equal(FUNDING_ADDED_CHEQUEBOOKS_PATH, `${ADMIN_FUNDING_PATH}/added-chequebooks`);
+    assert.equal(
+      fundingAddedBatchPath(BATCH_ID.toUpperCase().replace('0X', '0x')),
+      `${FUNDING_ADDED_BATCHES_PATH}/${BATCH_ID}`,
+    );
+    assert.equal(fundingAddedChequebookPath(CHEQUEBOOK), `${FUNDING_ADDED_CHEQUEBOOKS_PATH}/${CHEQUEBOOK}`);
+    assert.throws(() => fundingAddedBatchPath(CHEQUEBOOK));
+    assert.throws(() => fundingAddedChequebookPath(BATCH_ID));
+  });
+
+  it('pins the postage contract and the chequebook factory in lower case', () => {
+    assert.equal(FUNDING_POSTAGE_STAMP, '0x45a1502382541cd610cc9068e88727426b696293');
+    assert.equal(FUNDING_CHEQUEBOOK_FACTORY, '0xc2d5a532cf69aa9a1378737d8ccdef884b6e7420');
+  });
+
+  it('takes an addition with a trimmed label, and refuses no label, a long one and a requester it cannot log', () => {
+    const parsed = fundingAddedBatchAddSchema.parse({ batchId: BATCH_ID, label: '  Chat  ', requestedBy: 'alice' });
+    assert.equal(parsed.label, 'Chat');
+    const refused = (over: Record<string, unknown>) =>
+      !fundingAddedChequebookAddSchema.safeParse({ address: CHEQUEBOOK, label: 'x', requestedBy: 'alice', ...over })
+        .success;
+    assert.ok(refused({ label: '   ' }));
+    assert.ok(refused({ label: 'x'.repeat(65) }));
+    assert.ok(refused({ requestedBy: 'a b' }));
+    assert.ok(refused({ address: BATCH_ID }));
+    assert.ok(fundingAddedRemovalSchema.safeParse({ requestedBy: 'alice' }).success);
+  });
+
+  it('takes an optional comment with an addition, trimmed, and reads none, null or empty as null', () => {
+    const add = (comment?: unknown) =>
+      fundingAddedBatchAddSchema.safeParse({
+        batchId: BATCH_ID,
+        label: 'Chat',
+        requestedBy: 'alice',
+        ...(comment === undefined ? {} : { comment }),
+      });
+    assert.equal(add('  Paid by the events team  ').data?.comment, 'Paid by the events team');
+    assert.equal(add().data?.comment, null);
+    assert.equal(add(null).data?.comment, null);
+    assert.equal(add('   ').data?.comment, null);
+    assert.equal(add(` ${'x'.repeat(FUNDING_ADDED_COMMENT_MAX_LENGTH)} `).data?.comment?.length, 120);
+    assert.ok(!add('x'.repeat(FUNDING_ADDED_COMMENT_MAX_LENGTH + 1)).success);
+    assert.ok(!add(7).success);
+    const cheque = fundingAddedChequebookAddSchema.parse({
+      address: CHEQUEBOOK,
+      label: 'x',
+      comment: 'Viewer',
+      requestedBy: 'a',
+    });
+    assert.equal(cheque.comment, 'Viewer');
+  });
+
+  it('takes a change that sets or clears the comment, and refuses one with neither label nor comment', () => {
+    assert.equal(FUNDING_ADDED_COMMENT_MAX_LENGTH, 120);
+    assert.deepEqual(fundingAddedEditSchema.parse({ comment: ' New ', requestedBy: 'alice' }), {
+      comment: 'New',
+      requestedBy: 'alice',
+    });
+    assert.equal(fundingAddedEditSchema.parse({ comment: null, requestedBy: 'alice' }).comment, null);
+    assert.equal(fundingAddedEditSchema.parse({ comment: '', requestedBy: 'alice' }).comment, null);
+    const neither = fundingAddedEditSchema.safeParse({ requestedBy: 'alice' });
+    assert.ok(!neither.success);
+    assert.match(neither.error.issues[0]?.message ?? '', /label, a comment or both/);
+    assert.ok(!fundingAddedEditSchema.safeParse({ comment: 'x'.repeat(121), requestedBy: 'alice' }).success);
+    assert.ok(!fundingAddedEditSchema.safeParse({ comment: 'x', requestedBy: 'a b' }).success);
+  });
+
+  it('takes a change of the label by the rule of an addition, alone or with the comment', () => {
+    assert.deepEqual(fundingAddedEditSchema.parse({ label: ' Gateway ', requestedBy: 'alice' }), {
+      label: 'Gateway',
+      requestedBy: 'alice',
+    });
+    assert.deepEqual(fundingAddedEditSchema.parse({ label: 'Gateway', comment: '', requestedBy: 'alice' }), {
+      label: 'Gateway',
+      comment: null,
+      requestedBy: 'alice',
+    });
+    assert.equal(
+      fundingAddedEditSchema.parse({ label: 'x'.repeat(FUNDING_ADDED_LABEL_MAX_LENGTH), requestedBy: 'a' }).label
+        ?.length,
+      64,
+    );
+    assert.ok(!fundingAddedEditSchema.safeParse({ label: '   ', requestedBy: 'alice' }).success);
+    assert.ok(!fundingAddedEditSchema.safeParse({ label: null, requestedBy: 'alice' }).success);
+    assert.ok(!fundingAddedEditSchema.safeParse({ label: 'x'.repeat(65), requestedBy: 'alice' }).success);
+  });
+
+  it('answers a change with the item as listed and the label it had before', () => {
+    const batch = fundingAddedBatchEditAnswerSchema.parse({ ...addedBatch(), label: 'New', previousLabel: 'Old' });
+    assert.equal(batch.label, 'New');
+    assert.equal(batch.previousLabel, 'Old');
+    assert.ok(!fundingAddedBatchEditAnswerSchema.safeParse(addedBatch()).success);
+    const cheque = fundingAddedChequebookEditAnswerSchema.parse({ ...addedChequebook(), previousLabel: 'Old' });
+    assert.equal(cheque.previousLabel, 'Old');
+    assert.ok(!fundingAddedChequebookEditAnswerSchema.safeParse({ ...addedChequebook(), previousLabel: '' }).success);
+  });
+
+  it('lists an item with its comment, and reads one a manager sent without a comment as having none', () => {
+    assert.equal(fundingAddedBatchSchema.parse({ ...addedBatch(), comment: 'Gateway batch' }).comment, 'Gateway batch');
+    assert.equal(fundingAddedBatchSchema.parse(addedBatch()).comment, null);
+    assert.equal(fundingAddedChequebookSchema.parse(addedChequebook()).comment, null);
+    assert.equal(fundingAddedChequebookSchema.parse({ ...addedChequebook(), comment: null }).comment, null);
+    assert.ok(!fundingAddedChequebookSchema.safeParse({ ...addedChequebook(), comment: '' }).success);
+    assert.ok(!fundingAddedBatchSchema.safeParse({ ...addedBatch(), comment: 'x'.repeat(121) }).success);
+  });
+
+  it('lists an added batch and an added chequebook in the inventory, and parses one without them', () => {
+    const parsed = fundingInventorySchema.parse({
+      ...inventory(),
+      addedBatches: [addedBatch()],
+      addedChequebooks: [addedChequebook()],
+    });
+    assert.equal(parsed.addedBatches?.[0]?.label, 'Chat batch');
+    assert.equal(parsed.addedChequebooks?.[0]?.totalPlur, '10000000000000000');
+    assert.equal(fundingInventorySchema.parse(inventory()).addedBatches, undefined);
+  });
+
+  it('takes an added batch the chain could not be read about, with null readings and the reason', () => {
+    const unread = { ...addedBatch(), owner: null, depth: null, immutable: null, ttlSeconds: null, state: 'unknown' };
+    assert.ok(fundingAddedBatchSchema.safeParse({ ...unread, readError: 'The chain did not answer.' }).success);
+    assert.ok(
+      fundingAddedChequebookSchema.safeParse({ ...addedChequebook(), totalPlur: null, readError: 'x' }).success,
+    );
+  });
+
+  it('takes the three contract calls, each with its own fields, and tells them from a transfer', () => {
+    const raw = '0x02f8';
+    const approve = {
+      requestId: REQUEST_ID,
+      kind: 'postage_approve',
+      batchId: BATCH_ID,
+      amountPerChunkPlur: '5',
+      amount: '5242880',
+      rawTransaction: raw,
+    };
+    const topUp = {
+      requestId: REQUEST_ID,
+      kind: 'postage_topup',
+      batchId: BATCH_ID,
+      amountPerChunkPlur: '5',
+      rawTransaction: raw,
+    };
+    const deposit = {
+      requestId: REQUEST_ID,
+      kind: 'chequebook_deposit',
+      to: CHEQUEBOOK,
+      amount: '7',
+      rawTransaction: raw,
+    };
+    for (const call of [approve, topUp, deposit]) {
+      const parsed = fundingRelayRequestSchema.parse(call);
+      assert.ok(isFundingContractCall(parsed), call.kind);
+    }
+    assert.equal(isFundingContractCall(fundingRelayRequestSchema.parse(transferRequest())), false);
+    assert.ok(!fundingContractCallRequestSchema.safeParse({ ...approve, amount: undefined }).success);
+    assert.ok(!fundingContractCallRequestSchema.safeParse({ ...topUp, amountPerChunkPlur: '0' }).success);
+    assert.ok(!fundingContractCallRequestSchema.safeParse({ ...deposit, to: BATCH_ID }).success);
+  });
+
+  it('takes the gas of an approval and a top-up on the account, and an account without them', () => {
+    const parsed = fundingAccountAnswerSchema.parse({
+      ...account(),
+      gasBzzApprove: '65000',
+      gasPostageTopUp: '250000',
+    });
+    assert.equal(parsed.gasPostageTopUp, '250000');
+    assert.equal(fundingAccountAnswerSchema.parse(account()).gasBzzApprove, undefined);
   });
 });

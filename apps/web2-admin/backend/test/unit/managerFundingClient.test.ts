@@ -784,6 +784,98 @@ describe('ManagerFundingClient: archive batch removals', () => {
   });
 });
 
+describe('ManagerFundingClient: added batches and chequebooks', () => {
+  const ADDED_BATCH = `0x${'ad'.repeat(32)}`;
+  const ADDED_CHEQUEBOOK = '0x1234567890123456789012345678901234567890';
+  const listedBatch = (over: Record<string, unknown> = {}) => ({
+    batchId: ADDED_BATCH,
+    label: 'Partner batch',
+    owner: null,
+    depth: 20,
+    immutable: false,
+    ttlSeconds: 864_000,
+    state: 'active',
+    readError: null,
+    addedAt: '2026-12-10T10:00:00.000Z',
+    ...over,
+  });
+  const listedChequebook = (over: Record<string, unknown> = {}) => ({
+    address: ADDED_CHEQUEBOOK,
+    label: 'Partner chequebook',
+    totalPlur: '0',
+    readError: null,
+    addedAt: '2026-12-10T10:00:00.000Z',
+    ...over,
+  });
+
+  it('adds with the comment, and changes a label or a comment with PATCH, naming the admin user who asked', async () => {
+    const { client, seen } = clientOn(({ method, url }) =>
+      Response.json({
+        ...(url.includes('chequebooks') ? listedChequebook({ comment: null }) : listedBatch({ comment: 'Gateway' })),
+        ...(method === 'PATCH' ? { previousLabel: 'operator' } : {}),
+      }),
+    );
+
+    assert.equal((await client.addBatch(ADDED_BATCH, 'Partner batch', 'Gateway', 'alice')).comment, 'Gateway');
+    const edited = await client.editBatch(ADDED_BATCH, { comment: 'Gateway' }, 'alice');
+    assert.equal(edited.comment, 'Gateway');
+    assert.equal(edited.previousLabel, 'operator');
+    const renamed = await client.editChequebook(ADDED_CHEQUEBOOK, { label: 'Viewer', comment: null }, 'alice');
+    assert.equal(renamed.previousLabel, 'operator');
+    await client.addChequebook(ADDED_CHEQUEBOOK, 'Partner chequebook', null, 'alice');
+
+    assert.deepEqual(
+      seen.map(({ method, url }) => `${method} ${url}`),
+      [
+        `POST ${BASE}/api/admin-funding/added-batches`,
+        `PATCH ${BASE}/api/admin-funding/added-batches/${ADDED_BATCH}`,
+        `PATCH ${BASE}/api/admin-funding/added-chequebooks/${ADDED_CHEQUEBOOK}`,
+        `POST ${BASE}/api/admin-funding/added-chequebooks`,
+      ],
+    );
+    assert.deepEqual(
+      seen.map(({ body }) => JSON.parse(body ?? 'null')),
+      [
+        { batchId: ADDED_BATCH, label: 'Partner batch', comment: 'Gateway', requestedBy: 'alice' },
+        { comment: 'Gateway', requestedBy: 'alice' },
+        { label: 'Viewer', comment: null, requestedBy: 'alice' },
+        { address: ADDED_CHEQUEBOOK, label: 'Partner chequebook', comment: null, requestedBy: 'alice' },
+      ],
+    );
+  });
+
+  it('reads an item an older manager answers without a comment as having none, in its answers and the inventory', async () => {
+    const { client } = clientOn(({ url }) =>
+      url.endsWith('/inventory')
+        ? Response.json({ ...inventory(), addedBatches: [listedBatch()], addedChequebooks: [listedChequebook()] })
+        : Response.json(listedBatch()),
+    );
+
+    assert.equal((await client.addBatch(ADDED_BATCH, 'Partner batch', null, 'alice')).comment, null);
+    const read = await client.inventory();
+    assert.equal(read.addedBatches?.[0]?.comment, null);
+    assert.equal(read.addedChequebooks?.[0]?.comment, null);
+  });
+
+  it('takes a change answered without the label before it as a bad answer', async () => {
+    const { client } = clientOn(() => Response.json(listedBatch()));
+
+    const error = await failure(() => client.editBatch(ADDED_BATCH, { label: 'x' }, 'alice'));
+
+    assert.equal(error.code, 'bad_answer');
+  });
+
+  it("carries the manager's refusal of a change with its code and sentence", async () => {
+    const sentence = 'This batch is not on the list of added batches.';
+    const { client } = clientOn(() => Response.json({ error: 'added_refused', message: sentence }, { status: 422 }));
+
+    const error = await failure(() => client.editBatch(ADDED_BATCH, { comment: 'x' }, 'alice'));
+
+    assert.equal(error.code, 'added_refused');
+    assert.equal(error.message, sentence);
+  });
+});
+
 describe('ManagerFundingClient: the failures', () => {
   it("carries each of the manager's refusals as its code, its status and its sentence", async () => {
     for (const code of FUNDING_ERROR_CODES) {

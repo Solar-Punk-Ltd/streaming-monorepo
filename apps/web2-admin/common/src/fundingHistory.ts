@@ -25,6 +25,12 @@ export const FUNDING_HISTORY_PATH = `${FUNDING_PATH}/history`;
  * - `stamp_buy`: one batch bought: a stage's, the catalogue's, or an archive stamp.
  * - `stamp_topup`, `stamp_dilute`: one stamp's top-up or dilution in a stamp operation.
  * - `chequebook_deposit`, `chequebook_withdraw`: one node's chequebook move.
+ * - `contract_approve`, `contract_topup`: the two calls the brand wallet tops an added batch up with: the xBZZ token's
+ *   approval of the postage contract, and the postage contract's topUp.
+ * - `contract_deposit`: the brand wallet's xBZZ transfer into an added chequebook or a stage gateway's.
+ * - `added_add`, `added_remove`: a batch or a chequebook added to the Stamps or Chequebooks tab, or taken off it.
+ * - `added_label`: an added batch or chequebook renamed.
+ * - `added_comment`: the comment of an added batch or chequebook set, changed or cleared.
  * - `auto_topup_settings`: stamp auto top-up's numbers saved.
  * - `auto_topup_mark`, `auto_topup_unmark`: stamps marked for auto top-up, or the mark taken off them.
  * - `auto_topup_job`: one of the three jobs paused or resumed.
@@ -39,6 +45,13 @@ export const FUNDING_HISTORY_KINDS = [
   'stamp_dilute',
   'chequebook_deposit',
   'chequebook_withdraw',
+  'contract_approve',
+  'contract_topup',
+  'contract_deposit',
+  'added_add',
+  'added_remove',
+  'added_label',
+  'added_comment',
   'auto_topup_settings',
   'auto_topup_mark',
   'auto_topup_unmark',
@@ -61,6 +74,13 @@ export const FUNDING_HISTORY_KIND_NAMES: Readonly<Record<FundingHistoryKind, str
   stamp_dilute: 'Dilute',
   chequebook_deposit: 'Chequebook deposit',
   chequebook_withdraw: 'Chequebook withdrawal',
+  contract_approve: 'Approve by contract',
+  contract_topup: 'Top-up by contract',
+  contract_deposit: 'Chequebook deposit by contract',
+  added_add: 'Added to the list',
+  added_remove: 'Taken off the list',
+  added_label: 'Renamed',
+  added_comment: 'Comment changed',
   auto_topup_settings: 'Auto top-up settings saved',
   auto_topup_mark: 'Marked for auto top-up',
   auto_topup_unmark: 'Mark taken off',
@@ -78,6 +98,7 @@ export const FUNDING_HISTORY_GROUPS = [
   'dilute',
   'chequebook_deposit',
   'chequebook_withdraw',
+  'added',
   'auto_topup',
   'notification',
 ] as const;
@@ -95,6 +116,7 @@ export const FUNDING_HISTORY_GROUP_NAMES: Readonly<Record<FundingHistoryGroup, s
   dilute: 'Dilute',
   chequebook_deposit: 'Chequebook deposit',
   chequebook_withdraw: 'Chequebook withdrawal',
+  added: 'Added batches and chequebooks',
   auto_topup: 'Auto top-up settings',
   notification: 'Notifications',
 };
@@ -107,6 +129,13 @@ export const FUNDING_HISTORY_KIND_GROUP: Readonly<Record<FundingHistoryKind, Fun
   stamp_dilute: 'dilute',
   chequebook_deposit: 'chequebook_deposit',
   chequebook_withdraw: 'chequebook_withdraw',
+  contract_approve: 'topup',
+  contract_topup: 'topup',
+  contract_deposit: 'chequebook_deposit',
+  added_add: 'added',
+  added_remove: 'added',
+  added_label: 'added',
+  added_comment: 'added',
   auto_topup_settings: 'auto_topup',
   auto_topup_mark: 'auto_topup',
   auto_topup_unmark: 'auto_topup',
@@ -320,6 +349,13 @@ export interface FundingHistoryDetailByKind {
   };
   chequebook_deposit: FundingHistoryChequebookDetail;
   chequebook_withdraw: FundingHistoryChequebookDetail;
+  contract_approve: FundingHistoryContractDetail;
+  contract_topup: FundingHistoryContractDetail;
+  contract_deposit: FundingHistoryContractDetail;
+  added_add: FundingHistoryAddedDetail;
+  added_remove: FundingHistoryAddedDetail;
+  added_label: FundingHistoryLabelDetail;
+  added_comment: FundingHistoryCommentDetail;
   auto_topup_settings: {
     /** The numbers before this save: the save before it, or the defaults when it is the first. */
     before: AutoTopUpSettings;
@@ -363,6 +399,43 @@ export interface FundingHistoryChequebookDetail {
   targetPlur: string;
   availablePlur: string;
   state: FundingItemState;
+}
+
+/** A contract call of the brand wallet's: what it called, and how it stands. */
+export interface FundingHistoryContractDetail {
+  /** The calls of one top-up or deposit share it. */
+  bulkId: string;
+  /**
+   * The contract or chequebook the call went to, `0x` and 40 hex digits in lower case: the postage contract for an
+   * approval and a top-up, the chequebook for a deposit.
+   */
+  toAddress: string;
+  /** The PLUR per chunk a top-up adds, as its approval and its topUp name it; null for a deposit. */
+  amountPerChunkPlur: string | null;
+  state: FundingItemState;
+  /** The block it was mined in, or null. */
+  blockNumber: number | null;
+}
+
+/** A batch or a chequebook added to its tab, or taken off it. Nothing changes on the chain either way. */
+export interface FundingHistoryAddedDetail {
+  /** What was added: a batch of the Stamps tab, or a chequebook of the Chequebooks tab. */
+  added: 'batch' | 'chequebook';
+  /** The batch id, or the chequebook's address, `0x` and hex digits in lower case. */
+  id: string;
+}
+
+/** An added batch or chequebook renamed: its label before and after. Nothing changes on the chain. */
+export interface FundingHistoryLabelDetail extends FundingHistoryAddedDetail {
+  /** The label it had before, and the label it has since. */
+  previousLabel: string;
+  label: string;
+}
+
+/** The comment of an added batch or chequebook as a change left it. Nothing changes on the chain. */
+export interface FundingHistoryCommentDetail extends FundingHistoryAddedDetail {
+  /** The comment as it was set, or null when the change cleared it. */
+  comment: string | null;
 }
 
 /** The stamps a mark was put on or taken off. A line of one stamp names it as its `stamp` as well. */

@@ -26,6 +26,18 @@ import {
   type FundingChequebookOperationRequest,
   type FundingChequebookOperationStatus,
   fundingChequebookOperationStatusSchema,
+  type FundingAddedBatch,
+  type FundingAddedBatchEditAnswer,
+  fundingAddedBatchEditAnswerSchema,
+  fundingAddedBatchPath,
+  fundingAddedBatchSchema,
+  type FundingAddedChequebook,
+  type FundingAddedChequebookEditAnswer,
+  fundingAddedChequebookEditAnswerSchema,
+  fundingAddedChequebookPath,
+  fundingAddedChequebookSchema,
+  FUNDING_ADDED_BATCHES_PATH,
+  FUNDING_ADDED_CHEQUEBOOKS_PATH,
   type FundingErrorCode,
   fundingErrorAnswerSchema,
   type FundingInventory,
@@ -39,7 +51,7 @@ import {
   type FundingTransferAnswer,
   fundingTransferAnswerSchema,
   fundingTransferPath,
-  type FundingTransferRequest,
+  type FundingRelayRequest,
   type FundingTransferStatus,
   fundingTransferStatusSchema,
 } from '@streaming-monorepo/contracts';
@@ -98,6 +110,12 @@ export const MANAGER_FUNDING_REMOVAL_TIMEOUT_MS = 45_000;
  * stages is a small part of it.
  */
 export const MANAGER_FUNDING_MAX_ANSWER_BYTES = 2 * 1024 * 1024;
+
+/** A change of an added batch or chequebook: its new label, its comment (null clearing it), or both. */
+export interface FundingAddedChange {
+  label?: string;
+  comment?: string | null;
+}
 
 /**
  * How a call can fail besides a refusal with one of the contract's codes:
@@ -270,19 +288,125 @@ export class ManagerFundingClient {
   }
 
   /**
-   * `POST /api/admin-funding/transfers`: one signed transfer, which the manager checks, journals and sends. Only the
-   * contract's fields go. The same request id sent again answers the transfer's state and never sends it twice, so a
-   * relay that ended in `unreachable` or `timeout` is made again as it was.
+   * `POST /api/admin-funding/transfers`: one signed transfer, or one of the brand wallet's contract calls, which the
+   * manager checks, journals and sends. Only the contract's fields of its kind go. The same request id sent again
+   * answers its state and never sends it twice, so a relay that ended in `unreachable` or `timeout` is made again as it
+   * was.
    */
-  async relay(transfer: FundingTransferRequest): Promise<FundingTransferAnswer> {
-    const { requestId, nodeId, kind, to, amount, rawTransaction } = transfer;
-    return this.#call('POST', FUNDING_TRANSFERS_PATH, fundingTransferAnswerSchema, {
-      requestId,
-      nodeId,
-      kind,
-      to,
-      amount,
-      rawTransaction,
+  async relay(request: FundingRelayRequest): Promise<FundingTransferAnswer> {
+    const { requestId, rawTransaction } = request;
+    let body: FundingRelayRequest;
+    switch (request.kind) {
+      case 'xdai':
+      case 'xbzz':
+        body = {
+          requestId,
+          nodeId: request.nodeId,
+          kind: request.kind,
+          to: request.to,
+          amount: request.amount,
+          rawTransaction,
+        };
+        break;
+      case 'postage_approve':
+        body = {
+          requestId,
+          kind: request.kind,
+          batchId: request.batchId,
+          amountPerChunkPlur: request.amountPerChunkPlur,
+          amount: request.amount,
+          rawTransaction,
+        };
+        break;
+      case 'postage_topup':
+        body = {
+          requestId,
+          kind: request.kind,
+          batchId: request.batchId,
+          amountPerChunkPlur: request.amountPerChunkPlur,
+          rawTransaction,
+        };
+        break;
+      case 'chequebook_deposit':
+        body = { requestId, kind: request.kind, to: request.to, amount: request.amount, rawTransaction };
+        break;
+    }
+    return this.#call('POST', FUNDING_TRANSFERS_PATH, fundingTransferAnswerSchema, body);
+  }
+
+  /**
+   * `POST /api/admin-funding/added-batches`: adds a batch the brand wallet tops up by contract. The manager reads it
+   * from the postage contract first, and refuses with `added_refused` one that does not exist, has expired, is its own
+   * or is on the list already.
+   */
+  async addBatch(
+    batchId: string,
+    label: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedBatch> {
+    return this.#call('POST', FUNDING_ADDED_BATCHES_PATH, fundingAddedBatchSchema, {
+      batchId,
+      label,
+      comment,
+      requestedBy,
+    });
+  }
+
+  /** `DELETE /api/admin-funding/added-batches/:batchId`: takes a batch off the list. Nothing changes on the chain. */
+  async removeBatch(batchId: string, requestedBy: string): Promise<void> {
+    await this.#call('DELETE', fundingAddedBatchPath(batchId), addedRemovalAnswer, { requestedBy });
+  }
+
+  /**
+   * `PATCH /api/admin-funding/added-batches/:batchId`: changes the label of a listed batch, sets its comment or clears it
+   * with null, or both, and answers the batch as the inventory lists it with `previousLabel`, its label before. What the
+   * change leaves out stays. Nothing changes on the chain. One not on the list is `added_refused`.
+   */
+  async editBatch(
+    batchId: string,
+    change: FundingAddedChange,
+    requestedBy: string,
+  ): Promise<FundingAddedBatchEditAnswer> {
+    return this.#call('PATCH', fundingAddedBatchPath(batchId), fundingAddedBatchEditAnswerSchema, {
+      ...change,
+      requestedBy,
+    });
+  }
+
+  /**
+   * `POST /api/admin-funding/added-chequebooks`: adds a chequebook the brand wallet deposits into by contract. The
+   * manager refuses with `added_refused` one the chequebook factory did not deploy, one of its own nodes' or one on the
+   * list already.
+   */
+  async addChequebook(
+    address: string,
+    label: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebook> {
+    return this.#call('POST', FUNDING_ADDED_CHEQUEBOOKS_PATH, fundingAddedChequebookSchema, {
+      address,
+      label,
+      comment,
+      requestedBy,
+    });
+  }
+
+  /** `DELETE /api/admin-funding/added-chequebooks/:address`: takes a chequebook off the list. */
+  async removeChequebook(address: string, requestedBy: string): Promise<void> {
+    await this.#call('DELETE', fundingAddedChequebookPath(address), addedRemovalAnswer, { requestedBy });
+  }
+
+  /** `PATCH /api/admin-funding/added-chequebooks/:address`: as {@link editBatch}, for a chequebook. */
+  async editChequebook(
+    address: string,
+    change: FundingAddedChange,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebookEditAnswer> {
+    return this.#call('PATCH', fundingAddedChequebookPath(address), fundingAddedChequebookEditAnswerSchema, {
+      ...change,
+      requestedBy,
     });
   }
 
@@ -451,7 +575,7 @@ export class ManagerFundingClient {
   }
 
   async #call<T>(
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
     schema: AnswerSchema<T>,
     body?: object,
@@ -518,3 +642,8 @@ export class ManagerFundingClient {
     );
   }
 }
+
+/** What a removal of an added item answers: its id, which nothing reads. */
+const addedRemovalAnswer: AnswerSchema<unknown> = {
+  safeParse: (input: unknown) => ({ success: true, data: input }),
+};

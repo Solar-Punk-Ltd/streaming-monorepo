@@ -36,7 +36,7 @@ import { BatchPurchaseService } from './domain/funding/BatchPurchaseService.js';
 import { BrandWallet } from './domain/funding/BrandWallet.js';
 import { BrandWalletRepository } from './domain/funding/BrandWalletRepository.js';
 import { FundingChequebookRepository } from './domain/funding/FundingChequebookRepository.js';
-import { FundingChequebookService } from './domain/funding/FundingChequebookService.js';
+import { contractChequebookOf, FundingChequebookService } from './domain/funding/FundingChequebookService.js';
 import { FundingHistoryRepository } from './domain/funding/FundingHistoryRepository.js';
 import { FundingHistoryService } from './domain/funding/FundingHistoryService.js';
 import { fundingRunReadings, fundingRunRequests } from './domain/funding/fundingRunAdapters.js';
@@ -49,6 +49,7 @@ import { AutoTopUpWalletJob } from './domain/funding/AutoTopUpWalletJob.js';
 import { FundingPinRepository } from './domain/funding/FundingPinRepository.js';
 import { FundingService } from './domain/funding/FundingService.js';
 import { FundingStampRepository } from './domain/funding/FundingStampRepository.js';
+import { fundingRouting } from './domain/funding/fundingRoutes.js';
 import { FundingStampService } from './domain/funding/FundingStampService.js';
 import { FundingTransferRepository } from './domain/funding/FundingTransferRepository.js';
 import { ManagerFundingClient } from './domain/funding/ManagerFundingClient.js';
@@ -424,6 +425,24 @@ async function main(): Promise<void> {
     channelFrom,
     audit: auditLog,
   });
+  // Each stamp and chequebook item goes by its route: the node route, or the contract route, on which the brand wallet
+  // pays for an added batch, an added chequebook or a stage gateway's chequebook itself, through the funding service
+  // built just below.
+  let contractCalls: FundingService | null = null;
+  const routing = managerFunding
+    ? fundingRouting(
+        managerFunding,
+        () => {
+          if (!contractCalls) throw new Error('The funding service is not built yet.');
+          return contractCalls;
+        },
+        async (row) => {
+          const address = contractChequebookOf(row.nodeId, await managerFunding.inventory())?.chequebook?.address;
+          if (!address) throw new Error(`The manager no longer lists the chequebook of ${row.nodeId}.`);
+          return address;
+        },
+      )
+    : null;
   const fundingService = new FundingService({
     wallet: brandWallet,
     manager: managerFunding,
@@ -431,17 +450,20 @@ async function main(): Promise<void> {
     pins: new FundingPinRepository(database.pool),
     stamps: new FundingStampService({
       manager: managerFunding,
+      ...(routing ? { routeOf: routing.stamps } : {}),
       journal: new FundingStampRepository(database.pool),
       audit: auditLog,
     }),
     chequebooks: new FundingChequebookService({
       manager: managerFunding,
+      ...(routing ? { routeOf: routing.chequebooks } : {}),
       journal: new FundingChequebookRepository(database.pool),
       audit: auditLog,
     }),
     purchases: batchPurchases,
     audit: auditLog,
   });
+  contractCalls = fundingService;
   // Stamp auto top-up's tick: every 10 minutes, from three minutes after the start, under a lock one backend holds,
   // the alert job, the wallet job and the stamp job. The alert job sends its notices on the channels of the
   // Notifications page, opened under the same key. The wallet job sends through the Balance tab's send, and the stamp

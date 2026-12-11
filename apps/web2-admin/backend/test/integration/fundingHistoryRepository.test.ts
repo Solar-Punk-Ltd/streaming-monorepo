@@ -588,3 +588,175 @@ describe("the history's filters, order and pages", () => {
     }
   });
 });
+
+/** A contract call of the brand wallet's, as funding_transfers keeps it beside its sends. */
+async function contractCall(
+  kind: 'postage_approve' | 'postage_topup' | 'chequebook_deposit',
+  over: Record<string, unknown> = {},
+): Promise<string> {
+  const postage = kind !== 'chequebook_deposit';
+  const row = {
+    request_id: randomUUID(),
+    bulk_id: randomUUID(),
+    node_id: postage ? `added:${BATCH}` : 'stage-1:bee-gateway',
+    node_label: postage ? 'Partner batch' : 'Main stage gateway',
+    state: 'confirmed',
+    error: null,
+    requested_by: 'ada',
+    requested_by_kind: 'operator',
+    created_at: at(0),
+    ...over,
+  };
+  await sql(
+    `INSERT INTO funding_transfers (request_id, bulk_id, node_id, node_label, to_address, kind, amount, nonce,
+       raw_transaction, tx_hash, state, error, requested_by, requested_by_kind, created_at, batch_id,
+       amount_per_chunk_plur)
+     VALUES ($1, $2, $3, $4, '0x${hex('22', 20)}', $5, '2048', 3, '0x02${hex('ab', 110)}', '${TX}', $6, $7, $8, $9,
+       $10, $11, $12)`,
+    [
+      row.request_id,
+      row.bulk_id,
+      row.node_id,
+      row.node_label,
+      kind,
+      row.state,
+      row.error,
+      row.requested_by,
+      row.requested_by_kind,
+      row.created_at,
+      postage ? BATCH : null,
+      postage ? '1' : null,
+    ],
+  );
+  return `transfer:${String(row.request_id)}`;
+}
+
+describe("the history's lines of the brand wallet's contract calls and of added items", () => {
+  it('answers each call as its own line, apart from the sends, and each add and removal with its user', async () => {
+    const send = await transfer({ created_at: at(1) });
+    const approve = await contractCall('postage_approve', {
+      created_at: at(2),
+      requested_by: 'stamp auto top-up',
+      requested_by_kind: 'system',
+    });
+    const topup = await contractCall('postage_topup', {
+      created_at: at(2),
+      state: 'failed',
+      error: 'reverted',
+      requested_by: 'stamp auto top-up',
+      requested_by_kind: 'system',
+    });
+    const deposit = await contractCall('chequebook_deposit', { created_at: at(3) });
+    const added = await audit('funding.added.add', { kind: 'batch', id: BATCH, label: 'Partner batch' }, at(4));
+    const removed = await audit(
+      'funding.added.remove',
+      { kind: 'chequebook', id: `0x${hex('33', 20)}`, label: 'Partner chequebook' },
+      at(5),
+    );
+
+    const all = await lines();
+    assert.equal(only(all, send).kind, 'wallet_send');
+
+    const approveLine = only<'contract_approve'>(all, approve);
+    assert.equal(approveLine.kind, 'contract_approve');
+    assert.deepEqual(approveLine.actor, { kind: 'system', name: 'Auto top-up' });
+    assert.deepEqual(approveLine.node, { id: `added:${BATCH}`, label: 'Partner batch' });
+    assert.deepEqual(approveLine.stamp, { batchId: BATCH, label: 'Partner batch' });
+    assert.deepEqual(approveLine.amount, { value: '2048', unit: 'xBZZ' });
+    assert.equal(approveLine.txHash, TX);
+    assert.equal(approveLine.result, 'done');
+    assert.equal(approveLine.detail.amountPerChunkPlur, '1');
+    assert.equal(approveLine.detail.toAddress, `0x${hex('22', 20)}`);
+
+    const topupLine = only<'contract_topup'>(all, topup);
+    assert.equal(topupLine.kind, 'contract_topup');
+    assert.equal(topupLine.result, 'failed');
+    assert.equal(topupLine.reason, 'reverted');
+
+    const depositLine = only<'contract_deposit'>(all, deposit);
+    assert.equal(depositLine.kind, 'contract_deposit');
+    assert.equal(depositLine.stamp, null);
+    assert.equal(depositLine.detail.amountPerChunkPlur, null);
+    assert.deepEqual(depositLine.actor, { kind: 'user', name: 'ada' });
+
+    const addedLine = only<'added_add'>(all, added);
+    assert.equal(addedLine.kind, 'added_add');
+    assert.deepEqual(addedLine.actor, { kind: 'user', name: 'ada' });
+    assert.deepEqual(addedLine.stamp, { batchId: BATCH, label: 'Partner batch' });
+    assert.deepEqual(addedLine.detail, { added: 'batch', id: BATCH });
+    const removedLine = only<'added_remove'>(all, removed);
+    assert.equal(removedLine.kind, 'added_remove');
+    assert.deepEqual(removedLine.node, { id: `added:0x${hex('33', 20)}`, label: 'Partner chequebook' });
+    assert.equal(removedLine.stamp, null);
+
+    // The groups: the calls with the top-ups and the deposits, the adds and removals as their own.
+    const ids = async (over: Partial<FundingHistorySourceQuery>) => (await lines(over)).map((line) => line.id);
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['added']) }), [removed, added]);
+    assert.deepEqual((await ids({ kinds: fundingHistoryKindsOf(['topup']) })).sort(), [approve, topup].sort());
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['chequebook_deposit']) }), [deposit]);
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['wallet']) }), [send]);
+
+    // The searches: the label and the id, and the system's name.
+    assert.deepEqual(await ids({ target: 'partner chequebook' }), [removed]);
+    assert.deepEqual(await ids({ target: 'gateway' }), [deposit]);
+    assert.deepEqual((await ids({ user: 'auto top-up' })).sort(), [approve, topup].sort());
+  });
+  it('answers a comment change as its line in the added group, with the comment as set or cleared, found by label', async () => {
+    const CHEQUEBOOK = `0x${hex('33', 20)}`;
+    const set = await audit(
+      'funding.added.comment',
+      { kind: 'batch', id: BATCH, label: 'Partner batch', comment: 'Paid by the events team' },
+      at(1),
+    );
+    const cleared = await audit(
+      'funding.added.comment',
+      { kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner chequebook', comment: null },
+      at(2),
+    );
+
+    const all = await lines();
+    const setLine = only<'added_comment'>(all, set);
+    assert.equal(setLine.kind, 'added_comment');
+    assert.equal(setLine.result, 'done');
+    assert.deepEqual(setLine.actor, { kind: 'user', name: 'ada' });
+    assert.deepEqual(setLine.node, { id: `added:${BATCH}`, label: 'Partner batch' });
+    assert.deepEqual(setLine.stamp, { batchId: BATCH, label: 'Partner batch' });
+    assert.deepEqual(setLine.detail, { added: 'batch', id: BATCH, comment: 'Paid by the events team' });
+    const clearedLine = only<'added_comment'>(all, cleared);
+    assert.deepEqual(clearedLine.node, { id: `added:${CHEQUEBOOK}`, label: 'Partner chequebook' });
+    assert.equal(clearedLine.stamp, null);
+    assert.deepEqual(clearedLine.detail, { added: 'chequebook', id: CHEQUEBOOK, comment: null });
+
+    const ids = async (over: Partial<FundingHistorySourceQuery>) => (await lines(over)).map((line) => line.id);
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['added']) }), [cleared, set]);
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['topup']) }), []);
+    assert.deepEqual(await ids({ target: 'partner batch' }), [set]);
+    assert.deepEqual(await ids({ target: CHEQUEBOOK }), [cleared]);
+  });
+  it('answers a rename as its line in the added group, with the label before and after, found by the new label', async () => {
+    const CHEQUEBOOK = `0x${hex('33', 20)}`;
+    const renamed = await audit(
+      'funding.added.label',
+      { kind: 'chequebook', id: CHEQUEBOOK, label: 'Viewer', previousLabel: 'operator' },
+      at(1),
+    );
+    const comment = await audit(
+      'funding.added.comment',
+      { kind: 'chequebook', id: CHEQUEBOOK, label: 'Viewer', comment: 'Stream watching' },
+      at(2),
+    );
+
+    const all = await lines();
+    const line = only<'added_label'>(all, renamed);
+    assert.equal(line.kind, 'added_label');
+    assert.equal(line.result, 'done');
+    assert.deepEqual(line.actor, { kind: 'user', name: 'ada' });
+    assert.deepEqual(line.node, { id: `added:${CHEQUEBOOK}`, label: 'Viewer' });
+    assert.equal(line.stamp, null);
+    assert.deepEqual(line.detail, { added: 'chequebook', id: CHEQUEBOOK, previousLabel: 'operator', label: 'Viewer' });
+
+    const ids = async (over: Partial<FundingHistorySourceQuery>) => (await lines(over)).map((each) => each.id);
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['added']) }), [comment, renamed]);
+    assert.deepEqual(await ids({ target: 'viewer' }), [comment, renamed]);
+  });
+});

@@ -19,10 +19,10 @@ import {
 
 import * as api from '../../api';
 import { errorMessage } from '../../errors';
-import { formatTimeLeft, shortHex } from '../../format';
+import { formatTimeLeft } from '../../format';
 import { formatUnits } from './amounts';
 import { batchCount, dayCount, type StampCheck } from './stamps';
-import { monoFont } from '../../theme/createAdminTheme';
+import { HexValue } from '../HexValue';
 
 /** Said under the top-ups to confirm: who pays for what, and that the time they buy is at today's price. */
 export const TOP_UP_NOTE =
@@ -137,13 +137,7 @@ export function useStampConfirmWith<A>({
                   <TableCell>
                     <Stack spacing={0.25}>
                       <Typography variant="body2">{line.node.label}</Typography>
-                      <Typography
-                        variant="caption"
-                        title={line.batch.batchId}
-                        sx={{ fontFamily: monoFont, color: 'text.secondary' }}
-                      >
-                        {shortHex(line.batch.batchId)}
-                      </Typography>
+                      <HexValue value={line.batch.batchId} label="Batch id" variant="caption" color="text.secondary" />
                     </Stack>
                   </TableCell>
                   {topUp ? (

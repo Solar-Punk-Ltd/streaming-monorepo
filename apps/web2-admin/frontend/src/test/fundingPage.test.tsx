@@ -289,7 +289,7 @@ describe('the nodes', () => {
     expect(uploader.getByText('Main stage · uploader')).toBeInTheDocument();
     expect(uploader.getByText('0.200 xDAI')).toBeInTheDocument();
     expect(uploader.getByText('5.000 xBZZ')).toBeInTheDocument();
-    expect(uploader.getByText('Confirmed')).toBeInTheDocument();
+    expect(uploader.queryByText('Confirmed')).not.toBeInTheDocument();
 
     const moved = within(main.getByText('moved-node').closest('tr') as HTMLElement);
     expect(moved.getByText('Address changed').closest('[title]')).toHaveAttribute(
@@ -394,9 +394,13 @@ describe('the nodes', () => {
     expect(await screen.findByText(/2 nodes have wallet addresses to confirm/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm addresses' }));
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByText('was 0x3f1a9c2b4d5e6f708192a3b4c5d6e7f809a1b2c3')).toBeInTheDocument();
-    expect(dialog.getByText('now 0x4f0e1c2b3a49586772635441302f1e0d0c0b0a09')).toBeInTheDocument();
+    // Each address whole, with its copy button, after "was" or "now" for a changed one.
+    const was = dialog.getByText('0x3f1a9c2b4d5e6f708192a3b4c5d6e7f809a1b2c3');
+    expect(was.closest('div')).toHaveTextContent('was 0x3f1a9c2b4d5e6f708192a3b4c5d6e7f809a1b2c3');
+    const now = dialog.getByText('0x4f0e1c2b3a49586772635441302f1e0d0c0b0a09');
+    expect(now.closest('div')).toHaveTextContent('now 0x4f0e1c2b3a49586772635441302f1e0d0c0b0a09');
     expect(dialog.getByText('0x2222222222222222222222222222222222222222')).toBeInTheDocument();
+    expect(dialog.getAllByRole('button', { name: 'copy wallet address' })).toHaveLength(3);
     expect(dialog.getByRole('button', { name: 'Confirm addresses' })).toBeDisabled();
 
     fireEvent.change(dialog.getByLabelText('Your password'), { target: { value: 'operator-password' } });
@@ -615,7 +619,8 @@ describe('sending from the brand wallet', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
 
     await act(() => vi.advanceTimersByTimeAsync(TRANSFER_POLL_MS));
-    const link = await screen.findByRole('link', { name: /0xabababab/ });
+    const link = await screen.findByRole('link', { name: /^0xababab…/ });
+    expect(link.parentElement?.querySelector('button[aria-label="copy transaction hash"]')).not.toBeNull();
     expect(link).toHaveAttribute('href', `${EXPLORER_TX_URL}${TX_HASH}`);
     // Failed in a block, which reverted: an end that cannot change, said in the admin's sentence.
     expect(screen.getByText(REVERTED)).toBeInTheDocument();

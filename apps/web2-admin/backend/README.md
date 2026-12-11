@@ -1780,6 +1780,52 @@ when the item first comes to that state, with its hash ([Audit log](#audit-log))
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `funding_chequebook_operations` | migration 019: one row per item of a chequebook bulk, by `request_id`, with `bulk_id`, its `position` in the bulk, the node's id and label, `direction`, `amount_plur`, `target_plur`, `available_plur` (the available balance the move was worked out from: of the page's and the one read for the request, the larger for a deposit and the smaller for a withdrawal), `state`, `tx_hash`, `error`, `mined` (migration 020: whether a submitted item's move is mined and its block not final yet, false by default), `relayed_at`, the operator's id and name, and when. One item per node and one per place in a bulk. The move is the one that brings `available_plur` to `target_plur`, the target at least 1 xBZZ, and every amount 30 digits at most |
 
+### Added batches and chequebooks
+
+A batch or a chequebook that no node of the manager holds is added to the Stamps or Chequebooks tab,
+and the brand wallet tops it up or deposits into it itself by contract, as it does a stage gateway's
+chequebook (`docs/architecture/funding.md`, "One top-up, two routes"). The manager keeps the list
+and reads each item from the chain; `FundingView` carries them as `addedBatches` and
+`addedChequebooks`, as the manager's inventory answers them. In the admin an added item is named by
+the node id `added:` and its batch id or address.
+
+| Method | Path                                      | Answer                                                                                                                                                                                         |
+| ------ | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/funding/added-batches`              | Takes `{ batchId, label, comment? }`, the label 1 to 64 characters and the comment at most 120, each trimmed; an empty or null comment is none. No password. `201` and the `FundingAddedBatch` |
+| DELETE | `/api/funding/added-batches/:batchId`     | Takes `{ password }`. `204`                                                                                                                                                                    |
+| PATCH  | `/api/funding/added-batches/:batchId`     | Takes `{ label?, comment? }`, at least one: the label as for an addition, the comment, or null or empty to clear it. What is left out stays. No password. `200` and the `FundingAddedBatch`    |
+| POST   | `/api/funding/added-chequebooks`          | Takes `{ address, label, comment? }`. No password. `201` and the `FundingAddedChequebook`                                                                                                      |
+| DELETE | `/api/funding/added-chequebooks/:address` | Takes `{ password }`. `204`                                                                                                                                                                    |
+| PATCH  | `/api/funding/added-chequebooks/:address` | Takes `{ label?, comment? }`, as for a batch. No password. `200` and the `FundingAddedChequebook`                                                                                              |
+
+- A removal checks the acting user's own password first, as a send does: `401 invalid_credentials`
+  when it is wrong, `429 too_many_attempts` once locked out. An addition and a change of label or
+  comment ask for none, behind the same session and same-site checks; a `password` sent with either
+  is dropped. The manager's refusal, of an item not on the list among others, is `409 funding_refused`
+  with its sentence, and a manager that cannot be reached `502 manager_unavailable`. Nothing
+  changes on the chain.
+- Each addition and removal gets an audit entry, `funding.added.add` or `funding.added.remove`,
+  with the kind, the id and the label. A rename gets `funding.added.label` with the kind, the id,
+  the new label and `previousLabel`, the label the manager had before; a change that keeps the
+  label gets none. A comment change gets `funding.added.comment` with the label and the comment as
+  set, null when it was cleared. A change of both gets both, the rename's first. Each shows in
+  Funding History.
+- A manager that answers an item without a comment is read as one with none.
+- `POST /api/funding/stamp-operations` and `POST /api/funding/chequebook-operations` refuse an added
+  item or a gateway's chequebook with `400 validation_error`: the brand wallet pays for them, and
+  they are asked for through a funding run's operation, which takes the password.
+
+The contract route signs from the brand wallet and journals each call as a row of
+`funding_transfers` (migration 043): `postage_approve` and `postage_topup` for a top-up, with the
+batch id and the amount per chunk, and `chequebook_deposit` for a deposit. The calls go through the
+manager's transfer relay under the send lock and the 30 minutes an `unknown` item holds the next
+back, one top-up or deposit at a time. The approval allows exactly the top-up's cost, and the
+`topUp` is relayed only once the approval is confirmed, at the next refresh of its bulk. `approve`
+sets the allowance: a `topUp` that fails leaves its allowance behind, and the next approval
+replaces it. The gas limits are the manager's suggestion, held to the admin's ceilings: 100,000 for
+an approval and a deposit, as for an xBZZ transfer, and 1,500,000 for a top-up, which can take over
+600,000 gas. The audit entry is `funding.transfer.request` with every call.
+
 ### Buying a new batch
 
 **Buy new** on the Stamps tab buys the batch that takes the place of a rung's
@@ -1955,15 +2001,15 @@ Every route is a session route, and the writes pass the same-site check. A body 
 `not_chosen`, `turn`, `not_now` or `not_set_up`. A refusal of the send's or the operation's own service is answered as
 its own route answers it.
 
-| Method | Path                              | Answer                                                                                                                                                                                                                                 |
-| ------ | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/funding/runs`               | `FundingRunsResponse`: the open runs, oldest first, then the finished ones nobody dismissed, with `Cache-Control: no-store`                                                                                                            |
-| POST   | `/api/funding/runs`               | Takes `FundingRunStartRequest`: the choice, the title and what each node needs. `201` and the `FundingRun`                                                                                                                             |
-| GET    | `/api/funding/runs/:id`           | The `FundingRun`; `404 funding_run_not_found` for a run never started, a cancelled one or a dismissed one                                                                                                                              |
-| POST   | `/api/funding/runs/:id/needs`     | Takes `FundingRunNeedsRequest` and answers the `FundingRun`: the needs and their targets fixed afresh                                                                                                                                  |
-| POST   | `/api/funding/runs/:id/send`      | Takes the acting user's own password, checked as the Balance tab's send checks it: `401 invalid_credentials` when it is wrong, `429 too_many_attempts` once locked out. `202` and the `FundingRun`, its send asked of the brand wallet |
-| POST   | `/api/funding/runs/:id/operation` | Takes `FundingRunOperationRequest`: the kind and the operation's own request, checked as that operation's own route checks it. No password. `202` and the `FundingRun`                                                                 |
-| POST   | `/api/funding/runs/:id/actions`   | Takes `FundingRunActionRequest`: `cancel`, `end` or `dismiss`. Answers `FundingRunsResponse`                                                                                                                                           |
+| Method | Path                              | Answer                                                                                                                                                                                                                                                                                               |
+| ------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/funding/runs`               | `FundingRunsResponse`: the open runs, oldest first, then the finished ones nobody dismissed, with `Cache-Control: no-store`                                                                                                                                                                          |
+| POST   | `/api/funding/runs`               | Takes `FundingRunStartRequest`: the choice, the title and what each node needs. `201` and the `FundingRun`                                                                                                                                                                                           |
+| GET    | `/api/funding/runs/:id`           | The `FundingRun`; `404 funding_run_not_found` for a run never started, a cancelled one or a dismissed one                                                                                                                                                                                            |
+| POST   | `/api/funding/runs/:id/needs`     | Takes `FundingRunNeedsRequest` and answers the `FundingRun`: the needs and their targets fixed afresh                                                                                                                                                                                                |
+| POST   | `/api/funding/runs/:id/send`      | Takes the acting user's own password, checked as the Balance tab's send checks it: `401 invalid_credentials` when it is wrong, `429 too_many_attempts` once locked out. `202` and the `FundingRun`, its send asked of the brand wallet                                                               |
+| POST   | `/api/funding/runs/:id/operation` | Takes `FundingRunOperationRequest`: the kind and the operation's own request, checked as that operation's own route checks it. It takes `password` too when the operation holds an added item or a gateway's chequebook, checked as the send's is; otherwise no password. `202` and the `FundingRun` |
+| POST   | `/api/funding/runs/:id/actions`   | Takes `FundingRunActionRequest`: `cancel`, `end` or `dismiss`. Answers `FundingRunsResponse`                                                                                                                                                                                                         |
 
 ## Exporting a recording
 

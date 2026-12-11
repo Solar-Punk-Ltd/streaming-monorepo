@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FUNDING_HISTORY_KIND_NAMES,
   FUNDING_HISTORY_RESULT_NAMES,
+  FUNDING_HISTORY_SYSTEM_NAME,
   fundingHistorySearch,
   type FundingHistoryKind,
+  type FundingHistoryLine,
   type FundingHistoryView,
 } from '@streaming-monorepo/web2-admin-common';
 
@@ -245,13 +247,11 @@ describe('the History tab', () => {
     // The target: the node, and under it the address the action was on, a send's wallet or the stamp's batch.
     const batch = historyLine('stamp_topup').stamp?.batchId ?? '';
     expect(row('transfer:t1').getByText('Stage one 360p')).toBeInTheDocument();
-    expect(
-      row('transfer:t1').getByRole('button', { name: `Copy wallet address ${shortHex(NODE_ADDRESS)}` }),
-    ).toHaveTextContent(shortHex(NODE_ADDRESS));
+    expect(row('transfer:t1').getByText(shortHex(NODE_ADDRESS))).toHaveAttribute('title', NODE_ADDRESS);
+    expect(row('transfer:t1').getByRole('button', { name: 'copy wallet address' })).toBeInTheDocument();
     expect(row('stamp:s1').getByText('Stage one 360p')).toBeInTheDocument();
-    expect(row('stamp:s1').getByRole('button', { name: `Copy batch id ${shortHex(batch)}` })).toHaveTextContent(
-      shortHex(batch),
-    );
+    expect(row('stamp:s1').getByText(shortHex(batch))).toHaveAttribute('title', batch);
+    expect(row('stamp:s1').getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
     expect(row('audit:2').getByText('2 stamps')).toBeInTheDocument();
     // Amounts to two decimals, the exact one on hover.
     expect(row('transfer:t1').getByText('0.25 xDAI')).toBeInTheDocument();
@@ -393,17 +393,17 @@ describe('the History tab', () => {
     expect(await send.findByText('Line id')).toBeInTheDocument();
   });
 
-  it('copies a batch id or a wallet address whole when it is clicked, and says so', async () => {
+  it('copies a batch id or a wallet address whole with its copy button, and says so', async () => {
     const writeText = stubClipboard();
     serve(() => makeHistoryView());
     await openLines();
 
     const batch = historyLine('stamp_topup').stamp?.batchId ?? '';
-    fireEvent.click(row('stamp:s1').getByRole('button', { name: `Copy batch id ${shortHex(batch)}` }));
+    fireEvent.click(row('stamp:s1').getByRole('button', { name: 'copy batch id' }));
     expect(await screen.findByText('Batch id copied to your clipboard.')).toBeInTheDocument();
     expect(writeText).toHaveBeenLastCalledWith(batch);
 
-    fireEvent.click(row('transfer:t1').getByRole('button', { name: `Copy wallet address ${shortHex(NODE_ADDRESS)}` }));
+    fireEvent.click(row('transfer:t1').getByRole('button', { name: 'copy wallet address' }));
     expect(await screen.findByText('Wallet address copied to your clipboard.')).toBeInTheDocument();
     expect(writeText).toHaveBeenLastCalledWith(NODE_ADDRESS);
 
@@ -411,15 +411,26 @@ describe('the History tab', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     // A chequebook move names its node alone: there is no address of it to copy.
-    expect(row('chequebook:c1').queryByRole('button', { name: /^Copy/ })).not.toBeInTheDocument();
+    expect(
+      row('chequebook:c1').queryByRole('button', { name: /^copy (wallet address|batch id|chequebook address)$/ }),
+    ).not.toBeInTheDocument();
 
     // In the details, the batch it replaced and the transaction hash copy too.
     const buy = await openDetail('stamp_buy');
-    fireEvent.click(buy.getByRole('button', { name: `Copy batch id ${shortHex(BATCH_OLD)}` }));
+    fireEvent.click(
+      within(buy.getByText(shortHex(BATCH_OLD)).parentElement as HTMLElement).getByRole('button', {
+        name: 'copy batch id',
+      }),
+    );
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(BATCH_OLD));
     const send = await openDetail('wallet_send');
+    expect(send.getByRole('link', { name: TX_SEND })).toHaveAttribute('href', `${EXPLORER_TX_URL}${TX_SEND}`);
     fireEvent.click(send.getByRole('button', { name: 'copy transaction hash' }));
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(TX_SEND));
+    // The send the transfer was part of copies too.
+    const bulkId = (historyLine('wallet_send').detail as { bulkId: string }).bulkId;
+    fireEvent.click(send.getByRole('button', { name: 'copy operation id' }));
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(bulkId));
   });
 
   it('shows an amount under a hundredth as <0.01 in the table, and exact in the details', async () => {
@@ -511,8 +522,10 @@ describe('the History tab', () => {
     for (const head of screen.getAllByRole('columnheader')) expect(oneLine(head)).toBe(false);
     // An id or a hash in short stays whole, as an amount and a result do: broken, it reads worse.
     const batch = historyLine('stamp_topup').stamp?.batchId ?? '';
-    expect(oneLine(row('stamp:s1').getByRole('button', { name: `Copy batch id ${shortHex(batch)}` }))).toBe(true);
+    expect(oneLine(row('stamp:s1').getByText(shortHex(batch)))).toBe(true);
+    expect(oneLine(row('stamp:s1').getByRole('button', { name: 'copy batch id' }))).toBe(true);
     expect(oneLine(row('transfer:t1').getByRole('link', { name: shortHex(TX_SEND) }))).toBe(true);
+    expect(oneLine(row('transfer:t1').getByRole('button', { name: 'copy transaction hash' }))).toBe(true);
     // A phone's screen, narrower than the cells can wrap to, scrolls the table sideways rather than cut it off.
     const container = screen.getByRole('table', { name: 'Funding history' }).parentElement as HTMLElement;
     expect(getComputedStyle(container).overflowX).toBe('auto');
@@ -581,6 +594,7 @@ describe('the History tab', () => {
       'Dilute',
       'Chequebook deposit',
       'Chequebook withdrawal',
+      'Added batches and chequebooks',
       'Auto top-up settings',
       'Notifications',
     ]);
@@ -760,5 +774,173 @@ describe('the History tab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(lineCount()).toBe(HISTORY_LINES.length));
     expect(asked(fetchMock)).toHaveLength(2);
+  });
+});
+
+describe("the History tab: the brand wallet's contract calls and added items", () => {
+  const ADDED_BATCH = `0x${'ad'.repeat(32)}`;
+  const POSTAGE_CONTRACT = `0x${'45'.repeat(20)}`;
+  const CHEQUEBOOK = `0x${'46'.repeat(20)}`;
+  const TX_CALL = `0x${'47'.repeat(32)}`;
+  const base = {
+    node: null,
+    stamp: null,
+    amount: null,
+    actor: { kind: 'user' as const, name: 'operator-a' },
+    result: 'done' as const,
+    reason: null,
+    txHash: null,
+  };
+  const call = { bulkId: 'bulk-call-1', state: 'confirmed' as const, blockNumber: 41_000_001 };
+  const LINES: FundingHistoryLine[] = [
+    {
+      ...base,
+      kind: 'contract_topup',
+      id: 'transfer:c2',
+      at: '2026-11-29T12:00:00.000Z',
+      node: { id: `added:${ADDED_BATCH}`, label: 'Partner batch' },
+      stamp: { batchId: ADDED_BATCH, label: 'Partner batch' },
+      amount: { value: '20000000000000000', unit: 'xBZZ' },
+      actor: { kind: 'system', name: FUNDING_HISTORY_SYSTEM_NAME },
+      txHash: TX_CALL,
+      detail: { ...call, toAddress: POSTAGE_CONTRACT, amountPerChunkPlur: '1000' },
+    },
+    {
+      ...base,
+      kind: 'contract_approve',
+      id: 'transfer:c1',
+      at: '2026-11-29T11:59:00.000Z',
+      node: { id: `added:${ADDED_BATCH}`, label: 'Partner batch' },
+      stamp: { batchId: ADDED_BATCH, label: 'Partner batch' },
+      amount: { value: '20000000000000000', unit: 'xBZZ' },
+      actor: { kind: 'system', name: FUNDING_HISTORY_SYSTEM_NAME },
+      detail: { ...call, toAddress: POSTAGE_CONTRACT, amountPerChunkPlur: '1000' },
+    },
+    {
+      ...base,
+      kind: 'contract_deposit',
+      id: 'transfer:c3',
+      at: '2026-11-29T11:58:00.000Z',
+      node: { id: 'stage-1:bee-gateway', label: 'Main stage gateway' },
+      amount: { value: '10000000000000000', unit: 'xBZZ' },
+      detail: { ...call, toAddress: CHEQUEBOOK, amountPerChunkPlur: null },
+    },
+    {
+      ...base,
+      kind: 'added_remove',
+      id: 'audit:a2',
+      at: '2026-11-29T11:57:00.000Z',
+      node: { id: `added:${CHEQUEBOOK}`, label: 'Partner chequebook' },
+      detail: { added: 'chequebook', id: CHEQUEBOOK },
+    },
+    {
+      ...base,
+      kind: 'added_add',
+      id: 'audit:a1',
+      at: '2026-11-29T11:56:00.000Z',
+      node: { id: `added:${ADDED_BATCH}`, label: 'Partner batch' },
+      stamp: { batchId: ADDED_BATCH, label: 'Partner batch' },
+      detail: { added: 'batch', id: ADDED_BATCH },
+    },
+    {
+      ...base,
+      kind: 'added_comment',
+      id: 'audit:a3',
+      at: '2026-11-29T11:55:00.000Z',
+      node: { id: `added:${ADDED_BATCH}`, label: 'Partner batch' },
+      stamp: { batchId: ADDED_BATCH, label: 'Partner batch' },
+      detail: { added: 'batch', id: ADDED_BATCH, comment: 'Paid by the events team' },
+    },
+    {
+      ...base,
+      kind: 'added_comment',
+      id: 'audit:a4',
+      at: '2026-11-29T11:54:00.000Z',
+      node: { id: `added:${CHEQUEBOOK}`, label: 'Partner chequebook' },
+      detail: { added: 'chequebook', id: CHEQUEBOOK, comment: null },
+    },
+    {
+      ...base,
+      kind: 'added_label',
+      id: 'audit:a5',
+      at: '2026-11-29T11:53:00.000Z',
+      node: { id: `added:${CHEQUEBOOK}`, label: 'Viewer' },
+      detail: { added: 'chequebook', id: CHEQUEBOOK, previousLabel: 'operator', label: 'Viewer' },
+    },
+  ];
+
+  it('shows each call and each add or removal by its action, its target as the label and the id, and its user', async () => {
+    serve(() => makeHistoryView(LINES));
+    await openLines();
+
+    expect(row('transfer:c2').getByText('Top-up by contract')).toBeInTheDocument();
+    expect(row('transfer:c2').getByText('Partner batch')).toBeInTheDocument();
+    expect(row('transfer:c2').getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
+    expect(row('transfer:c2').getByText(FUNDING_HISTORY_SYSTEM_NAME)).toBeInTheDocument();
+    expect(row('transfer:c2').getByRole('link', { name: shortHex(TX_CALL) })).toHaveAttribute(
+      'href',
+      `${EXPLORER_TX_URL}${TX_CALL}`,
+    );
+    expect(row('transfer:c1').getByText('Approve by contract')).toBeInTheDocument();
+    expect(row('transfer:c3').getByText('Chequebook deposit by contract')).toBeInTheDocument();
+    expect(row('transfer:c3').getByText('Main stage gateway')).toBeInTheDocument();
+    expect(row('transfer:c3').getByRole('button', { name: 'copy chequebook address' })).toBeInTheDocument();
+    expect(row('audit:a2').getByText('Taken off the list')).toBeInTheDocument();
+    expect(row('audit:a2').getByText('Partner chequebook')).toBeInTheDocument();
+    expect(row('audit:a2').getByText('operator-a')).toBeInTheDocument();
+    expect(row('audit:a1').getByText('Added to the list')).toBeInTheDocument();
+
+    fireEvent.click(opener('transfer:c2', 'Top-up by contract'));
+    const topup = within(await screen.findByRole('dialog', { name: 'Top-up by contract' }));
+    expect(topup.getByText('Paid by').nextSibling).toHaveTextContent('The brand wallet, by contract');
+    expect(topup.getByText('Contract').nextSibling).toHaveTextContent(POSTAGE_CONTRACT);
+    expect(topup.getByText('Amount per chunk').nextSibling).toHaveTextContent('1000 PLUR');
+    fireEvent.click(topup.getByRole('button', { name: 'close the dialog' }));
+    await waitForPageHandedBack();
+
+    fireEvent.click(opener('audit:a2', 'Taken off the list'));
+    const removed = within(await screen.findByRole('dialog', { name: 'Taken off the list' }));
+    expect(removed.getByText('Chequebook').nextSibling).toHaveTextContent(CHEQUEBOOK);
+    expect(removed.getByText('On chain').nextSibling).toHaveTextContent('Nothing changed');
+  });
+
+  it('shows a comment change by its label and id, with the comment as set, or cleared, in its details', async () => {
+    serve(() => makeHistoryView(LINES));
+    await openLines();
+
+    expect(row('audit:a3').getByText('Comment changed')).toBeInTheDocument();
+    expect(row('audit:a3').getByText('Partner batch')).toBeInTheDocument();
+    expect(row('audit:a3').queryByText('Paid by the events team')).not.toBeInTheDocument();
+    expect(row('audit:a3').getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
+    expect(row('audit:a3').getByText('operator-a')).toBeInTheDocument();
+    expect(row('audit:a4').getByRole('button', { name: 'copy chequebook address' })).toBeInTheDocument();
+
+    fireEvent.click(opener('audit:a3', 'Comment changed'));
+    const set = within(await screen.findByRole('dialog', { name: 'Comment changed' }));
+    expect(set.getByText('Batch').nextSibling).toHaveTextContent(ADDED_BATCH);
+    expect(set.getByText('Comment').nextSibling).toHaveTextContent('Paid by the events team');
+    expect(set.getByText('On chain').nextSibling).toHaveTextContent('Nothing changed');
+    fireEvent.click(set.getByRole('button', { name: 'close the dialog' }));
+    await waitForPageHandedBack();
+
+    fireEvent.click(opener('audit:a4', 'Comment changed'));
+    const cleared = within(await screen.findByRole('dialog', { name: 'Comment changed' }));
+    expect(cleared.getByText('Comment').nextSibling).toHaveTextContent('Cleared');
+  });
+
+  it('shows a rename by its new label, with the label before under it, and both in its details', async () => {
+    serve(() => makeHistoryView(LINES));
+    await openLines();
+
+    expect(row('audit:a5').getByText('Renamed')).toBeInTheDocument();
+    expect(row('audit:a5').getByText('Viewer')).toBeInTheDocument();
+    expect(row('audit:a5').getByText('from operator')).toBeInTheDocument();
+    expect(row('audit:a5').getByRole('button', { name: 'copy chequebook address' })).toBeInTheDocument();
+
+    fireEvent.click(opener('audit:a5', 'Renamed'));
+    const renamed = within(await screen.findByRole('dialog', { name: 'Renamed' }));
+    expect(renamed.getByText('Chequebook').nextSibling).toHaveTextContent(CHEQUEBOOK);
+    expect(renamed.getByText('Label').nextSibling).toHaveTextContent('operator → Viewer');
+    expect(renamed.getByText('On chain').nextSibling).toHaveTextContent('Nothing changed');
   });
 });

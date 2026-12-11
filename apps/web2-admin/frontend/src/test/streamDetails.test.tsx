@@ -380,7 +380,7 @@ describe('StreamDetailsPage', () => {
       `Catalogue feed index 7 · 3 entries · catalogue owner ${shortHex(catalogueOwner, 10, 8)} · catalogue topic swarm-stream`,
     );
     const feedOwner = screen.getByText('Feed owner').parentElement as HTMLElement;
-    expect(feedOwner).toHaveTextContent(shortHex(draft.owner, 10, 8));
+    expect(feedOwner).toHaveTextContent(shortHex(draft.owner));
   });
 
   it('offers a refresh while publishing leaves both buttons disabled', async () => {

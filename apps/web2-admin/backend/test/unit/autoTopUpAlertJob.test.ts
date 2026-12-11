@@ -114,7 +114,15 @@ function node(
   xdai: bigint,
   pin: AlertStampNode['pin'] = 'pinned',
 ): AlertStampNode {
-  return { nodeId, label: `${nodeId} label`, walletAddress, xbzzPlur: xbzz.toString(), xdaiWei: xdai.toString(), pin };
+  return {
+    nodeId,
+    label: `${nodeId} label`,
+    walletAddress,
+    xbzzPlur: xbzz.toString(),
+    xdaiWei: xdai.toString(),
+    pin,
+    contract: false,
+  };
 }
 
 function stampName(batchId: string, nodeLabel = 'node-a label') {
@@ -579,6 +587,7 @@ describe("the alert job warns of a node's low chequebook", () => {
       nodeId,
       label: `${nodeId} label`,
       gateway: false,
+      added: false,
       chequebook:
         typeof chequebook === 'bigint'
           ? { state: 'read', availablePlur: chequebook.toString() }
@@ -681,10 +690,20 @@ describe("the alert job warns of a node's low chequebook", () => {
     assert.equal(notifier.sent.length, 1);
   });
 
-  it("tells of a gateway's without pointing to the Chequebooks tab", async () => {
+  it("tells of a gateway's, pointing to the Chequebooks tab, where the brand wallet deposits into it", async () => {
     await run(input({}, T0, { chequebookNodes: [chequebookNode('gw', 0n, { gateway: true })] }));
-    assert.match(lowOf('gw')!.message, /Deposit through the gateway's own Bee API; the admin can't move it\.$/);
-    assert.doesNotMatch(lowOf('gw')!.message, /Chequebooks/);
+    assert.match(lowOf('gw')!.message, /Deposit on Funding → Chequebooks; the brand wallet pays by contract\.$/);
+  });
+
+  it('tells of an added chequebook by its total, and never deposits into it by itself', async () => {
+    await run(
+      input({}, T0, {
+        chequebookNodes: [chequebookNode('added:0xabc', XBZZ / 2n, { added: true, label: 'Partner chequebook' })],
+      }),
+    );
+    const message = lowOf('added:0xabc')!.message;
+    assert.match(message, /^Chequebook low: Partner chequebook\n0\.50 xBZZ in all/);
+    assert.match(message, /Deposit on Funding → Chequebooks; the brand wallet pays by contract\.$/);
   });
 
   it('repeats a standing one daily beside a new one for another node', async () => {
@@ -748,11 +767,68 @@ describe("a node's chequebook as the alert job reads it", () => {
         nodeId: NODE_A,
         label: 'Main stage uploader',
         gateway: false,
+        added: false,
         chequebook: { state: 'read', availablePlur: '5' },
       },
-      { nodeId: 'stage-1:gateway', label: 'Main stage gateway', gateway: true, chequebook: { state: 'none' } },
-      { nodeId: 'stage-2:uploader', label: 'Main stage 720p rung', gateway: false, chequebook: { state: 'unread' } },
-      { nodeId: NODE_CATALOGUE, label: 'Catalogue node', gateway: false, chequebook: { state: 'unread' } },
+      {
+        nodeId: 'stage-1:gateway',
+        label: 'Main stage gateway',
+        gateway: true,
+        added: false,
+        chequebook: { state: 'none' },
+      },
+      {
+        nodeId: 'stage-2:uploader',
+        label: 'Main stage 720p rung',
+        gateway: false,
+        added: false,
+        chequebook: { state: 'unread' },
+      },
+      {
+        nodeId: NODE_CATALOGUE,
+        label: 'Catalogue node',
+        gateway: false,
+        added: false,
+        chequebook: { state: 'unread' },
+      },
+    ]);
+  });
+
+  it('reads an added chequebook by its total, under its added id, after the nodes', () => {
+    const inventory = stampInventory();
+    inventory.addedChequebooks = [
+      {
+        address: '0x1234567890123456789012345678901234567890',
+        label: 'Partner chequebook',
+        comment: null,
+        totalPlur: '7',
+        readError: null,
+        addedAt: '2026-12-09T10:00:00.000Z',
+      },
+      {
+        address: '0x2222222222222222222222222222222222222222',
+        label: 'Unread chequebook',
+        comment: null,
+        totalPlur: null,
+        readError: 'The chain did not answer.',
+        addedAt: '2026-12-09T10:00:00.000Z',
+      },
+    ];
+    assert.deepEqual(chequebookNodesOf(inventory).slice(-2), [
+      {
+        nodeId: 'added:0x1234567890123456789012345678901234567890',
+        label: 'Partner chequebook',
+        gateway: false,
+        added: true,
+        chequebook: { state: 'read', availablePlur: '7' },
+      },
+      {
+        nodeId: 'added:0x2222222222222222222222222222222222222222',
+        label: 'Unread chequebook',
+        gateway: false,
+        added: true,
+        chequebook: { state: 'unread' },
+      },
     ]);
   });
 
@@ -784,6 +860,7 @@ describe("a node's chequebook as the alert job reads it", () => {
         nodeId: 'pool:uploader',
         label: 'Pool, read here',
         gateway: false,
+        added: false,
         chequebook: { state: 'read', availablePlur: '9' },
       },
     ]);
@@ -990,6 +1067,7 @@ describe('the alert job in a tick', () => {
         xbzzPlur: (5n * XBZZ).toString(),
         xdaiWei: (XDAI / 10n).toString(),
         pin: 'pinned',
+        contract: false,
       },
     });
     assert.equal(alertJobInputOf(tick, false, NO_HISTORY).readings.size, 1);
@@ -1149,5 +1227,37 @@ describe('the alert job in a tick', () => {
       await job.run(await context(withStageBatch({ ttlSeconds: 7.5 * DAY })));
       assert.deepEqual(alertOf(BATCH_STAGE), stale);
     });
+  });
+});
+
+describe('the alert job: an added batch, which the brand wallet tops up by contract', () => {
+  /** The added batch as the alert job reads it: its wallet the brand wallet, holding nothing here. */
+  const ADDED_NODE: AlertStampNode = {
+    nodeId: `added:${BATCH_1}`,
+    label: 'Partner batch',
+    walletAddress: BRAND,
+    xbzzPlur: '0',
+    xdaiWei: '0',
+    pin: null,
+    contract: true,
+  };
+
+  it("records the top-up's cost as what the brand wallet pays, with no gas, and tells it is topped up by contract", async () => {
+    const ttl = 5 * DAY;
+    await run(input({ [BATCH_1]: operable(BATCH_1, ttl, ADDED_NODE) }, T0));
+    const recorded = alertOf(BATCH_1);
+    assert.equal(recorded?.sendPlur, plan(ttl).costPlur);
+    assert.equal(recorded?.gasSend, false);
+    const text = notifier.sent.map((notice) => notice.text).join('\n');
+    assert.match(text, /Partner batch: the brand wallet tops it up by contract for /);
+    assert.doesNotMatch(text, /Partner batch is short/);
+  });
+
+  it('warns once it has been due for an hour while the wallet job is paused', async () => {
+    await run(input({ [BATCH_1]: operable(BATCH_1, 5 * DAY, ADDED_NODE) }, T0, { walletJobPaused: true }));
+    assert.match(
+      warningOf('topup_failed', BATCH_1)?.message ?? '',
+      /The brand wallet tops Partner batch up by contract, and the wallet job is paused\./,
+    );
   });
 });

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   Checkbox,
   Paper,
@@ -12,6 +13,7 @@ import {
 } from '@mui/material';
 import {
   chequebookUncashedPlur,
+  isAddedFundingId,
   XBZZ_DECIMALS,
   type AdminFundingNode,
   type ChequebookMove,
@@ -20,8 +22,11 @@ import {
 
 import { formatShort, formatUnits } from './amounts';
 import {
+  byContract,
+  CONTRACT_PAYER_TEXT,
   movableChequebooks,
   moveText,
+  NO_ADDED_CHEQUEBOOK,
   NO_BREAK,
   NO_CATALOGUE_CHEQUEBOOK,
   NO_CHEQUEBOOK_IN_STAGE,
@@ -30,6 +35,8 @@ import {
   type ChequebookGroup,
   type ChequebookLedger,
 } from './chequebooks';
+import { AddedActions } from './AddedItems';
+import { ItemCard } from './ItemCard';
 import { BalanceLine, NodeCard } from './NodeTable';
 import { CHECKBOX_WIDTH, GroupTitle } from './Ticks';
 
@@ -94,7 +101,7 @@ function ExactLine({ label, value }: { label: string; value: string | null }) {
  * The chequebook's available balance, its total and the cheques its peers have not cashed yet, the total less the
  * available, each exact; or, when its node could not be read about it, why, in their place.
  */
-function ChequebookLines({ chequebook }: { chequebook: FundingChequebook }) {
+function ChequebookLines({ chequebook, totalOnly }: { chequebook: FundingChequebook; totalOnly: boolean }) {
   if (chequebook.readError) {
     return (
       <Typography variant="body2" sx={{ color: 'error.main', textAlign: 'right' }}>
@@ -102,6 +109,8 @@ function ChequebookLines({ chequebook }: { chequebook: FundingChequebook }) {
       </Typography>
     );
   }
+  // An added chequebook's total is all the chain says: only the node that wrote its cheques knows what is uncashed.
+  if (totalOnly) return <ExactLine label="Total" value={chequebook.totalPlur} />;
   return (
     <Stack spacing={0.25}>
       <ExactLine label="Available" value={chequebook.availablePlur} />
@@ -155,21 +164,84 @@ function WalletAfter({ ledger }: { ledger: ChequebookLedger | undefined }) {
   );
 }
 
+/**
+ * An added chequebook, in place of a node's card and built on the same {@link ItemCard}: its label, its comment as the
+ * caption, and its address with a copy button, then the pencil and the trash button where a node's chip sits.
+ */
+function AddedCard({
+  node,
+  comment,
+  onRemove,
+  onEdit,
+}: {
+  node: AdminFundingNode;
+  comment: string | null;
+  onRemove: ((node: AdminFundingNode) => void) | null;
+  onEdit: ((node: AdminFundingNode) => void) | null;
+}) {
+  return (
+    <ItemCard
+      name={node.label}
+      caption={comment}
+      hex={node.chequebook?.address ? { value: node.chequebook.address, label: 'Chequebook address' } : null}
+      slot={
+        <AddedActions
+          kind="chequebook"
+          label={node.label}
+          onEdit={onEdit ? () => onEdit(node) : null}
+          onRemove={onRemove ? () => onRemove(node) : null}
+        />
+      }
+    />
+  );
+}
+
+/**
+ * What the brand wallet holds after the deposits it makes by contract, into every ticked added chequebook and stage
+ * gateway's that moves, shown as a node's wallet after is, and named under it: the row's own wallet, if it has one,
+ * pays nothing.
+ */
+function BrandWalletAfter({ ledger }: { ledger: ChequebookLedger | undefined }) {
+  return (
+    <Stack spacing={0.25} sx={{ alignItems: 'flex-end' }}>
+      <WalletAfter ledger={ledger} />
+      <Typography variant="caption" noWrap sx={{ color: 'text.secondary' }}>
+        Brand wallet
+      </Typography>
+    </Stack>
+  );
+}
+
+/** Who pays, in the wallet column of an added chequebook, which the brand wallet deposits into. */
+function BrandWallet() {
+  return (
+    <Typography variant="body2" noWrap sx={{ color: 'text.secondary' }}>
+      Brand wallet
+    </Typography>
+  );
+}
+
 function ChequebookRow({
   node,
   group,
   ticked,
   check,
   onTick,
+  onRemoveAdded,
+  onEditAdded,
 }: {
   node: AdminFundingNode;
   group: ChequebookGroup;
   ticked: boolean;
   check: ChequebookCheck | null;
   onTick: (nodeId: string) => void;
+  onRemoveAdded: ((node: AdminFundingNode) => void) | null;
+  onEditAdded: ((node: AdminFundingNode) => void) | null;
 }) {
   const why = whyNotMovable(node);
   const line = why === null && ticked ? check?.lineOf.get(node.nodeId) : undefined;
+  const contract = byContract(node);
+  const added = isAddedFundingId(node.nodeId);
   return (
     <TableRow selected={why === null && ticked}>
       <TableCell padding="checkbox">
@@ -182,22 +254,48 @@ function ChequebookRow({
         ) : null}
       </TableCell>
       <TableCell>
-        <NodeCard node={node} group={group.nodes} />
+        {added ? (
+          <AddedCard
+            node={node}
+            comment={group.comments?.get(node.nodeId) ?? null}
+            onRemove={onRemoveAdded}
+            onEdit={onEditAdded}
+          />
+        ) : (
+          <Stack spacing={0.25} sx={{ minWidth: 0 }}>
+            <NodeCard node={node} group={group.nodes} />
+            {contract ? (
+              <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                {CONTRACT_PAYER_TEXT}
+              </Typography>
+            ) : null}
+          </Stack>
+        )}
       </TableCell>
       <TableCell align="right">
-        {node.chequebook ? <ChequebookLines chequebook={node.chequebook} /> : <Dash />}
+        {node.chequebook ? <ChequebookLines chequebook={node.chequebook} totalOnly={added} /> : <Dash />}
       </TableCell>
       <TableCell align="right">
-        <Stack spacing={0.25} sx={{ alignItems: 'flex-end' }}>
-          <BalanceLine value={node.xbzzPlur} kind="xbzz" />
-          <BalanceLine value={node.xdaiWei} kind="xdai" />
-        </Stack>
+        {added ? (
+          <BrandWallet />
+        ) : (
+          <Stack spacing={0.25} sx={{ alignItems: 'flex-end' }}>
+            <BalanceLine value={node.xbzzPlur} kind="xbzz" />
+            <BalanceLine value={node.xdaiWei} kind="xdai" />
+          </Stack>
+        )}
       </TableCell>
       {why === null ? (
         <>
           <TableCell align="right">{line ? <MoveLine move={line.move} /> : <Dash />}</TableCell>
           <TableCell align="right">
-            {line?.move ? <WalletAfter ledger={check?.ledgerOf.get(node.nodeId)} /> : <Dash />}
+            {!line?.move ? (
+              <Dash />
+            ) : contract ? (
+              <BrandWalletAfter ledger={check?.brandLedger ?? undefined} />
+            ) : (
+              <WalletAfter ledger={check?.ledgerOf.get(node.nodeId)} />
+            )}
           </TableCell>
         </>
       ) : (
@@ -218,6 +316,11 @@ function ChequebookRow({
  * in place of those. The columns keep fixed widths, and no row changes its size when it is ticked or a target typed.
  * The stage's name has a tick box in front of it, in line with the rows' tick boxes, which ticks or clears every
  * chequebook of the stage that has one; a node two stages share is ticked by its id, so it shows ticked under both.
+ *
+ * A chequebook the brand wallet deposits into by contract, a gateway's or an added one, says the brand wallet in its
+ * wallet columns, and a gateway's says so under its card as well. The added chequebooks' group lists each with its
+ * label, its address and its comment, when it has one, in place of a node's card, and its total alone; with
+ * `onRemoveAdded`, each has a trash button, and with `onEditAdded` a pencil. `footer` goes under the rows.
  */
 export function ChequebookTable({
   group,
@@ -225,6 +328,9 @@ export function ChequebookTable({
   check,
   onTick,
   onTicks,
+  footer = null,
+  onRemoveAdded = null,
+  onEditAdded = null,
 }: {
   group: ChequebookGroup;
   ticked: ReadonlySet<string>;
@@ -232,6 +338,11 @@ export function ChequebookTable({
   onTick: (nodeId: string) => void;
   /** Ticks every one of `nodeIds`, or clears them: what the stage's tick box asks for. */
   onTicks: (nodeIds: readonly string[], tick: boolean) => void;
+  footer?: ReactNode;
+  /** Asks for an added chequebook's removal from the list; left out, no row offers it. */
+  onRemoveAdded?: ((node: AdminFundingNode) => void) | null;
+  /** Asks to change an added chequebook's label or comment; left out, no row offers it. */
+  onEditAdded?: ((node: AdminFundingNode) => void) | null;
 }) {
   return (
     <Stack spacing={1}>
@@ -240,7 +351,9 @@ export function ChequebookTable({
         label={
           group.nodes.catalogue
             ? "Bring the catalogue node's chequebook to the target"
-            : `Bring every chequebook of ${group.title} to the target`
+            : group.added
+              ? 'Bring every added chequebook to the target'
+              : `Bring every chequebook of ${group.title} to the target`
         }
         keys={movableChequebooks(group)}
         ticked={ticked}
@@ -248,7 +361,7 @@ export function ChequebookTable({
       />
       {group.rows.length === 0 ? (
         <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-          {group.nodes.catalogue ? NO_CATALOGUE_CHEQUEBOOK : NO_CHEQUEBOOK_IN_STAGE}
+          {group.nodes.catalogue ? NO_CATALOGUE_CHEQUEBOOK : group.added ? NO_ADDED_CHEQUEBOOK : NO_CHEQUEBOOK_IN_STAGE}
         </Typography>
       ) : (
         <TableContainer component={Paper} variant="outlined">
@@ -277,12 +390,15 @@ export function ChequebookTable({
                   ticked={ticked.has(node.nodeId)}
                   check={check}
                   onTick={onTick}
+                  onRemoveAdded={onRemoveAdded}
+                  onEditAdded={onEditAdded}
                 />
               ))}
             </TableBody>
           </Table>
         </TableContainer>
       )}
+      {footer}
     </Stack>
   );
 }

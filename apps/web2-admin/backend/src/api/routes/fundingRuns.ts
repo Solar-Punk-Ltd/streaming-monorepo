@@ -1,8 +1,13 @@
-import type { FundingRun, FundingRunsResponse } from '@streaming-monorepo/web2-admin-common';
+import {
+  type FundingRun,
+  type FundingRunsResponse,
+  operationNeedsPassword,
+} from '@streaming-monorepo/web2-admin-common';
 import { clientIpOf } from '@streaming-monorepo/web-auth';
 import { Request, RequestHandler, Response, Router } from 'express';
 
 import type { AuthService } from '../../domain/auth/AuthService.js';
+import { RequestShapeError } from '../../domain/errors/index.js';
 import type { FundingRuns } from '../../domain/funding/FundingRunService.js';
 import {
   fundingRunActionOf,
@@ -39,7 +44,10 @@ export interface FundingRunRoutesDeps {
  * - `POST /:id/send` takes `FundingRunSendRequest` and answers the `FundingRun` with 202. It checks the acting user's
  *   own password first, as `POST /api/funding/transfers` does: 401 `invalid_credentials` when it is wrong, 429
  *   `too_many_attempts` once locked out.
- * - `POST /:id/operation` takes `FundingRunOperationRequest` and answers the `FundingRun` with 202. It asks for no
+ * - `POST /:id/operation` takes `FundingRunOperationRequest` and answers the `FundingRun` with 202. An operation the
+ *   brand wallet pays for by contract, a top-up of an added batch or a deposit into an added chequebook or a stage
+ *   gateway's, checks the acting user's own password first, as the send does: 400 `validation_error` without one, 401
+ *   `invalid_credentials` when it is wrong, 429 `too_many_attempts` once locked out. Any other operation asks for no
  *   password, since a node pays for its own operation.
  * - `POST /:id/actions` takes `FundingRunActionRequest` and answers `FundingRunsResponse`.
  *
@@ -106,7 +114,15 @@ export function createFundingRunsRouter(deps: FundingRunRoutesDeps): Router {
     validateParams(fundingRunIdParamSchema),
     validateBody(fundingRunOperationSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const run: FundingRun = await fundingRuns.operation(actorOf(req), runIdOf(req), fundingRunOperationOf(req.body));
+      const operation = fundingRunOperationOf(req.body);
+      if (operationNeedsPassword(operation)) {
+        const { password } = req.body as { password?: string };
+        if (password === undefined) {
+          throw new RequestShapeError(['password is required: the brand wallet pays for this operation']);
+        }
+        await authService.confirmPassword(signedInSession(req), password, 'funding run operation', clientIpOf(req));
+      }
+      const run: FundingRun = await fundingRuns.operation(actorOf(req), runIdOf(req), operation);
       res.status(202).json(run);
     }),
   );

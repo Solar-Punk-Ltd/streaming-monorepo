@@ -3,7 +3,6 @@ import {
   Button,
   Chip,
   LinearProgress,
-  Link,
   Paper,
   Stack,
   Table,
@@ -15,8 +14,8 @@ import {
 import type { FundingItemState } from '@streaming-monorepo/web2-admin-common';
 
 import { errorMessage } from '../../errors';
-import { shortHex } from '../../format';
 import { txUrl } from './balance';
+import { HexValue } from '../HexValue';
 
 /** How often the items of a bulk are read again while any of them can still change. */
 export const BULK_POLL_MS = 3_000;
@@ -305,9 +304,7 @@ export function BulkProgress<Item extends BulkItem>({
                   <TableCell>
                     <Stack spacing={0.25}>
                       {item.txHash ? (
-                        <Link href={txUrl(item.txHash)} target="_blank" rel="noreferrer" variant="body2">
-                          {shortHex(item.txHash, 10, 8)}
-                        </Link>
+                        <HexValue value={item.txHash} label="Transaction hash" href={txUrl(item.txHash)} />
                       ) : null}
                       {item.error ? (
                         <Typography variant="caption" sx={{ color: 'error.main' }}>

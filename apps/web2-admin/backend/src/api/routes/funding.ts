@@ -1,24 +1,27 @@
 import { UUID_PATTERN } from '@streaming-monorepo/contracts';
-import type {
-  BatchPurchase,
-  BatchPurchaseRequest,
-  BatchPurchaseRestartRequest,
-  BatchPurchaseSkipRequest,
-  BatchPurchasesResponse,
-  FundingBulkAnswer,
-  FundingChequebookBulkAnswer,
-  FundingChequebookOperationsAnswer,
-  FundingPinsAnswer,
-  FundingStampBulkAnswer,
-  FundingStampOperationsAnswer,
-  FundingTransfersAnswer,
-  FundingView,
+import {
+  operationNeedsPassword,
+  type BatchPurchase,
+  type BatchPurchaseRequest,
+  type BatchPurchaseRestartRequest,
+  type BatchPurchaseSkipRequest,
+  type BatchPurchasesResponse,
+  type FundingAddedEditRequest,
+  type FundingBulkAnswer,
+  type FundingChequebookBulkAnswer,
+  type FundingChequebookOperationsAnswer,
+  type FundingPinsAnswer,
+  type FundingStampBulkAnswer,
+  type FundingStampOperationsAnswer,
+  type FundingTransfersAnswer,
+  type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
 import { clientIpOf } from '@streaming-monorepo/web-auth';
 import { Request, RequestHandler, Response, Router } from 'express';
 import { object, string } from 'yup';
 
 import type { AuthService } from '../../domain/auth/AuthService.js';
+import { RequestShapeError } from '../../domain/errors/index.js';
 import type { FundingService } from '../../domain/funding/FundingService.js';
 import {
   batchPurchaseSchema,
@@ -26,6 +29,14 @@ import {
   type FundingChequebookOperationsBody,
   type FundingPinsBody,
   type FundingStampOperationsBody,
+  addedChangeOf,
+  addedCommentOf,
+  fundingAddedBatchParamSchema,
+  fundingAddedBatchSchema,
+  fundingAddedChequebookParamSchema,
+  fundingAddedChequebookSchema,
+  fundingAddedEditSchema,
+  fundingAddedRemovalSchema,
   fundingBulkQuerySchema,
   fundingChequebookOperationsSchema,
   fundingPinsSchema,
@@ -55,6 +66,10 @@ export interface FundingRoutesDeps {
     | 'restartBatchPurchase'
     | 'skipBatchPurchase'
     | 'checkBatchPurchase'
+    | 'addBatch'
+    | 'addChequebook'
+    | 'removeAdded'
+    | 'editAdded'
   >;
   /** The password check a pin and a send ask for, the password change's own. */
   authService: Pick<AuthService, 'confirmPassword'>;
@@ -68,6 +83,14 @@ export interface FundingRoutesDeps {
  * - `GET /` answers `FundingView`.
  * - `POST /pins` takes `FundingPinsRequest` and answers `FundingPinsAnswer`.
  * - `POST /transfers` takes `FundingTransfersRequest` and answers `FundingTransfersAnswer` with 202.
+ * - `POST /added-batches` takes `FundingAddedBatchRequest` and answers the `FundingAddedBatch` with 201;
+ *   `DELETE /added-batches/:batchId` takes `FundingAddedRemovalRequest` and answers 204. `POST /added-chequebooks` and
+ *   `DELETE /added-chequebooks/:address` likewise, for a chequebook. A removal checks the acting user's own password
+ *   first, as a send does; an addition asks for none. A batch or chequebook the manager refuses to add is answered 409
+ *   `funding_refused`.
+ *   `PATCH /added-batches/:batchId` and `PATCH /added-chequebooks/:address` take `FundingAddedEditRequest`, a new label,
+ *   a comment or both, and answer the item with 200. A change asks for no password, and one not on the list is
+ *   answered 409 `funding_refused`.
  * - `GET /transfers?bulkId=` answers `FundingBulkAnswer`, refreshed from the manager.
  * - `POST /stamp-operations` takes `FundingStampOperationsRequest` and answers `FundingStampOperationsAnswer` with 202.
  * - `GET /stamp-operations?bulkId=` answers `FundingStampBulkAnswer`, refreshed from the manager.
@@ -140,10 +163,9 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
     validateBody(fundingStampOperationsSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const body = req.body as FundingStampOperationsBody;
-      const response: FundingStampOperationsAnswer = await fundingService.stampOperations(
-        actorOf(req),
-        stampOperationItemsOf(body),
-      );
+      const items = stampOperationItemsOf(body);
+      refuseContractRoute(operationNeedsPassword({ kind: 'stamps', request: { items } }));
+      const response: FundingStampOperationsAnswer = await fundingService.stampOperations(actorOf(req), items);
       res.status(202).json(response);
     }),
   );
@@ -161,13 +183,99 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
   );
 
   router.post(
+    '/added-batches',
+    validateBody(fundingAddedBatchSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const body = req.body as { batchId: string; label: string; comment?: string | null };
+      const added = await fundingService.addBatch(
+        actorOf(req),
+        body.batchId,
+        body.label.trim(),
+        addedCommentOf(body.comment),
+      );
+      res.status(201).json(added);
+    }),
+  );
+
+  router.delete(
+    '/added-batches/:batchId',
+    validateParams(fundingAddedBatchParamSchema),
+    validateBody(fundingAddedRemovalSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { password } = req.body as { password: string };
+      await authService.confirmPassword(signedInSession(req), password, 'funding added removal', clientIpOf(req));
+      await fundingService.removeAdded(actorOf(req), 'batch', String(req.params.batchId));
+      res.status(204).end();
+    }),
+  );
+
+  router.patch(
+    '/added-batches/:batchId',
+    validateParams(fundingAddedBatchParamSchema),
+    validateBody(fundingAddedEditSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const added = await fundingService.editAdded(
+        actorOf(req),
+        'batch',
+        String(req.params.batchId),
+        addedChangeOf(req.body as FundingAddedEditRequest),
+      );
+      res.json(added);
+    }),
+  );
+
+  router.post(
+    '/added-chequebooks',
+    validateBody(fundingAddedChequebookSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const body = req.body as { address: string; label: string; comment?: string | null };
+      const added = await fundingService.addChequebook(
+        actorOf(req),
+        body.address,
+        body.label.trim(),
+        addedCommentOf(body.comment),
+      );
+      res.status(201).json(added);
+    }),
+  );
+
+  router.delete(
+    '/added-chequebooks/:address',
+    validateParams(fundingAddedChequebookParamSchema),
+    validateBody(fundingAddedRemovalSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { password } = req.body as { password: string };
+      await authService.confirmPassword(signedInSession(req), password, 'funding added removal', clientIpOf(req));
+      await fundingService.removeAdded(actorOf(req), 'chequebook', String(req.params.address));
+      res.status(204).end();
+    }),
+  );
+
+  router.patch(
+    '/added-chequebooks/:address',
+    validateParams(fundingAddedChequebookParamSchema),
+    validateBody(fundingAddedEditSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const added = await fundingService.editAdded(
+        actorOf(req),
+        'chequebook',
+        String(req.params.address),
+        addedChangeOf(req.body as FundingAddedEditRequest),
+      );
+      res.json(added);
+    }),
+  );
+
+  router.post(
     '/chequebook-operations',
     validateBody(fundingChequebookOperationsSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const body = req.body as FundingChequebookOperationsBody;
+      const request = chequebookOperationsOf(body);
+      refuseContractRoute(operationNeedsPassword({ kind: 'chequebooks', request }));
       const response: FundingChequebookOperationsAnswer = await fundingService.chequebookOperations(
         actorOf(req),
-        chequebookOperationsOf(body),
+        request,
       );
       res.status(202).json(response);
     }),
@@ -276,3 +384,15 @@ const purchaseSkipSchema = object({
 const purchaseRestartSchema = object({
   stageId: string().strict().required('stageId is required').matches(UUID_PATTERN, 'stageId must be a UUID'),
 });
+
+/**
+ * Refuses an item the brand wallet pays for by contract outside a funding run: such an item is asked for through a run's
+ * operation, which checks the acting user's password first.
+ */
+function refuseContractRoute(holdsOne: boolean): void {
+  if (holdsOne) {
+    throw new RequestShapeError([
+      'An added batch, an added chequebook or a gateway chequebook is paid for by the brand wallet: ask for it through the funding wizard, which asks for your password.',
+    ]);
+  }
+}

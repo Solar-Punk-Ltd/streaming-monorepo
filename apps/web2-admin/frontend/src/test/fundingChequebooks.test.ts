@@ -61,12 +61,13 @@ describe('the chequebooks, grouped', () => {
       ['Main stage', false, ['stage-1-uploader', 'rung-720p', 'rung-1080p', 'rung-480p', 'stage-1-gateway']],
       ['Second stage', false, ['pool-360p']],
       ['Third stage', false, []],
+      ['Added chequebooks', false, []],
     ]);
   });
 
   it('knows whether the manager reports chequebooks at all, which one older than the tab does not', () => {
     expect(reportsChequebooks(makeView())).toBe(false);
-    expect(chequebookGroups(makeView()).map((group) => group.rows.length)).toEqual([0, 0, 0]);
+    expect(chequebookGroups(makeView()).map((group) => group.rows.length)).toEqual([0, 0, 0, 0]);
     expect(reportsChequebooks(makeChequebookView())).toBe(true);
 
     // A manager that reads chequebooks and finds none still reports them, and the catalogue node's alone counts too.
@@ -97,7 +98,7 @@ describe('the chequebooks, grouped', () => {
       OVER,
       AT,
       'stage-1:480p',
-      'stage-1:gateway',
+      'stage-1:bee-gateway',
       'pool:720p',
       'stage-2:360p',
     ]);
