@@ -524,9 +524,10 @@ as a dialog's question, stays plain text.
 
 - The brand wallet's address with Copy and a QR code, its balances, and a line saying to fund it
   from any wallet.
-- Every node, the catalogue node on top and each stage's below, as a card of its name, stage and
-  role, and its wallet address with whether it is confirmed, new or changed (the old address on
-  hover). Beside each, its xDAI and xBZZ to three decimals (the exact amount on hover), the amount
+- Every node, the catalogue node on top and each stage's below, as a card
+  (`components/funding/ItemCard.tsx`, which the Stamps and Chequebooks tabs and their added rows
+  share) of its name, its stage and role, and its wallet address with a chip while it is new or
+  changed (the old address on hover); a confirmed address shows no chip. Beside each, its xDAI and xBZZ to three decimals (the exact amount on hover), the amount
   to send, and what it will hold after.
 - Typing an amount ticks the node, and clearing both unticks it. Amounts take digits and one dot.
   Clear all empties every amount. A node two stages share is listed under both and sent to once.

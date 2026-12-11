@@ -289,7 +289,7 @@ describe('the nodes', () => {
     expect(uploader.getByText('Main stage · uploader')).toBeInTheDocument();
     expect(uploader.getByText('0.200 xDAI')).toBeInTheDocument();
     expect(uploader.getByText('5.000 xBZZ')).toBeInTheDocument();
-    expect(uploader.getByText('Confirmed')).toBeInTheDocument();
+    expect(uploader.queryByText('Confirmed')).not.toBeInTheDocument();
 
     const moved = within(main.getByText('moved-node').closest('tr') as HTMLElement);
     expect(moved.getByText('Address changed').closest('[title]')).toHaveAttribute(
