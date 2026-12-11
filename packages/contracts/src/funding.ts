@@ -181,7 +181,7 @@ export const FUNDING_ADDED_BATCHES_PATH = `${ADMIN_FUNDING_PATH}/added-batches`;
 
 /**
  * `DELETE`: take one batch off the list of added batches, with {@link fundingAddedRemovalSchema} as its body. `PATCH`:
- * set or clear its comment, with {@link fundingAddedCommentSchema} as its body.
+ * change its label, set or clear its comment, or both, with {@link fundingAddedEditSchema} as its body.
  */
 export function fundingAddedBatchPath(batchId: string): string {
   if (!FUNDING_BATCH_ID_PATTERN.test(batchId)) throw new Error('An added batch is a batch id, 0x and 64 hex digits.');
@@ -197,7 +197,7 @@ export const FUNDING_ADDED_CHEQUEBOOKS_PATH = `${ADMIN_FUNDING_PATH}/added-chequ
 
 /**
  * `DELETE`: take one chequebook off the list of added chequebooks, with {@link fundingAddedRemovalSchema} as its body.
- * `PATCH`: set or clear its comment, with {@link fundingAddedCommentSchema} as its body.
+ * `PATCH`: change its label, set or clear its comment, or both, with {@link fundingAddedEditSchema} as its body.
  */
 export function fundingAddedChequebookPath(address: string): string {
   if (!ADDRESS_PATTERN.test(address)) throw new Error('An added chequebook is an address, 0x and 40 hex digits.');
@@ -605,15 +605,22 @@ export const fundingAddedRemovalSchema = z.object({ requestedBy });
 export type FundingAddedRemoval = z.infer<typeof fundingAddedRemovalSchema>;
 
 /**
- * `PATCH` {@link fundingAddedBatchPath} or {@link fundingAddedChequebookPath}: set the comment of an added batch or
- * chequebook, or clear it with null or an empty string. Nothing changes on the chain, and the manager logs who asked.
- * It answers 200 with the item as the inventory lists it. One that is not on the list is refused with `added_refused`.
+ * `PATCH` {@link fundingAddedBatchPath} or {@link fundingAddedChequebookPath}: change the label of an added batch or
+ * chequebook, set its comment or clear it with null or an empty string, or both at once. `label` follows the rule of an
+ * addition, and at least one of the two is there. Nothing changes on the chain, and the manager logs who asked. It
+ * answers 200 with {@link fundingAddedBatchEditAnswerSchema} or {@link fundingAddedChequebookEditAnswerSchema}. One that
+ * is not on the list is refused with `added_refused`.
  */
-export const fundingAddedCommentSchema = z.object({
-  comment: addedCommentText.nullable().transform(noCommentAsNull),
-  requestedBy,
-});
-export type FundingAddedComment = z.infer<typeof fundingAddedCommentSchema>;
+export const fundingAddedEditSchema = z
+  .object({
+    label: addedLabel.optional(),
+    comment: addedCommentText.nullable().transform(noCommentAsNull).optional(),
+    requestedBy,
+  })
+  .refine((edit) => edit.label !== undefined || edit.comment !== undefined, {
+    message: 'takes a label, a comment or both',
+  });
+export type FundingAddedEdit = z.infer<typeof fundingAddedEditSchema>;
 
 /**
  * An added batch as the inventory lists it, read from the postage contract: its `label` and its `comment`, null when it
@@ -653,6 +660,20 @@ export const fundingAddedChequebookSchema = z.object({
   addedAt: isoMoment,
 });
 export type FundingAddedChequebook = z.infer<typeof fundingAddedChequebookSchema>;
+
+/** The label an item had before a change of {@link fundingAddedEditSchema}, the label it has now when it kept it. */
+const previousLabel = z.string().min(1).max(FUNDING_ADDED_LABEL_MAX_LENGTH);
+
+/**
+ * What the manager answers a change of an added batch with, 200: the batch as the inventory lists it, after the
+ * change, and `previousLabel`, its label before it.
+ */
+export const fundingAddedBatchEditAnswerSchema = fundingAddedBatchSchema.extend({ previousLabel });
+export type FundingAddedBatchEditAnswer = z.infer<typeof fundingAddedBatchEditAnswerSchema>;
+
+/** As {@link fundingAddedBatchEditAnswerSchema}, for an added chequebook. */
+export const fundingAddedChequebookEditAnswerSchema = fundingAddedChequebookSchema.extend({ previousLabel });
+export type FundingAddedChequebookEditAnswer = z.infer<typeof fundingAddedChequebookEditAnswerSchema>;
 
 /**
  * What the manager recommends for a batch bought in place of a node's own, which the buy dialog opens with: the depth
