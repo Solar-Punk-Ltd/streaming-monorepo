@@ -86,9 +86,9 @@ password, because each node pays from its own wallet and nothing more leaves the
   comment under the label when it has one, the batch id, depth and time left, and "Brand wallet" as
   its wallet; it shows no fill. An added batch takes top-ups only, no dilution and no Buy new, and
   an expired one is not topped up. It can be marked for auto top-up. **Add batch**, under the
-  group, asks for the batch id, a label, an optional comment and the password. The pencil on its
-  row sets, changes or clears the comment without the password. The trash button beside it asks
-  for the password and takes the batch off the list.
+  group, asks for the batch id, a label and an optional comment, without the password. The pencil
+  on its row sets, changes or clears the comment without the password. The trash button beside it
+  asks for the password and takes the batch off the list.
 
 ### Chequebooks tab
 
@@ -117,7 +117,7 @@ confirm step without the password.
   its address, its comment under them when it has one, and its total, read from the chain; its
   available balance is not known, so its deposit is worked out against its total. It takes deposits
   only, paid by the brand wallet by contract, and its Wallet column says "Brand wallet". **Add
-  chequebook**, under the group, asks for the address, a label, an optional comment and the
+  chequebook**, under the group, asks for the address, a label and an optional comment, without the
   password. The pencil on its card sets, changes or clears the comment without the password. The
   trash button beside it asks for the password and takes the chequebook off the list.
 - The manager carries each move out through its own chequebook path and journal, so a move from the
@@ -376,13 +376,13 @@ The Stamps and Chequebooks tabs take batches and chequebooks that no node of the
 the brand wallet can keep them funded. The manager keeps the list in its own database and reads
 each item from the chain at each inventory reading.
 
-- **Adding a batch** takes its id, a label, an optional comment and the password. The manager
-  checks that the postage contract holds it, that it has not expired, that it is none of the
-  manager's own and that it is not on the list already.
-- **Adding a chequebook** takes its address, a label, an optional comment and the password. The
-  manager checks that
-  Swarm's chequebook factory deployed it, that it is not the chequebook of a node it lists, gateways
-  included, and that it is not on the list already. The factory is Bee's own for Gnosis Chain.
+- **Adding a batch** takes its id, a label and an optional comment, and asks for no password. The
+  manager checks that the postage contract holds it, that it has not expired, that it is none of
+  the manager's own and that it is not on the list already.
+- **Adding a chequebook** takes its address, a label and an optional comment, and asks for no
+  password. The manager checks that Swarm's chequebook factory deployed it, that it is not the
+  chequebook of a node it lists, gateways included, and that it is not on the list already. The
+  factory is Bee's own for Gnosis Chain.
 - **The comment** is up to 120 characters, kept by the manager beside the label. It shows only in
   the item's row, under the label: History lines and alerts name the item by its label. The pencil
   beside the trash button sets, changes or clears it. A comment asks for no password, since it
