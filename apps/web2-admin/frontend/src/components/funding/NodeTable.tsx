@@ -17,12 +17,10 @@ import {
 } from '@mui/material';
 import type { AdminFundingNode, FundingTransferKind } from '@streaming-monorepo/web2-admin-common';
 
-import { shortHex } from '../../format';
-import { CopyButton } from '../CopyButton';
 import { acceptsAmountTyping, formatShort, formatUnits, readAmount } from './amounts';
 import { NO_DRAFT, nodeCaption, nodeName, TOKENS, type Drafts, type NodeDraft, type NodeGroup } from './balance';
 import { CHECKBOX_WIDTH } from './Ticks';
-import { monoFont } from '../../theme/createAdminTheme';
+import { HexValue } from '../HexValue';
 
 const KINDS: readonly FundingTransferKind[] = ['xdai', 'xbzz'];
 
@@ -78,10 +76,7 @@ export function NodeCard({ node, group }: { node: AdminFundingNode; group: NodeG
       <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
         {node.walletAddress ? (
           <>
-            <Typography variant="caption" sx={{ fontFamily: monoFont }}>
-              {shortHex(node.walletAddress)}
-            </Typography>
-            <CopyButton value={node.walletAddress} label="Wallet address" />
+            <HexValue value={node.walletAddress} label="Wallet address" variant="caption" />
           </>
         ) : (
           <Typography variant="caption" sx={{ color: 'text.secondary' }}>
