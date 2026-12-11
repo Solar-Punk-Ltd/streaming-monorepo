@@ -217,6 +217,12 @@ describe('the Stamps tab: added batches', () => {
     const table = within(screen.getByRole('table', { name: 'Added batches' }));
     expect(table.getByText('Partner batch')).toBeInTheDocument();
     expect(table.queryByText(/pays for it by contract/)).not.toBeInTheDocument();
+    // With no comment, the pencil and the trash end the label's line, as a node's chip ends its address line.
+    const lastLine = table
+      .getByRole('button', { name: 'Edit the added batch Partner batch' })
+      .closest('div')?.parentElement;
+    expect(lastLine).toContainElement(table.getByText('Partner batch'));
+    expect(lastLine).toContainElement(table.getByRole('button', { name: 'Remove the added batch Partner batch' }));
     expect(table.getByRole('checkbox', { name: 'Top up the added batch Partner batch' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add batch' }));
@@ -252,7 +258,17 @@ describe('the Stamps tab: added batches', () => {
     await openTab('Stamps');
 
     const table = within(screen.getByRole('table', { name: 'Added batches' }));
-    expect(table.getByText('Gateway batch')).toBeInTheDocument();
+    // The card of a node's: the label, then the comment as its grey caption, whole on hover, which the pencil and the
+    // trash end. The batch id stays on the batch line above.
+    const comment = table.getByText('Gateway batch');
+    expect(comment).toHaveAttribute('title', 'Gateway batch');
+    expect(table.getByText('Partner batch').compareDocumentPosition(comment)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const lastLine = table
+      .getByRole('button', { name: 'Edit the added batch Partner batch' })
+      .closest('div')?.parentElement;
+    expect(lastLine).toContainElement(comment);
+    expect(lastLine).not.toContainElement(table.getByText('Partner batch'));
+    expect(table.getByText(shortHex(ADDED_BATCH_ID))).toHaveAttribute('title', ADDED_BATCH_ID);
     // The pencil stands beside the trash button of each added batch, and of nothing else.
     expect(screen.getAllByRole('button', { name: /^Edit the added / })).toHaveLength(1);
 
@@ -396,6 +412,19 @@ describe('the Chequebooks tab: added chequebooks', () => {
     const table = within(screen.getByRole('table', { name: 'Chequebooks of Added chequebooks' }));
     const row = within(table.getByText('Partner chequebook').closest('tr') as HTMLElement);
     expect(row.getByText('Viewer node')).toBeInTheDocument();
+    // A node's card: the label, the comment as its caption, then the address with its copy button, and the pencil and
+    // the trash where a node's chip sits.
+    const address = row.getByText(shortHex(ADDED_CHEQUEBOOK_ADDRESS));
+    expect(row.getByText('Viewer node').compareDocumentPosition(address)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const addressLine = row
+      .getByRole('button', { name: 'Edit the added chequebook Partner chequebook' })
+      .closest('div')?.parentElement;
+    expect(addressLine).toContainElement(address);
+    expect(addressLine).toContainElement(row.getByRole('button', { name: 'copy chequebook address' }));
+    expect(addressLine).toContainElement(
+      row.getByRole('button', { name: 'Remove the added chequebook Partner chequebook' }),
+    );
+    expect(addressLine).not.toContainElement(row.getByText('Viewer node'));
     expect(row.queryByText(CONTRACT_PAYER_TEXT)).not.toBeInTheDocument();
     expect(row.getByText('Brand wallet')).toBeInTheDocument();
     // A gateway's chequebook keeps the sentence, and has no pencil.

@@ -1,9 +1,6 @@
 import type { ReactNode } from 'react';
-import DeleteIcon from '@mui/icons-material/Delete';
-import EditIcon from '@mui/icons-material/Edit';
 import {
   Checkbox,
-  IconButton,
   Paper,
   Stack,
   Table,
@@ -12,7 +9,6 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import {
@@ -39,9 +35,10 @@ import {
   type ChequebookGroup,
   type ChequebookLedger,
 } from './chequebooks';
+import { AddedActions } from './AddedItems';
+import { ItemCard } from './ItemCard';
 import { BalanceLine, NodeCard } from './NodeTable';
 import { CHECKBOX_WIDTH, GroupTitle } from './Ticks';
-import { HexValue } from '../HexValue';
 
 /** A column after the node: its header, and its fixed width, wide enough for the header on one line. */
 interface Column {
@@ -168,8 +165,8 @@ function WalletAfter({ ledger }: { ledger: ChequebookLedger | undefined }) {
 }
 
 /**
- * Under an added chequebook, in place of a node's card: its label, its address, its comment when it has one, and its
- * pencil and trash buttons.
+ * An added chequebook, in place of a node's card and built on the same {@link ItemCard}: its label, its comment as the
+ * caption, and its address with a copy button, then the pencil and the trash button where a node's chip sits.
  */
 function AddedCard({
   node,
@@ -183,50 +180,19 @@ function AddedCard({
   onEdit: ((node: AdminFundingNode) => void) | null;
 }) {
   return (
-    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-      <Stack spacing={0.25} sx={{ minWidth: 0 }}>
-        <Typography variant="body2" noWrap>
-          {node.label}
-        </Typography>
-        {node.chequebook?.address ? (
-          <HexValue
-            value={node.chequebook.address}
-            label="Chequebook address"
-            variant="caption"
-            color="text.secondary"
-          />
-        ) : null}
-        {comment ? (
-          <Typography variant="caption" sx={{ color: 'text.secondary', overflowWrap: 'anywhere' }}>
-            {comment}
-          </Typography>
-        ) : null}
-      </Stack>
-      <Stack direction="row" sx={{ flexShrink: 0 }}>
-        {onEdit ? (
-          <Tooltip title="Edit">
-            <IconButton
-              size="small"
-              aria-label={`Edit the added chequebook ${node.label}`}
-              onClick={() => onEdit(node)}
-            >
-              <EditIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : null}
-        {onRemove ? (
-          <Tooltip title="Remove from the list">
-            <IconButton
-              size="small"
-              aria-label={`Remove the added chequebook ${node.label}`}
-              onClick={() => onRemove(node)}
-            >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : null}
-      </Stack>
-    </Stack>
+    <ItemCard
+      name={node.label}
+      caption={comment}
+      hex={node.chequebook?.address ? { value: node.chequebook.address, label: 'Chequebook address' } : null}
+      slot={
+        <AddedActions
+          kind="chequebook"
+          label={node.label}
+          onEdit={onEdit ? () => onEdit(node) : null}
+          onRemove={onRemove ? () => onRemove(node) : null}
+        />
+      }
+    />
   );
 }
 

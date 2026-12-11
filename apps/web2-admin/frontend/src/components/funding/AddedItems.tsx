@@ -1,6 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import AddIcon from '@mui/icons-material/Add';
-import { Alert, Button, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material';
+import DeleteIcon from '@mui/icons-material/Delete';
+import EditIcon from '@mui/icons-material/Edit';
+import {
+  Alert,
+  Button,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  Stack,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 import {
   FUNDING_ADDED_COMMENT_MAX_LENGTH,
   FUNDING_ADDED_LABEL_MAX_LENGTH,
@@ -165,6 +178,42 @@ function AddAddedDialog({ kind, onClose, onAdded }: { kind: AddedKind; onClose: 
         </DialogActions>
       </form>
     </ModalDialog>
+  );
+}
+
+/**
+ * The pencil and the trash button of an added item's row, in the slot of its {@link ItemCard}: Edit opens the dialog
+ * that renames it or changes its comment, and the trash button asks for its removal. Either left out, null, is not
+ * shown.
+ */
+export function AddedActions({
+  kind,
+  label,
+  onEdit,
+  onRemove,
+}: {
+  kind: AddedKind;
+  label: string;
+  onEdit: (() => void) | null;
+  onRemove: (() => void) | null;
+}) {
+  return (
+    <>
+      {onEdit ? (
+        <Tooltip title="Edit">
+          <IconButton size="small" aria-label={`Edit the added ${kind} ${label}`} onClick={onEdit} sx={{ p: 0.25 }}>
+            <EditIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      ) : null}
+      {onRemove ? (
+        <Tooltip title="Remove from the list">
+          <IconButton size="small" aria-label={`Remove the added ${kind} ${label}`} onClick={onRemove} sx={{ p: 0.25 }}>
+            <DeleteIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      ) : null}
+    </>
   );
 }
 

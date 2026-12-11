@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import DeleteIcon from '@mui/icons-material/Delete';
-import EditIcon from '@mui/icons-material/Edit';
 import {
   Button,
   Checkbox,
@@ -38,6 +37,8 @@ import { formatShort, formatUnits } from './amounts';
 import { AutoTopUpLine, type AutoControls } from './AutoTopUpMarks';
 import { BatchPurchaseLines } from './BatchPurchaseLines';
 import { NO_BATCH_SET, PURCHASE_TO_CHECK, PURCHASE_UNDER_WAY, purchaseOpen, type BuyOffer } from './batchPurchases';
+import { AddedActions } from './AddedItems';
+import { ItemCard } from './ItemCard';
 import { NodeCard } from './NodeTable';
 import {
   tickableBatches,
@@ -367,8 +368,9 @@ function RemoveAction({ name, onRemove }: { name: string; onRemove: () => void }
 }
 
 /**
- * Under an added batch's id, in place of a node's card: its label, its comment when it has one, and the pencil that
- * changes the label or the comment and the trash button that takes it off the list, behind the password.
+ * Under an added batch's id, in place of a node's card and built on the same {@link ItemCard}: its label and its
+ * comment as the caption, with the pencil that changes the label or the comment and the trash button that takes it off
+ * the list, behind the password, at the end of its last line. Its id is on the batch line above, as a node's batch's.
  */
 function AddedLines({
   added,
@@ -380,38 +382,18 @@ function AddedLines({
   onEdit: ((added: FundingAddedBatch) => void) | null;
 }) {
   return (
-    <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
-      <Stack spacing={0.25} sx={{ minWidth: 0 }}>
-        <Typography variant="body2" noWrap>
-          {added.label}
-        </Typography>
-        {added.comment ? (
-          <Typography variant="caption" sx={{ color: 'text.secondary', overflowWrap: 'anywhere' }}>
-            {added.comment}
-          </Typography>
-        ) : null}
-      </Stack>
-      <Stack direction="row" sx={{ flexShrink: 0 }}>
-        {onEdit ? (
-          <Tooltip title="Edit">
-            <IconButton size="small" aria-label={`Edit the added batch ${added.label}`} onClick={() => onEdit(added)}>
-              <EditIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : null}
-        {onRemove ? (
-          <Tooltip title="Remove from the list">
-            <IconButton
-              size="small"
-              aria-label={`Remove the added batch ${added.label}`}
-              onClick={() => onRemove(added)}
-            >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : null}
-      </Stack>
-    </Stack>
+    <ItemCard
+      name={added.label}
+      caption={added.comment}
+      slot={
+        <AddedActions
+          kind="batch"
+          label={added.label}
+          onEdit={onEdit ? () => onEdit(added) : null}
+          onRemove={onRemove ? () => onRemove(added) : null}
+        />
+      }
+    />
   );
 }
 
