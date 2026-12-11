@@ -1,7 +1,7 @@
 /**
  * The batches and chequebooks added by hand, which the brand wallet tops up or deposits into by contract: their groups
- * on the Stamps and Chequebooks tabs, what can be ticked and what it costs whom, adding and removing one behind the
- * password, and its comment, which asks for none.
+ * on the Stamps and Chequebooks tabs, what can be ticked and what it costs whom, adding one, which asks for no
+ * password, removing one behind the password, and its comment, which asks for none.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -208,7 +208,7 @@ const typePassword = (dialog: ReturnType<typeof within>) =>
   fireEvent.change(dialog.getByLabelText('Your password'), { target: { value: 'secret' } });
 
 describe('the Stamps tab: added batches', () => {
-  it('lists an added batch with its label and no line under it while it has no comment, and adds one behind the password', async () => {
+  it('lists an added batch with its label and no line under it while it has no comment, and adds one without the password', async () => {
     const sent: { method: string; path: string; body: unknown }[] = [];
     serve(stampView, sent);
     await openTab('Stamps');
@@ -220,10 +220,16 @@ describe('the Stamps tab: added batches', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Add batch' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Add a batch' }));
+    expect(dialog.queryByLabelText('Your password')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Add a batch' }).querySelector('input[type="password"]')).toBeNull();
+    expect(dialog.getByLabelText('Batch id')).toHaveFocus();
+    fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
+    expect(await dialog.findByText('Type the batch id and a label.')).toBeInTheDocument();
+    expect(sent).toHaveLength(0);
+
     fireEvent.change(dialog.getByLabelText('Batch id'), { target: { value: `0x${'be'.repeat(32)}` } });
     fireEvent.change(dialog.getByLabelText('Label'), { target: { value: ' Event batch ' } });
     fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: '  Paid by the events team ' } });
-    typePassword(dialog);
     fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
 
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -231,7 +237,6 @@ describe('the Stamps tab: added batches', () => {
       method: 'POST',
       path: FUNDING_ADDED_BATCHES_ADMIN_PATH,
       body: {
-        password: 'secret',
         batchId: `0x${'be'.repeat(32)}`,
         label: 'Event batch',
         comment: 'Paid by the events team',
@@ -299,7 +304,7 @@ describe('the Stamps tab: added batches', () => {
 });
 
 describe('the Chequebooks tab: added chequebooks', () => {
-  it('lists an added chequebook with its total and who pays, and adds one behind the password', async () => {
+  it('lists an added chequebook with its total and who pays, and adds one without the password', async () => {
     const sent: { method: string; path: string; body: unknown }[] = [];
     serve(chequebookView, sent);
     await openTab('Chequebooks');
@@ -317,11 +322,12 @@ describe('the Chequebooks tab: added chequebooks', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Add chequebook' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Add a chequebook' }));
+    expect(dialog.queryByLabelText('Your password')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Add a chequebook' }).querySelector('input[type="password"]')).toBeNull();
     fireEvent.change(dialog.getByLabelText('Chequebook address'), {
       target: { value: '0x2222222222222222222222222222222222222222' },
     });
     fireEvent.change(dialog.getByLabelText('Label'), { target: { value: 'Event chequebook' } });
-    typePassword(dialog);
     fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
 
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -329,7 +335,6 @@ describe('the Chequebooks tab: added chequebooks', () => {
       method: 'POST',
       path: FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH,
       body: {
-        password: 'secret',
         address: '0x2222222222222222222222222222222222222222',
         label: 'Event chequebook',
         comment: null,

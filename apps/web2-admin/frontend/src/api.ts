@@ -524,25 +524,17 @@ async function sendWithPassword<T>(
 }
 
 /** Adds a batch the brand wallet tops up by contract; the manager checks it on the chain first. */
-export function addFundingBatch(
-  password: string,
-  batchId: string,
-  label: string,
-  comment: string | null,
-): Promise<unknown> {
-  const body: FundingAddedBatchRequest = { password, batchId, label, comment };
-  return sendWithPassword(FUNDING_ADDED_BATCHES_ADMIN_PATH, body, 'The batch could not be added.');
+export function addFundingBatch(batchId: string, label: string, comment: string | null): Promise<unknown> {
+  const body: FundingAddedBatchRequest = { batchId, label, comment };
+  return sendJson('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, body, { fallback: 'The batch could not be added.' });
 }
 
 /** Adds a chequebook the brand wallet deposits into by contract; the manager checks it on the chain first. */
-export function addFundingChequebook(
-  password: string,
-  address: string,
-  label: string,
-  comment: string | null,
-): Promise<unknown> {
-  const body: FundingAddedChequebookRequest = { password, address, label, comment };
-  return sendWithPassword(FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, body, 'The chequebook could not be added.');
+export function addFundingChequebook(address: string, label: string, comment: string | null): Promise<unknown> {
+  const body: FundingAddedChequebookRequest = { address, label, comment };
+  return sendJson('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, body, {
+    fallback: 'The chequebook could not be added.',
+  });
 }
 
 /** Sets the comment of an added batch or chequebook, or clears it with null. It asks for no password. */

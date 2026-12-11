@@ -496,7 +496,7 @@ export class FundingService {
   }
 
   /**
-   * `POST /api/funding/added-batches` or `/added-chequebooks`, once the operator's password passed: adds a batch or a
+   * `POST /api/funding/added-batches` or `/added-chequebooks`, which asks for no password: adds a batch or a
    * chequebook the brand wallet pays for by contract to the manager's list, which checks it on the chain first. A
    * refusal of the manager's is answered as `FundingRefusedError` with its sentence, and the manager out of reach as
    * `FundingManagerUnavailableError`. Audited as `funding.added.add`.
