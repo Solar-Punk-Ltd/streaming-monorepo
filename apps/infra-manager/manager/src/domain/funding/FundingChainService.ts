@@ -44,10 +44,11 @@ export const FUNDING_GAS_BZZ_APPROVE = 65_000n;
 
 /**
  * The gas limit the manager suggests for the postage contract's `topUp`: its `transferFrom` and the batch taken out of
- * the contract's ordered tree and put back, with room above. A top-up cannot be estimated before the approval that
- * lets it take the xBZZ is mined, so the admin signs both at once with these limits.
+ * the contract's ordered tree and put back, with room above. The tree work depends on where the batch's balance sits
+ * in the tree, and a top-up on Gnosis Chain can take over 600,000 gas. A top-up cannot be estimated before the
+ * approval that lets it take the xBZZ is mined, so the admin signs both at once with these limits.
  */
-export const FUNDING_GAS_POSTAGE_TOPUP = 300_000n;
+export const FUNDING_GAS_POSTAGE_TOPUP = 1_000_000n;
 
 /** The gas limit the manager suggests for each kind it relays. */
 const SUGGESTED_GAS: Readonly<Record<FundingRelayKind, bigint>> = {
