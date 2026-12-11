@@ -509,17 +509,8 @@ describe('the added batches and chequebooks', () => {
   const ADDED = `0x${'E4'.repeat(32)}`;
   const CHEQUEBOOK = '0x2222222222222222222222222222222222222222';
 
-  it('adds a batch behind the password, audited with the user, and never asks the manager on a wrong one', async () => {
-    const wrong = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
-      password: 'not-the-password',
-      batchId: ADDED,
-      label: 'Partner',
-    });
-    assert.equal(wrong.status, 401);
-    assert.deepEqual(app.manager.addedCalls, []);
-
+  it('adds a batch without the password, audited with the user', async () => {
     const res = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
-      password: PASSWORD,
       batchId: ADDED,
       label: '  Partner  ',
     });
@@ -531,10 +522,36 @@ describe('the added batches and chequebooks', () => {
     );
   });
 
+  it('adds a batch and a chequebook sent with a stray password, which is dropped and passed on to nothing', async () => {
+    const batch = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      password: 'not-the-password',
+      batchId: ADDED,
+      label: 'Partner',
+    });
+    assert.equal(batch.status, 201);
+    const cheque = await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
+      password: 'not-the-password',
+      address: CHEQUEBOOK,
+      label: 'Viewer',
+    });
+    assert.equal(cheque.status, 201);
+    assert.deepEqual(app.manager.addedCalls, [
+      `add batch ${ADDED.toLowerCase()} Partner by ${USERNAME}`,
+      `add chequebook ${CHEQUEBOOK} Viewer by ${USERNAME}`,
+    ]);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.add').map((entry) => entry.details),
+      [
+        { kind: 'batch', id: ADDED.toLowerCase(), label: 'Partner' },
+        { kind: 'chequebook', id: CHEQUEBOOK, label: 'Viewer' },
+      ],
+    );
+    assert.doesNotMatch(JSON.stringify(app.audit.withAction('funding.added.add')), /not-the-password/);
+  });
+
   it('answers a batch the manager refuses with 409 and its sentence, auditing nothing', async () => {
     app.manager.addedError = managerFailure('added_refused', 422, 'The batch has expired, so it was not added.');
     const res = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
-      password: PASSWORD,
       batchId: ADDED,
       label: 'Partner',
     });
@@ -543,11 +560,10 @@ describe('the added batches and chequebooks', () => {
     assert.deepEqual(app.audit.withAction('funding.added.add'), []);
   });
 
-  it('adds and removes a chequebook behind the password, the removal audited with its label', async () => {
+  it('adds a chequebook without the password and removes it behind the password, audited with its label', async () => {
     assert.equal(
       (
         await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
-          password: PASSWORD,
           address: CHEQUEBOOK,
           label: 'Partner chequebook',
         })
@@ -579,14 +595,13 @@ describe('the added batches and chequebooks', () => {
 
   it('passes the comment of an addition on trimmed, none for an empty one, and refuses one too long', async () => {
     const add = (label: string, comment: unknown) =>
-      fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, { password: PASSWORD, batchId: ADDED, label, comment });
+      fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, { batchId: ADDED, label, comment });
     assert.equal((await add('Partner', '  Gateway batch  ')).status, 201);
     assert.equal((await add('Other', '   ')).status, 201);
     assert.equal((await add('Third', null)).status, 201);
     assert.equal((await add('Long', 'x'.repeat(121))).status, 400);
     assert.equal((await add('Number', 7)).status, 400);
     const cheque = await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
-      password: PASSWORD,
       address: CHEQUEBOOK,
       label: 'Viewer',
       comment: 'Second viewer',
@@ -652,13 +667,11 @@ describe('the added batches and chequebooks', () => {
 
   it('refuses a batch id or an address of the wrong shape with 400', async () => {
     const bad = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
-      password: PASSWORD,
       batchId: '0x12',
       label: 'Partner',
     });
     assert.equal(bad.status, 400);
     const empty = await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
-      password: PASSWORD,
       address: CHEQUEBOOK,
       label: '   ',
     });

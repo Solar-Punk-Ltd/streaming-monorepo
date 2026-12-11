@@ -320,9 +320,11 @@ const addedComment = string()
     (value) => value === undefined || value === null || value.trim().length <= FUNDING_ADDED_COMMENT_MAX_LENGTH,
   );
 
-/** `POST /api/funding/added-batches`: `FundingAddedBatchRequest`. */
+/**
+ * `POST /api/funding/added-batches`: `FundingAddedBatchRequest`. It takes no password; a stray `password` is dropped
+ * with any other unknown key, so a page loaded before adding stopped asking for one still adds.
+ */
 export const fundingAddedBatchSchema = object({
-  password,
   batchId: string()
     .strict()
     .required('batchId is required')
@@ -331,9 +333,8 @@ export const fundingAddedBatchSchema = object({
   comment: addedComment.optional(),
 }).noUnknown(true);
 
-/** `POST /api/funding/added-chequebooks`: `FundingAddedChequebookRequest`. */
+/** `POST /api/funding/added-chequebooks`: `FundingAddedChequebookRequest`. No password, as for a batch. */
 export const fundingAddedChequebookSchema = object({
-  password,
   address: string()
     .strict()
     .required('address is required')

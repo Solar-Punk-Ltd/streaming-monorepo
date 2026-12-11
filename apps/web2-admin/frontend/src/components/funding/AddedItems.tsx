@@ -14,7 +14,7 @@ import { PasswordDialog } from './PasswordDialog';
 
 /**
  * Adding a batch or a chequebook by hand, which the brand wallet then tops up or deposits into by contract, taking one
- * off the list, and its comment. Adding and removing ask for the acting user's password; a comment asks for none. The
+ * off the list, and its comment. Removing asks for the acting user's password; adding and a comment ask for none. The
  * manager checks an added item on the chain before it lists it, and a removal or a comment changes nothing on the
  * chain. `docs/architecture/funding.md`, "Added batches and chequebooks".
  */
@@ -97,67 +97,74 @@ function AddAddedDialog({ kind, onClose, onAdded }: { kind: AddedKind; onClose: 
   const labelProblem = addedLabelProblem(label);
   const commentProblem = addedCommentProblem(comment);
 
-  const confirm = async (password: string): Promise<'wrong-password' | void> => {
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
     if (id.trim() === '' || label.trim() === '' || idProblem || labelProblem) {
       setError(kind === 'batch' ? 'Type the batch id and a label.' : 'Type the address and a label.');
-      return undefined;
+      return;
     }
     if (commentProblem) {
       setError(commentProblem);
-      return undefined;
+      return;
     }
     setBusy(true);
     setError(null);
     try {
-      if (kind === 'batch') await api.addFundingBatch(password, id.trim(), label.trim(), commentOf(comment));
-      else await api.addFundingChequebook(password, id.trim(), label.trim(), commentOf(comment));
+      if (kind === 'batch') await api.addFundingBatch(id.trim(), label.trim(), commentOf(comment));
+      else await api.addFundingChequebook(id.trim(), label.trim(), commentOf(comment));
       onAdded();
-    } catch (e: unknown) {
-      setError(errorMessage(e, `The ${kind} could not be added.`));
+    } catch (err: unknown) {
+      setError(errorMessage(err, `The ${kind} could not be added.`));
       setBusy(false);
-      if (e instanceof ApiError && e.code === 'invalid_credentials') return 'wrong-password';
     }
-    return undefined;
   };
 
   return (
-    <PasswordDialog
-      title={kind === 'batch' ? 'Add a batch' : 'Add a chequebook'}
-      confirmText="Add"
-      busy={busy}
-      error={error}
-      onConfirm={confirm}
-      onCancel={onClose}
-    >
-      <Typography variant="body2">{ADDED_INTRO[kind]}</Typography>
-      <TextField
-        label={kind === 'batch' ? 'Batch id' : 'Chequebook address'}
-        value={id}
-        onChange={(e) => setId(e.target.value)}
-        disabled={busy}
-        error={idProblem !== null}
-        helperText={idProblem ?? ' '}
-        fullWidth
-      />
-      <TextField
-        label="Label"
-        value={label}
-        onChange={(e) => setLabel(e.target.value)}
-        disabled={busy}
-        error={labelProblem !== null}
-        helperText={labelProblem ?? ' '}
-        fullWidth
-      />
-      <TextField
-        label="Comment"
-        value={comment}
-        onChange={(e) => setComment(e.target.value)}
-        disabled={busy}
-        error={commentProblem !== null}
-        helperText={commentProblem ?? COMMENT_HELP}
-        fullWidth
-      />
-    </PasswordDialog>
+    <ModalDialog open onClose={onClose} closeDisabled={busy} maxWidth="sm" fullWidth>
+      <form onSubmit={(e) => void submit(e)} noValidate>
+        <DialogTitle>{kind === 'batch' ? 'Add a batch' : 'Add a chequebook'}</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2}>
+            <Typography variant="body2">{ADDED_INTRO[kind]}</Typography>
+            <TextField
+              label={kind === 'batch' ? 'Batch id' : 'Chequebook address'}
+              value={id}
+              onChange={(e) => setId(e.target.value)}
+              disabled={busy}
+              error={idProblem !== null}
+              helperText={idProblem ?? ' '}
+              autoFocus
+              fullWidth
+            />
+            <TextField
+              label="Label"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              disabled={busy}
+              error={labelProblem !== null}
+              helperText={labelProblem ?? ' '}
+              fullWidth
+            />
+            <TextField
+              label="Comment"
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              disabled={busy}
+              error={commentProblem !== null}
+              helperText={commentProblem ?? COMMENT_HELP}
+              fullWidth
+            />
+            {error ? <Alert severity="error">{error}</Alert> : null}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button type="submit" variant="contained" disabled={busy}>
+            Add
+          </Button>
+        </DialogActions>
+      </form>
+    </ModalDialog>
   );
 }
 
