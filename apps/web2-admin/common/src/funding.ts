@@ -73,10 +73,10 @@ export function fundingStampBulkPath(bulkId: string): string {
 export const FUNDING_CHEQUEBOOK_OPERATIONS_ADMIN_PATH = `${FUNDING_PATH}/chequebook-operations`;
 
 /**
- * `POST` {@link FundingAddedBatchRequest}: add a batch the brand wallet tops up by contract, behind the acting user's
- * password; 201 `FundingAddedBatch`. `DELETE` {@link fundingAddedBatchAdminPath} with {@link FundingAddedRemovalRequest}
- * takes one off the list, changing nothing on the chain. `PATCH` it with {@link FundingAddedCommentRequest} sets or
- * clears its comment, without the password; 200 `FundingAddedBatch`.
+ * `POST` {@link FundingAddedBatchRequest}: add a batch the brand wallet tops up by contract, without the password; 201
+ * `FundingAddedBatch`. `DELETE` {@link fundingAddedBatchAdminPath} with {@link FundingAddedRemovalRequest} takes one off
+ * the list behind the acting user's password, changing nothing on the chain. `PATCH` it with
+ * {@link FundingAddedCommentRequest} sets or clears its comment, without the password; 200 `FundingAddedBatch`.
  */
 export const FUNDING_ADDED_BATCHES_ADMIN_PATH = `${FUNDING_PATH}/added-batches`;
 
@@ -86,9 +86,9 @@ export function fundingAddedBatchAdminPath(batchId: string): string {
 }
 
 /**
- * `POST` {@link FundingAddedChequebookRequest}: add a chequebook the brand wallet deposits into by contract, behind the
- * acting user's password; 201 `FundingAddedChequebook`. `DELETE` {@link fundingAddedChequebookAdminPath} takes one off,
- * and `PATCH` sets or clears its comment, as for a batch.
+ * `POST` {@link FundingAddedChequebookRequest}: add a chequebook the brand wallet deposits into by contract, without the
+ * password; 201 `FundingAddedChequebook`. `DELETE` {@link fundingAddedChequebookAdminPath} takes one off, behind the
+ * acting user's password, and `PATCH` sets or clears its comment, as for a batch.
  */
 export const FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH = `${FUNDING_PATH}/added-chequebooks`;
 
@@ -104,7 +104,6 @@ export interface FundingAddedBatchRequest {
   label: string;
   /** Optional, at most `FUNDING_ADDED_COMMENT_MAX_LENGTH` characters once trimmed. Absent, null or empty is none. */
   comment?: string | null;
-  password: string;
 }
 
 /** `POST` {@link FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH}. */
@@ -114,7 +113,6 @@ export interface FundingAddedChequebookRequest {
   label: string;
   /** As for a batch. */
   comment?: string | null;
-  password: string;
 }
 
 /** `DELETE` an added batch or chequebook. */

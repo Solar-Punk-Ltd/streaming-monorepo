@@ -83,8 +83,9 @@ export interface FundingRoutesDeps {
  * - `POST /transfers` takes `FundingTransfersRequest` and answers `FundingTransfersAnswer` with 202.
  * - `POST /added-batches` takes `FundingAddedBatchRequest` and answers the `FundingAddedBatch` with 201;
  *   `DELETE /added-batches/:batchId` takes `FundingAddedRemovalRequest` and answers 204. `POST /added-chequebooks` and
- *   `DELETE /added-chequebooks/:address` likewise, for a chequebook. Each checks the acting user's own password first,
- *   as a send does. A batch or chequebook the manager refuses to add is answered 409 `funding_refused`.
+ *   `DELETE /added-chequebooks/:address` likewise, for a chequebook. A removal checks the acting user's own password
+ *   first, as a send does; an addition asks for none. A batch or chequebook the manager refuses to add is answered 409
+ *   `funding_refused`.
  *   `PATCH /added-batches/:batchId` and `PATCH /added-chequebooks/:address` take `FundingAddedCommentRequest` and answer
  *   the item with 200. A comment asks for no password, and one not on the list is answered 409 `funding_refused`.
  * - `GET /transfers?bulkId=` answers `FundingBulkAnswer`, refreshed from the manager.
@@ -182,8 +183,7 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
     '/added-batches',
     validateBody(fundingAddedBatchSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const body = req.body as { password: string; batchId: string; label: string; comment?: string | null };
-      await authService.confirmPassword(signedInSession(req), body.password, 'funding added batch', clientIpOf(req));
+      const body = req.body as { batchId: string; label: string; comment?: string | null };
       const added = await fundingService.addBatch(
         actorOf(req),
         body.batchId,
@@ -226,13 +226,7 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
     '/added-chequebooks',
     validateBody(fundingAddedChequebookSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const body = req.body as { password: string; address: string; label: string; comment?: string | null };
-      await authService.confirmPassword(
-        signedInSession(req),
-        body.password,
-        'funding added chequebook',
-        clientIpOf(req),
-      );
+      const body = req.body as { address: string; label: string; comment?: string | null };
       const added = await fundingService.addChequebook(
         actorOf(req),
         body.address,
