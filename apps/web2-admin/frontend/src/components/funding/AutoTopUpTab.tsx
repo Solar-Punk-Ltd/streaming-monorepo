@@ -34,9 +34,8 @@ import {
 import * as api from '../../api';
 import { formatAgo, formatDateTime } from '../../dateUtil';
 import { errorMessage } from '../../errors';
-import { formatTimeLeft, shortHex } from '../../format';
+import { formatTimeLeft } from '../../format';
 import { ApiError } from '../../http';
-import { monoFont } from '../../theme/createAdminTheme';
 import {
   JOB_TITLES,
   markKey,
@@ -52,6 +51,7 @@ import {
 import { autoTopUpUnread, useAutoTopUp } from './AutoTopUpMarks';
 import { FundingFrame, useFundingView } from './FundingFrame';
 import { PasswordDialog } from './PasswordDialog';
+import { HexValue } from '../HexValue';
 
 /** The Funding view is read for the brand wallet's balances alone, so a reading asks nothing more of the tab. */
 const NO_FOLLOW = () => undefined;
@@ -125,9 +125,7 @@ function Coming({ stamps }: { stamps: readonly AutoTopUpStampState[] }) {
               <TableCell>
                 <Stack>
                   <Typography variant="body2">{stamp.nodeLabel}</Typography>
-                  <Typography variant="caption" title={stamp.batchId} sx={{ fontFamily: monoFont }}>
-                    {shortHex(stamp.batchId)}
-                  </Typography>
+                  <HexValue value={stamp.batchId} label="Batch id" variant="caption" />
                 </Stack>
               </TableCell>
               <TableCell>{next.due ? 'Due now' : formatDateTime(next.dueAt)}</TableCell>

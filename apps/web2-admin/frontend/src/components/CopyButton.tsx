@@ -8,9 +8,12 @@ export function CopyButton({
   value,
   label,
   onCopyUnavailable,
+  dense = false,
 }: {
   value: string;
   label: string;
+  /** A smaller button, for a value in a caption, so the line is no taller than its text. */
+  dense?: boolean;
   /**
    * Last resort when neither clipboard route works: select the value on
    * screen so the operator can copy it by hand. `ValueField` wires this up.
@@ -40,6 +43,7 @@ export function CopyButton({
       <IconButton
         size="small"
         aria-label={`copy ${name}`}
+        {...(dense ? { sx: { p: 0.25 } } : {})}
         onClick={(e) => {
           e.stopPropagation();
           void copy();

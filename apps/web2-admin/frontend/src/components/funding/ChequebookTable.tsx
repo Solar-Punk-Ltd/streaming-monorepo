@@ -41,6 +41,7 @@ import {
 } from './chequebooks';
 import { BalanceLine, NodeCard } from './NodeTable';
 import { CHECKBOX_WIDTH, GroupTitle } from './Ticks';
+import { HexValue } from '../HexValue';
 
 /** A column after the node: its header, and its fixed width, wide enough for the header on one line. */
 interface Column {
@@ -187,9 +188,14 @@ function AddedCard({
         <Typography variant="body2" noWrap>
           {node.label}
         </Typography>
-        <Typography variant="caption" noWrap sx={{ ...NUMBERS, color: 'text.secondary' }}>
-          {node.chequebook?.address ?? ''}
-        </Typography>
+        {node.chequebook?.address ? (
+          <HexValue
+            value={node.chequebook.address}
+            label="Chequebook address"
+            variant="caption"
+            color="text.secondary"
+          />
+        ) : null}
         {comment ? (
           <Typography variant="caption" sx={{ color: 'text.secondary', overflowWrap: 'anywhere' }}>
             {comment}

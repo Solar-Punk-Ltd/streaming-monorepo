@@ -2,11 +2,10 @@ import { Stack, TableCell, Typography } from '@mui/material';
 import { XBZZ_DECIMALS, type FundingStampItem } from '@streaming-monorepo/web2-admin-common';
 
 import * as api from '../../api';
-import { shortHex } from '../../format';
-import { monoFont } from '../../theme/createAdminTheme';
 import { formatUnits } from './amounts';
 import { BulkProgress, type BulkWords } from './BulkProgress';
 import { dayCount, stepCount } from './stamps';
+import { HexValue } from '../HexValue';
 
 /**
  * Said under a stamp operation the manager answers `unknown` that is not settled yet: the node's answer was lost, and
@@ -80,9 +79,7 @@ export function StampProgress({
           <TableCell>
             <Stack spacing={0.25}>
               <Typography variant="body2">{item.nodeLabel}</Typography>
-              <Typography variant="caption" title={item.batchId} sx={{ fontFamily: monoFont, color: 'text.secondary' }}>
-                {shortHex(item.batchId)}
-              </Typography>
+              <HexValue value={item.batchId} label="Batch id" variant="caption" color="text.secondary" />
             </Stack>
           </TableCell>
           <TableCell align="right">{stampWhat(item)}</TableCell>

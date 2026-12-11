@@ -30,6 +30,7 @@ import {
   hasTickBox,
   whyNoTickBox,
 } from '../components/funding/stamps';
+import { shortHex } from '../format';
 import { FundingPage } from '../pages/FundingPage';
 import {
   ADDED_BATCH_ID,
@@ -355,7 +356,8 @@ describe('the Chequebooks tab: added chequebooks', () => {
 
     const table = within(screen.getByRole('table', { name: 'Chequebooks of Added chequebooks' }));
     const row = within(table.getByText('Partner chequebook').closest('tr') as HTMLElement);
-    expect(row.getByText(ADDED_CHEQUEBOOK_ADDRESS)).toBeInTheDocument();
+    expect(row.getByText(shortHex(ADDED_CHEQUEBOOK_ADDRESS))).toHaveAttribute('title', ADDED_CHEQUEBOOK_ADDRESS);
+    expect(row.getByRole('button', { name: 'copy chequebook address' })).toBeInTheDocument();
     expect(row.queryByText(CONTRACT_PAYER_TEXT)).not.toBeInTheDocument();
     expect(row.getByText('Total')).toBeInTheDocument();
     expect(row.queryByText('Available')).not.toBeInTheDocument();
