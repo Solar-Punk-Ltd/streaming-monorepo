@@ -1793,20 +1793,23 @@ the node id `added:` and its batch id or address.
 | ------ | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | POST   | `/api/funding/added-batches`              | Takes `{ batchId, label, comment? }`, the label 1 to 64 characters and the comment at most 120, each trimmed; an empty or null comment is none. No password. `201` and the `FundingAddedBatch` |
 | DELETE | `/api/funding/added-batches/:batchId`     | Takes `{ password }`. `204`                                                                                                                                                                    |
-| PATCH  | `/api/funding/added-batches/:batchId`     | Takes `{ comment }`: the comment, or null or empty to clear it. No password. `200` and the `FundingAddedBatch`                                                                                 |
+| PATCH  | `/api/funding/added-batches/:batchId`     | Takes `{ label?, comment? }`, at least one: the label as for an addition, the comment, or null or empty to clear it. What is left out stays. No password. `200` and the `FundingAddedBatch`    |
 | POST   | `/api/funding/added-chequebooks`          | Takes `{ address, label, comment? }`. No password. `201` and the `FundingAddedChequebook`                                                                                                      |
 | DELETE | `/api/funding/added-chequebooks/:address` | Takes `{ password }`. `204`                                                                                                                                                                    |
-| PATCH  | `/api/funding/added-chequebooks/:address` | Takes `{ comment }`. No password. `200` and the `FundingAddedChequebook`                                                                                                                       |
+| PATCH  | `/api/funding/added-chequebooks/:address` | Takes `{ label?, comment? }`, as for a batch. No password. `200` and the `FundingAddedChequebook`                                                                                              |
 
 - A removal checks the acting user's own password first, as a send does: `401 invalid_credentials`
-  when it is wrong, `429 too_many_attempts` once locked out. An addition and a comment change ask
-  for none, behind the same session and same-site checks; a `password` sent with an addition is
-  dropped. The manager's refusal, of an item not on the list among others, is `409 funding_refused`
+  when it is wrong, `429 too_many_attempts` once locked out. An addition and a change of label or
+  comment ask for none, behind the same session and same-site checks; a `password` sent with either
+  is dropped. The manager's refusal, of an item not on the list among others, is `409 funding_refused`
   with its sentence, and a manager that cannot be reached `502 manager_unavailable`. Nothing
   changes on the chain.
 - Each addition and removal gets an audit entry, `funding.added.add` or `funding.added.remove`,
-  with the kind, the id and the label, and each comment change `funding.added.comment` with the
-  comment as set, null when it was cleared. Each shows in Funding History.
+  with the kind, the id and the label. A rename gets `funding.added.label` with the kind, the id,
+  the new label and `previousLabel`, the label the manager had before; a change that keeps the
+  label gets none. A comment change gets `funding.added.comment` with the label and the comment as
+  set, null when it was cleared. A change of both gets both, the rename's first. Each shows in
+  Funding History.
 - A manager that answers an item without a comment is read as one with none.
 - `POST /api/funding/stamp-operations` and `POST /api/funding/chequebook-operations` refuse an added
   item or a gateway's chequebook with `400 validation_error`: the brand wallet pays for them, and

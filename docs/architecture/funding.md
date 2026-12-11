@@ -38,6 +38,11 @@ You type an amount beside a node, which ticks its row, and send from the brand w
 empties every amount at once. The password is asked again before every send. The funding wizard of
 the Stamps and Chequebooks tabs sends on its own and leaves these amounts as they are.
 
+A node shows as the same card on all three tabs: its name, its stage and role in grey under it,
+then its wallet address in short with a copy button. Beside the address, a chip says New address
+or Address changed while the brand wallet may not send to it yet; a confirmed address shows no
+chip. An added batch or chequebook takes the same card, as the tabs below say.
+
 ### Stamps tab
 
 The catalogue batch first, then the archive stamps, then each stage's batches. You choose Top up or Dilute and tick batches,
@@ -82,13 +87,14 @@ password, because each node pays from its own wallet and nothing more leaves the
   Swarm or on the chain, and adopting the batch again in the manager brings it back.
 - **Added batches** come last, in a group of their own: batches no node of the manager holds, such
   as a gateway's, that the brand wallet tops up itself by contract
-  ([Added batches and chequebooks](#added-batches-and-chequebooks)). Each row shows its label, its
-  comment under the label when it has one, the batch id, depth and time left, and "Brand wallet" as
-  its wallet; it shows no fill. An added batch takes top-ups only, no dilution and no Buy new, and
+  ([Added batches and chequebooks](#added-batches-and-chequebooks)). Each row shows the batch id,
+  then, under it, a node's card in which its label is the name and its comment, when it has one, the
+  grey line under it, with the pencil and the trash button at the end of the card's last line; then
+  depth and time left, and "Brand wallet" as its wallet. It shows no fill. An added batch takes top-ups only, no dilution and no Buy new, and
   an expired one is not topped up. It can be marked for auto top-up. **Add batch**, under the
   group, asks for the batch id, a label and an optional comment, without the password. The pencil
-  on its row sets, changes or clears the comment without the password. The trash button beside it
-  asks for the password and takes the batch off the list.
+  on its row, **Edit**, changes the label and sets, changes or clears the comment without the
+  password. The trash button beside it asks for the password and takes the batch off the list.
 
 ### Chequebooks tab
 
@@ -113,13 +119,15 @@ confirm step without the password.
   manager moves only a deployment's own Bee node's chequebook. It keeps its available balance from
   its node's reading.
 - **Added chequebooks** come last, in a group of their own: chequebooks of nodes the manager does
-  not run ([Added batches and chequebooks](#added-batches-and-chequebooks)). Each shows its label,
-  its address, its comment under them when it has one, and its total, read from the chain; its
+  not run ([Added batches and chequebooks](#added-batches-and-chequebooks)). Each shows a node's
+  card: its label as the name, its comment as the grey line under it when it has one, and its
+  address in short with a copy button, the pencil and the trash button beside it where a node's
+  chip sits. Then its total, read from the chain; its
   available balance is not known, so its deposit is worked out against its total. It takes deposits
   only, paid by the brand wallet by contract, and its Wallet column says "Brand wallet". **Add
   chequebook**, under the group, asks for the address, a label and an optional comment, without the
-  password. The pencil on its card sets, changes or clears the comment without the password. The
-  trash button beside it asks for the password and takes the chequebook off the list.
+  password. The pencil, **Edit**, changes the label and sets, changes or clears the comment without
+  the password. The trash button asks for the password and takes the chequebook off the list.
 - The manager carries each move out through its own chequebook path and journal, so a move from the
   admin shows in the manager's chequebook history too.
 
@@ -384,12 +392,15 @@ each item from the chain at each inventory reading.
   chequebook of a node it lists, gateways included, and that it is not on the list already. The
   factory is Bee's own for Gnosis Chain.
 - **The comment** is up to 120 characters, kept by the manager beside the label. It shows only in
-  the item's row, under the label: History lines and alerts name the item by its label. The pencil
-  beside the trash button sets, changes or clears it. A comment asks for no password, since it
-  changes nothing on the chain and pays nothing.
+  the item's row, under the label: History lines and alerts name the item by its label.
+- **Editing** one, with the pencil beside the trash button, opens "Edit" and the item's label:
+  the label, by the rule of an addition, and the comment, which an empty field clears. Save sends
+  only what changed, and nothing when nothing did. An edit asks for no password, since it changes
+  nothing on the chain and pays nothing. A rename shows in History as "Renamed", with the label
+  before and after; lines written before it keep the label they had.
 - **Removing** one asks for the password and changes nothing on the chain. A marked added batch
   that is removed keeps its mark, which reads as gone on the Auto top-up tab until it is taken off.
-- Every addition, removal, comment change and contract call shows in the
+- Every addition, removal, rename, comment change and contract call shows in the
   [History tab](#history-tab).
 
 ## Auto top-up
@@ -602,7 +613,8 @@ It does:
 - restart a waiting stage now, take a stopped follow-up up again, and release the catalogue's
   previous batch, each as a call under the purchase,
 - deposit into and withdraw from chequebooks,
-- add a batch or a chequebook to its list, set or clear its comment, and take one off,
+- add a batch or a chequebook to its list, change its label, set or clear its comment, and take one
+  off,
 - relay the brand wallet's signed contract calls: the `approve` and the `topUp` of an added batch,
   and the xBZZ transfer into an added or a gateway's chequebook.
 

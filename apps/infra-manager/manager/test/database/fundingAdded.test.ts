@@ -6,8 +6,9 @@
  *
  * What only the database can show: that a row comes back as it was written, its comment included, in the order the
  * items were added; that an item is listed once and a second insert writes nothing; that a comment is set and cleared
- * on a listed item alone, leaving its label and the other rows as they were; that a removal deletes the row; and that
- * the columns refuse a row the service would never write, an empty or long comment among them.
+ * on a listed item alone, leaving its label and the other rows as they were; that a label is changed, alone or with the
+ * comment, in one write that answers the label before it; that a removal deletes the row; and that the columns refuse
+ * a row the service would never write, an empty or long comment or label among them.
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -87,9 +88,9 @@ describe(
     it('sets and clears the comment of a listed batch alone, and answers null for one not listed', async () => {
       await store.insertBatch(row(BATCH));
       await store.insertBatch(row(OTHER_BATCH, { comment: 'Untouched' }));
-      assert.deepEqual(await store.setBatchComment(BATCH, 'Paid by the events team'), {
-        ...row(BATCH),
-        comment: 'Paid by the events team',
+      assert.deepEqual(await store.updateBatch(BATCH, { comment: 'Paid by the events team' }), {
+        row: { ...row(BATCH), comment: 'Paid by the events team' },
+        previousLabel: 'Chat',
       });
       assert.deepEqual(
         (await store.batches()).map((each) => [each.id, each.label, each.comment]),
@@ -98,23 +99,49 @@ describe(
           [OTHER_BATCH, 'Chat', 'Untouched'],
         ],
       );
-      assert.equal((await store.setBatchComment(BATCH, null))?.comment, null);
-      assert.equal(await store.setBatchComment(`0x${'e5'.repeat(32)}`, 'x'), null);
+      assert.equal((await store.updateBatch(BATCH, { comment: null }))?.row.comment, null);
+      assert.equal(await store.updateBatch(`0x${'e5'.repeat(32)}`, { comment: 'x' }), null);
       assert.equal(await store.deleteBatch(BATCH), true);
-      assert.equal(await store.setBatchComment(BATCH, 'x'), null);
+      assert.equal(await store.updateBatch(BATCH, { comment: 'x' }), null);
+    });
+
+    it('renames a listed batch alone or with its comment, answering the label before it', async () => {
+      await store.insertBatch(row(BATCH, { label: 'operator', comment: 'Chat' }));
+      await store.insertBatch(row(OTHER_BATCH, { label: 'Untouched' }));
+      assert.deepEqual(await store.updateBatch(BATCH, { label: 'Gateway' }), {
+        row: row(BATCH, { label: 'Gateway', comment: 'Chat' }),
+        previousLabel: 'operator',
+      });
+      assert.deepEqual(await store.updateBatch(BATCH, { label: 'Events', comment: null }), {
+        row: row(BATCH, { label: 'Events' }),
+        previousLabel: 'Gateway',
+      });
+      assert.deepEqual(
+        (await store.batches()).map((each) => [each.id, each.label, each.comment]),
+        [
+          [BATCH, 'Events', null],
+          [OTHER_BATCH, 'Untouched', null],
+        ],
+      );
+      assert.equal(await store.updateBatch(`0x${'e5'.repeat(32)}`, { label: 'x' }), null);
     });
 
     it('lists, comments on and removes a chequebook the same way', async () => {
       assert.equal(await store.insertChequebook(row(CHEQUEBOOK, { label: 'Viewer', comment: 'First' })), true);
       assert.equal(await store.insertChequebook(row(CHEQUEBOOK)), false);
       await store.insertChequebook(row(OTHER_CHEQUEBOOK, { addedAt: LATER }));
-      assert.deepEqual(await store.setChequebookComment(CHEQUEBOOK, 'Second viewer'), {
-        ...row(CHEQUEBOOK, { label: 'Viewer' }),
-        comment: 'Second viewer',
+      assert.deepEqual(await store.updateChequebook(CHEQUEBOOK, { comment: 'Second viewer' }), {
+        row: { ...row(CHEQUEBOOK, { label: 'Viewer' }), comment: 'Second viewer' },
+        previousLabel: 'Viewer',
       });
-      assert.equal((await store.setChequebookComment(CHEQUEBOOK, null))?.comment, null);
-      assert.equal((await store.chequebooks())[1]?.comment, null);
-      assert.equal(await store.setChequebookComment('0x2222222222222222222222222222222222222222', 'x'), null);
+      assert.equal((await store.updateChequebook(CHEQUEBOOK, { comment: null }))?.row.comment, null);
+      assert.equal((await store.chequebooks()).find((each) => each.id === CHEQUEBOOK)?.comment, null);
+      assert.deepEqual(await store.updateChequebook(CHEQUEBOOK, { label: 'Second viewer' }), {
+        row: row(CHEQUEBOOK, { label: 'Second viewer' }),
+        previousLabel: 'Viewer',
+      });
+      assert.equal((await store.chequebooks()).find((each) => each.id === CHEQUEBOOK)?.label, 'Second viewer');
+      assert.equal(await store.updateChequebook('0x2222222222222222222222222222222222222222', { comment: 'x' }), null);
       assert.equal(await store.deleteChequebook(CHEQUEBOOK), true);
       assert.deepEqual(
         (await store.chequebooks()).map((each) => each.id),
@@ -122,16 +149,19 @@ describe(
       );
     });
 
-    it('refuses a comment the service would never write, on either table, even from a write that skipped it', async () => {
+    it('refuses a comment or label the service would never write, on either table, even from a write that skipped it', async () => {
       await store.insertBatch(row(BATCH));
       await store.insertChequebook(row(CHEQUEBOOK));
-      await assert.rejects(store.setBatchComment(BATCH, ''), /check/i);
-      await assert.rejects(store.setBatchComment(BATCH, 'x'.repeat(121)), /check/i);
-      await assert.rejects(store.setChequebookComment(CHEQUEBOOK, ''), /check/i);
-      await assert.rejects(store.setChequebookComment(CHEQUEBOOK, 'x'.repeat(121)), /check/i);
+      await assert.rejects(store.updateBatch(BATCH, { comment: '' }), /check/i);
+      await assert.rejects(store.updateBatch(BATCH, { comment: 'x'.repeat(121) }), /check/i);
+      await assert.rejects(store.updateChequebook(CHEQUEBOOK, { comment: '' }), /check/i);
+      await assert.rejects(store.updateChequebook(CHEQUEBOOK, { comment: 'x'.repeat(121) }), /check/i);
+      await assert.rejects(store.updateBatch(BATCH, { label: '' }), /check/i);
+      await assert.rejects(store.updateChequebook(CHEQUEBOOK, { label: 'x'.repeat(65) }), /check/i);
       await assert.rejects(store.insertBatch(row(OTHER_BATCH, { comment: '' })), /check/i);
       await assert.rejects(store.insertChequebook(row(OTHER_CHEQUEBOOK, { comment: 'x'.repeat(121) })), /check/i);
-      assert.equal((await store.setBatchComment(BATCH, 'x'.repeat(120)))?.comment?.length, 120);
+      assert.equal((await store.updateBatch(BATCH, { comment: 'x'.repeat(120) }))?.row.comment?.length, 120);
+      assert.equal((await store.updateBatch(BATCH, { label: 'x'.repeat(64) }))?.row.label.length, 64);
       assert.equal((await store.batches()).map((each) => each.id).join(), BATCH, 'a refused insert writes no row');
     });
   },

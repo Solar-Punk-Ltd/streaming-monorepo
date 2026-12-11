@@ -904,6 +904,7 @@ describe('The funding run wizard: a stamp run at Run', () => {
 
     const listed = within(await first.wizard.findByRole('table', { name: 'Top-ups to ask for' }));
     expect(listed.getByRole('row', { name: /catalogue-node .* 30 days 1\.30459631616 xBZZ/ })).toBeInTheDocument();
+    expect(listed.getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
     expect(first.wizard.getByText('In all: 1.30459631616 xBZZ.')).toBeInTheDocument();
     expect(first.wizard.getByText(TOP_UP_NOTE)).toBeInTheDocument();
     fireEvent.click(first.wizard.getByRole('button', { name: 'Top up' }));
@@ -917,6 +918,7 @@ describe('The funding run wizard: a stamp run at Run', () => {
     expect(
       progress.getByRole('row', { name: /catalogue-node .* Top up 30 days, 1\.30459631616 xBZZ Sent/ }),
     ).toBeInTheDocument();
+    expect(progress.getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
   });
 
   it('confirms a dilution, which costs only gas, with no password', async () => {

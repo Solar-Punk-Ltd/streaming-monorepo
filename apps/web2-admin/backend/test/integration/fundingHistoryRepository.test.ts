@@ -733,4 +733,30 @@ describe("the history's lines of the brand wallet's contract calls and of added 
     assert.deepEqual(await ids({ target: 'partner batch' }), [set]);
     assert.deepEqual(await ids({ target: CHEQUEBOOK }), [cleared]);
   });
+  it('answers a rename as its line in the added group, with the label before and after, found by the new label', async () => {
+    const CHEQUEBOOK = `0x${hex('33', 20)}`;
+    const renamed = await audit(
+      'funding.added.label',
+      { kind: 'chequebook', id: CHEQUEBOOK, label: 'Viewer', previousLabel: 'operator' },
+      at(1),
+    );
+    const comment = await audit(
+      'funding.added.comment',
+      { kind: 'chequebook', id: CHEQUEBOOK, label: 'Viewer', comment: 'Stream watching' },
+      at(2),
+    );
+
+    const all = await lines();
+    const line = only<'added_label'>(all, renamed);
+    assert.equal(line.kind, 'added_label');
+    assert.equal(line.result, 'done');
+    assert.deepEqual(line.actor, { kind: 'user', name: 'ada' });
+    assert.deepEqual(line.node, { id: `added:${CHEQUEBOOK}`, label: 'Viewer' });
+    assert.equal(line.stamp, null);
+    assert.deepEqual(line.detail, { added: 'chequebook', id: CHEQUEBOOK, previousLabel: 'operator', label: 'Viewer' });
+
+    const ids = async (over: Partial<FundingHistorySourceQuery>) => (await lines(over)).map((each) => each.id);
+    assert.deepEqual(await ids({ kinds: fundingHistoryKindsOf(['added']) }), [comment, renamed]);
+    assert.deepEqual(await ids({ target: 'viewer' }), [comment, renamed]);
+  });
 });

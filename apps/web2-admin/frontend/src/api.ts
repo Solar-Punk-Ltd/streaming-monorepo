@@ -91,7 +91,7 @@ import {
   fundingStampBulkPath,
   type FundingAddedBatchRequest,
   type FundingAddedChequebookRequest,
-  type FundingAddedCommentRequest,
+  type FundingAddedEditRequest,
   type FundingBulkAnswer,
   type FundingChequebookBulkAnswer,
   type FundingChequebookItem,
@@ -537,15 +537,17 @@ export function addFundingChequebook(address: string, label: string, comment: st
   });
 }
 
-/** Sets the comment of an added batch or chequebook, or clears it with null. It asks for no password. */
-export function setFundingAddedComment(
+/**
+ * Changes the label of an added batch or chequebook, sets its comment or clears it with null, or both. What the change
+ * leaves out stays. It asks for no password.
+ */
+export function editFundingAdded(
   kind: 'batch' | 'chequebook',
   id: string,
-  comment: string | null,
+  change: FundingAddedEditRequest,
 ): Promise<unknown> {
   const path = kind === 'batch' ? fundingAddedBatchAdminPath(id) : fundingAddedChequebookAdminPath(id);
-  const body: FundingAddedCommentRequest = { comment };
-  return sendJson('PATCH', path, body, { fallback: 'The comment could not be saved.' });
+  return sendJson('PATCH', path, change, { fallback: `The ${kind} could not be saved.` });
 }
 
 /** Takes an added batch or chequebook off the list. Nothing changes on the chain. */

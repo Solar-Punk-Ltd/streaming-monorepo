@@ -58,6 +58,7 @@ import {
 } from '../components/testStreams/TestStreamMarks';
 import { TestStreamViewerCard } from '../components/testStreams/TestStreamViewerCard';
 import { monoFont } from '../theme/createAdminTheme';
+import { HexValue } from '../components/HexValue';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -67,17 +68,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       </Typography>
       <Box sx={{ mt: 0.25 }}>{children}</Box>
     </Box>
-  );
-}
-
-function Mono({ value, label }: { value: string; label: string }) {
-  return (
-    <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-      <Typography variant="body2" sx={{ fontFamily: monoFont }}>
-        {shortHex(value, 10, 8)}
-      </Typography>
-      <CopyButton value={value} label={label} />
-    </Stack>
   );
 }
 
@@ -678,12 +668,12 @@ export function StreamDetailsPage() {
                 </Grid>
                 <Grid size={{ xs: 6, sm: 4 }}>
                   <Field label="Feed owner">
-                    <Mono value={stream.owner} label="Feed owner" />
+                    <HexValue value={stream.owner} label="Feed owner" />
                   </Field>
                 </Grid>
                 <Grid size={{ xs: 6, sm: 4 }}>
                   <Field label="Topic">
-                    <Mono value={stream.topic} label="Topic" />
+                    <HexValue value={stream.topic} label="Topic" />
                   </Field>
                 </Grid>
                 <Grid size={{ xs: 6, sm: 4 }}>
@@ -694,7 +684,7 @@ export function StreamDetailsPage() {
                 <Grid size={{ xs: 6, sm: 4 }}>
                   <Field label="Thumbnail reference">
                     {stream.thumbnailRef ? (
-                      <Mono value={stream.thumbnailRef} label="Thumbnail reference" />
+                      <HexValue value={stream.thumbnailRef} label="Thumbnail reference" />
                     ) : (
                       <Typography variant="body2" sx={{ color: 'text.secondary' }}>
                         —

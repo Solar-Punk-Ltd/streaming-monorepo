@@ -516,11 +516,18 @@ sees in the header and can continue: [Funding runs](#funding-runs).
 
 **Balance** sends xDAI and xBZZ from the brand wallet to the nodes' wallets.
 
+Every address, batch id, transaction hash and reference the console shows on its own, in a cell, a
+line or a field, goes through one component, `components/HexValue.tsx`: in the mono font, short or
+whole, the whole of it on hover, and a copy button after it that copies it whole and says so in a
+snackbar. A transaction hash is a link to the block explorer as well. One inside a sentence, such
+as a dialog's question, stays plain text.
+
 - The brand wallet's address with Copy and a QR code, its balances, and a line saying to fund it
   from any wallet.
-- Every node, the catalogue node on top and each stage's below, as a card of its name, stage and
-  role, and its wallet address with whether it is confirmed, new or changed (the old address on
-  hover). Beside each, its xDAI and xBZZ to three decimals (the exact amount on hover), the amount
+- Every node, the catalogue node on top and each stage's below, as a card
+  (`components/funding/ItemCard.tsx`, which the Stamps and Chequebooks tabs and their added rows
+  share) of its name, its stage and role, and its wallet address with a chip while it is new or
+  changed (the old address on hover); a confirmed address shows no chip. Beside each, its xDAI and xBZZ to three decimals (the exact amount on hover), the amount
   to send, and what it will hold after.
 - Typing an amount ticks the node, and clearing both unticks it. Amounts take digits and one dot.
   Clear all empties every amount. A node two stages share is listed under both and sent to once.
@@ -738,11 +745,12 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
   narrower one, such as a phone's, scrolls it sideways (`overflowX: 'auto'`). The lines scroll in the table's own frame
   (`TableContainer`), as tall as the screen leaves below the page's tabs and 320 px at least, under
   the column names, which stay at its top (`stickyHeader`). The target is the node and, centred
-  under it, the stamp's batch id or a send's wallet in short, which a click copies whole with a
-  snackbar to say so (`clipboard.ts`); a chequebook move names its node alone. Amounts are rounded
+  under it, the stamp's batch id or a send's wallet in short, with its copy button; a chequebook
+  move names its node alone. Amounts are rounded
   to two decimals, `<0.01` for under a hundredth, with the exact amount on hover. The result is one
   word: Success, Pending, Failure or Unknown. A line with a transaction links to it on the block
-  explorer the Balance tab links to, its hash short; one without shows no link.
+  explorer the Balance tab links to, its hash short, with its copy button; one without shows no
+  link.
 - Each column but Tx sorts by its name (`sortHistoryLines` in `history.ts`). Date reads the
   history again in its order, the newest or the oldest first; another column sorts the lines read
   so far, and a line above the table says so while more are left to read.
@@ -754,7 +762,8 @@ write answers the whole view, which the tab then shows (`components/funding/Auto
   a job paused or resumed; how Run jobs now went; a notice's channel, title, text and tries; a test
   notice's channel. Its For debugging part holds the line's id, its node's id, its moment in UTC and
   the line whole as JSON, with Copy as JSON; it is open from the start for a line that failed or
-  whose result is unknown. The addresses, batch ids and transaction hash in the modal copy too.
+  whose result is unknown. The addresses, batch ids, operation id and transaction hash in the modal
+  have their copy buttons too.
 - Filters: an icon in front of each column's name but Amount's opens its filter in a popover, and is
   filled while the filter is on. Date takes From and To as whole days in the browser's time zone;
   Action's groups, among them Chequebook deposit and Chequebook withdrawal, and Result's results are
