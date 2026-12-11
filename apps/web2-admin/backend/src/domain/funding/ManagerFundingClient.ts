@@ -27,9 +27,13 @@ import {
   type FundingChequebookOperationStatus,
   fundingChequebookOperationStatusSchema,
   type FundingAddedBatch,
+  type FundingAddedBatchEditAnswer,
+  fundingAddedBatchEditAnswerSchema,
   fundingAddedBatchPath,
   fundingAddedBatchSchema,
   type FundingAddedChequebook,
+  type FundingAddedChequebookEditAnswer,
+  fundingAddedChequebookEditAnswerSchema,
   fundingAddedChequebookPath,
   fundingAddedChequebookSchema,
   FUNDING_ADDED_BATCHES_PATH,
@@ -106,6 +110,12 @@ export const MANAGER_FUNDING_REMOVAL_TIMEOUT_MS = 45_000;
  * stages is a small part of it.
  */
 export const MANAGER_FUNDING_MAX_ANSWER_BYTES = 2 * 1024 * 1024;
+
+/** A change of an added batch or chequebook: its new label, its comment (null clearing it), or both. */
+export interface FundingAddedChange {
+  label?: string;
+  comment?: string | null;
+}
 
 /**
  * How a call can fail besides a refusal with one of the contract's codes:
@@ -349,11 +359,19 @@ export class ManagerFundingClient {
   }
 
   /**
-   * `PATCH /api/admin-funding/added-batches/:batchId`: sets the comment of a listed batch, or clears it with null, and
-   * answers the batch as the inventory lists it. Nothing changes on the chain. One not on the list is `added_refused`.
+   * `PATCH /api/admin-funding/added-batches/:batchId`: changes the label of a listed batch, sets its comment or clears it
+   * with null, or both, and answers the batch as the inventory lists it with `previousLabel`, its label before. What the
+   * change leaves out stays. Nothing changes on the chain. One not on the list is `added_refused`.
    */
-  async setBatchComment(batchId: string, comment: string | null, requestedBy: string): Promise<FundingAddedBatch> {
-    return this.#call('PATCH', fundingAddedBatchPath(batchId), fundingAddedBatchSchema, { comment, requestedBy });
+  async editBatch(
+    batchId: string,
+    change: FundingAddedChange,
+    requestedBy: string,
+  ): Promise<FundingAddedBatchEditAnswer> {
+    return this.#call('PATCH', fundingAddedBatchPath(batchId), fundingAddedBatchEditAnswerSchema, {
+      ...change,
+      requestedBy,
+    });
   }
 
   /**
@@ -380,14 +398,14 @@ export class ManagerFundingClient {
     await this.#call('DELETE', fundingAddedChequebookPath(address), addedRemovalAnswer, { requestedBy });
   }
 
-  /** `PATCH /api/admin-funding/added-chequebooks/:address`: as {@link setBatchComment}, for a chequebook. */
-  async setChequebookComment(
+  /** `PATCH /api/admin-funding/added-chequebooks/:address`: as {@link editBatch}, for a chequebook. */
+  async editChequebook(
     address: string,
-    comment: string | null,
+    change: FundingAddedChange,
     requestedBy: string,
-  ): Promise<FundingAddedChequebook> {
-    return this.#call('PATCH', fundingAddedChequebookPath(address), fundingAddedChequebookSchema, {
-      comment,
+  ): Promise<FundingAddedChequebookEditAnswer> {
+    return this.#call('PATCH', fundingAddedChequebookPath(address), fundingAddedChequebookEditAnswerSchema, {
+      ...change,
       requestedBy,
     });
   }

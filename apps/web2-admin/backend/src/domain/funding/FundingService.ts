@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import {
   type FundingAccountAnswer,
   type FundingAddedBatch,
+  type FundingAddedBatchEditAnswer,
   type FundingAddedChequebook,
+  type FundingAddedChequebookEditAnswer,
   type FundingContractCallKind,
   type FundingErrorCode,
   type FundingInventory,
@@ -65,7 +67,7 @@ import {
   type FundingTransferUpdate,
   type NewFundingTransfer,
 } from './FundingTransferRepository.js';
-import { ManagerFundingError, type ManagerFundingClient } from './ManagerFundingClient.js';
+import { type FundingAddedChange, ManagerFundingError, type ManagerFundingClient } from './ManagerFundingClient.js';
 
 /**
  * The Funding page's service (docs/architecture/funding.md): the brand wallet and every node the manager funds, the
@@ -196,7 +198,7 @@ export type FundingManager = Pick<ManagerFundingClient, 'inventory' | 'account' 
   Partial<
     Pick<
       ManagerFundingClient,
-      'addBatch' | 'removeBatch' | 'addChequebook' | 'removeChequebook' | 'setBatchComment' | 'setChequebookComment'
+      'addBatch' | 'removeBatch' | 'addChequebook' | 'removeChequebook' | 'editBatch' | 'editChequebook'
     >
   >;
 
@@ -556,36 +558,52 @@ export class FundingService {
   }
 
   /**
-   * `PATCH /api/funding/added-batches/:batchId` or `/added-chequebooks/:address`: sets the comment of an added item, or
-   * clears it with null. It asks for no password: nothing changes on the chain, and nothing is paid. Audited as
-   * `funding.added.comment`, with the item's label and the comment as it was set.
+   * `PATCH /api/funding/added-batches/:batchId` or `/added-chequebooks/:address`: changes the label of an added item,
+   * sets its comment or clears it with null, or both, in one call of the manager. It asks for no password: nothing
+   * changes on the chain, and nothing is paid. A label that differs from the one the manager had is audited as
+   * `funding.added.label`, with the new label and the one before; a comment as `funding.added.comment`, with the item's
+   * label and the comment as it was set. A change of both writes both, the label's first.
    */
-  async setAddedComment(
+  async editAdded(
     actor: OperatorActor,
     kind: FundingAddedKind,
     id: string,
-    comment: string | null,
+    change: FundingAddedChange,
   ): Promise<FundingAddedBatch | FundingAddedChequebook> {
     const manager = this.requireManager();
     const wanted = id.toLowerCase();
-    if (!(kind === 'batch' ? manager.setBatchComment : manager.setChequebookComment)) throw this.noAddedList();
-    const changed = await this.onManager<FundingAddedBatch | FundingAddedChequebook | undefined>(
+    if (!(kind === 'batch' ? manager.editBatch : manager.editChequebook)) throw this.noAddedList();
+    const edited = await this.onManager<FundingAddedBatchEditAnswer | FundingAddedChequebookEditAnswer | undefined>(
       () =>
         kind === 'batch'
-          ? manager.setBatchComment?.(wanted, comment, actor.username)
-          : manager.setChequebookComment?.(wanted, comment, actor.username),
+          ? manager.editBatch?.(wanted, change, actor.username)
+          : manager.editChequebook?.(wanted, change, actor.username),
       kind,
     );
-    if (!changed) throw this.noAddedList();
-    logger.info(
-      `[Funding] ${describeActor(actor)} ${comment === null ? 'cleared the comment of' : 'set the comment of'} the ${kind} ${wanted} (${quoteForLog(changed.label)})`,
-    );
-    await recordAudit(this.audit, {
-      actor,
-      action: 'funding.added.comment',
-      details: { kind, id: wanted, label: changed.label, comment },
-    });
-    return changed;
+    if (!edited) throw this.noAddedList();
+    const { previousLabel, ...item } = edited;
+    if (change.label !== undefined && item.label !== previousLabel) {
+      logger.info(
+        `[Funding] ${describeActor(actor)} renamed the ${kind} ${wanted} from ${quoteForLog(previousLabel)} to ${quoteForLog(item.label)}`,
+      );
+      await recordAudit(this.audit, {
+        actor,
+        action: 'funding.added.label',
+        details: { kind, id: wanted, label: item.label, previousLabel },
+      });
+    }
+    if (change.comment !== undefined) {
+      const comment = change.comment;
+      logger.info(
+        `[Funding] ${describeActor(actor)} ${comment === null ? 'cleared the comment of' : 'set the comment of'} the ${kind} ${wanted} (${quoteForLog(item.label)})`,
+      );
+      await recordAudit(this.audit, {
+        actor,
+        action: 'funding.added.comment',
+        details: { kind, id: wanted, label: item.label, comment },
+      });
+    }
+    return item;
   }
 
   private noAddedList(): FundingRefusedError {

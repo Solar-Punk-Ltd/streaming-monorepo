@@ -6,6 +6,7 @@ import {
   type BatchPurchaseRestartRequest,
   type BatchPurchaseSkipRequest,
   type BatchPurchasesResponse,
+  type FundingAddedEditRequest,
   type FundingBulkAnswer,
   type FundingChequebookBulkAnswer,
   type FundingChequebookOperationsAnswer,
@@ -28,12 +29,13 @@ import {
   type FundingChequebookOperationsBody,
   type FundingPinsBody,
   type FundingStampOperationsBody,
+  addedChangeOf,
   addedCommentOf,
   fundingAddedBatchParamSchema,
   fundingAddedBatchSchema,
   fundingAddedChequebookParamSchema,
   fundingAddedChequebookSchema,
-  fundingAddedCommentSchema,
+  fundingAddedEditSchema,
   fundingAddedRemovalSchema,
   fundingBulkQuerySchema,
   fundingChequebookOperationsSchema,
@@ -67,7 +69,7 @@ export interface FundingRoutesDeps {
     | 'addBatch'
     | 'addChequebook'
     | 'removeAdded'
-    | 'setAddedComment'
+    | 'editAdded'
   >;
   /** The password check a pin and a send ask for, the password change's own. */
   authService: Pick<AuthService, 'confirmPassword'>;
@@ -86,8 +88,9 @@ export interface FundingRoutesDeps {
  *   `DELETE /added-chequebooks/:address` likewise, for a chequebook. A removal checks the acting user's own password
  *   first, as a send does; an addition asks for none. A batch or chequebook the manager refuses to add is answered 409
  *   `funding_refused`.
- *   `PATCH /added-batches/:batchId` and `PATCH /added-chequebooks/:address` take `FundingAddedCommentRequest` and answer
- *   the item with 200. A comment asks for no password, and one not on the list is answered 409 `funding_refused`.
+ *   `PATCH /added-batches/:batchId` and `PATCH /added-chequebooks/:address` take `FundingAddedEditRequest`, a new label,
+ *   a comment or both, and answer the item with 200. A change asks for no password, and one not on the list is
+ *   answered 409 `funding_refused`.
  * - `GET /transfers?bulkId=` answers `FundingBulkAnswer`, refreshed from the manager.
  * - `POST /stamp-operations` takes `FundingStampOperationsRequest` and answers `FundingStampOperationsAnswer` with 202.
  * - `GET /stamp-operations?bulkId=` answers `FundingStampBulkAnswer`, refreshed from the manager.
@@ -209,14 +212,13 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
   router.patch(
     '/added-batches/:batchId',
     validateParams(fundingAddedBatchParamSchema),
-    validateBody(fundingAddedCommentSchema),
+    validateBody(fundingAddedEditSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const { comment } = req.body as { comment: string | null };
-      const added = await fundingService.setAddedComment(
+      const added = await fundingService.editAdded(
         actorOf(req),
         'batch',
         String(req.params.batchId),
-        addedCommentOf(comment),
+        addedChangeOf(req.body as FundingAddedEditRequest),
       );
       res.json(added);
     }),
@@ -252,14 +254,13 @@ export function createFundingRouter(deps: FundingRoutesDeps): Router {
   router.patch(
     '/added-chequebooks/:address',
     validateParams(fundingAddedChequebookParamSchema),
-    validateBody(fundingAddedCommentSchema),
+    validateBody(fundingAddedEditSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const { comment } = req.body as { comment: string | null };
-      const added = await fundingService.setAddedComment(
+      const added = await fundingService.editAdded(
         actorOf(req),
         'chequebook',
         String(req.params.address),
-        addedCommentOf(comment),
+        addedChangeOf(req.body as FundingAddedEditRequest),
       );
       res.json(added);
     }),

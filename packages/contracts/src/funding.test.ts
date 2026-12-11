@@ -6,16 +6,19 @@ import {
   FUNDING_ADDED_BATCHES_PATH,
   FUNDING_ADDED_CHEQUEBOOKS_PATH,
   FUNDING_ADDED_COMMENT_MAX_LENGTH,
+  FUNDING_ADDED_LABEL_MAX_LENGTH,
   FUNDING_CHEQUEBOOK_FACTORY,
   FUNDING_CONTRACT_CALL_KINDS,
   FUNDING_POSTAGE_STAMP,
   fundingAddedBatchAddSchema,
+  fundingAddedBatchEditAnswerSchema,
   fundingAddedBatchPath,
   fundingAddedBatchSchema,
   fundingAddedChequebookAddSchema,
+  fundingAddedChequebookEditAnswerSchema,
   fundingAddedChequebookPath,
   fundingAddedChequebookSchema,
-  fundingAddedCommentSchema,
+  fundingAddedEditSchema,
   fundingAddedRemovalSchema,
   fundingContractCallRequestSchema,
   fundingRelayRequestSchema,
@@ -1372,17 +1375,49 @@ describe('added batches and chequebooks', () => {
     assert.equal(cheque.comment, 'Viewer');
   });
 
-  it('takes a comment change that sets or clears the comment, and refuses one without its comment', () => {
+  it('takes a change that sets or clears the comment, and refuses one with neither label nor comment', () => {
     assert.equal(FUNDING_ADDED_COMMENT_MAX_LENGTH, 120);
-    assert.deepEqual(fundingAddedCommentSchema.parse({ comment: ' New ', requestedBy: 'alice' }), {
+    assert.deepEqual(fundingAddedEditSchema.parse({ comment: ' New ', requestedBy: 'alice' }), {
       comment: 'New',
       requestedBy: 'alice',
     });
-    assert.equal(fundingAddedCommentSchema.parse({ comment: null, requestedBy: 'alice' }).comment, null);
-    assert.equal(fundingAddedCommentSchema.parse({ comment: '', requestedBy: 'alice' }).comment, null);
-    assert.ok(!fundingAddedCommentSchema.safeParse({ requestedBy: 'alice' }).success);
-    assert.ok(!fundingAddedCommentSchema.safeParse({ comment: 'x'.repeat(121), requestedBy: 'alice' }).success);
-    assert.ok(!fundingAddedCommentSchema.safeParse({ comment: 'x', requestedBy: 'a b' }).success);
+    assert.equal(fundingAddedEditSchema.parse({ comment: null, requestedBy: 'alice' }).comment, null);
+    assert.equal(fundingAddedEditSchema.parse({ comment: '', requestedBy: 'alice' }).comment, null);
+    const neither = fundingAddedEditSchema.safeParse({ requestedBy: 'alice' });
+    assert.ok(!neither.success);
+    assert.match(neither.error.issues[0]?.message ?? '', /label, a comment or both/);
+    assert.ok(!fundingAddedEditSchema.safeParse({ comment: 'x'.repeat(121), requestedBy: 'alice' }).success);
+    assert.ok(!fundingAddedEditSchema.safeParse({ comment: 'x', requestedBy: 'a b' }).success);
+  });
+
+  it('takes a change of the label by the rule of an addition, alone or with the comment', () => {
+    assert.deepEqual(fundingAddedEditSchema.parse({ label: ' Gateway ', requestedBy: 'alice' }), {
+      label: 'Gateway',
+      requestedBy: 'alice',
+    });
+    assert.deepEqual(fundingAddedEditSchema.parse({ label: 'Gateway', comment: '', requestedBy: 'alice' }), {
+      label: 'Gateway',
+      comment: null,
+      requestedBy: 'alice',
+    });
+    assert.equal(
+      fundingAddedEditSchema.parse({ label: 'x'.repeat(FUNDING_ADDED_LABEL_MAX_LENGTH), requestedBy: 'a' }).label
+        ?.length,
+      64,
+    );
+    assert.ok(!fundingAddedEditSchema.safeParse({ label: '   ', requestedBy: 'alice' }).success);
+    assert.ok(!fundingAddedEditSchema.safeParse({ label: null, requestedBy: 'alice' }).success);
+    assert.ok(!fundingAddedEditSchema.safeParse({ label: 'x'.repeat(65), requestedBy: 'alice' }).success);
+  });
+
+  it('answers a change with the item as listed and the label it had before', () => {
+    const batch = fundingAddedBatchEditAnswerSchema.parse({ ...addedBatch(), label: 'New', previousLabel: 'Old' });
+    assert.equal(batch.label, 'New');
+    assert.equal(batch.previousLabel, 'Old');
+    assert.ok(!fundingAddedBatchEditAnswerSchema.safeParse(addedBatch()).success);
+    const cheque = fundingAddedChequebookEditAnswerSchema.parse({ ...addedChequebook(), previousLabel: 'Old' });
+    assert.equal(cheque.previousLabel, 'Old');
+    assert.ok(!fundingAddedChequebookEditAnswerSchema.safeParse({ ...addedChequebook(), previousLabel: '' }).success);
   });
 
   it('lists an item with its comment, and reads one a manager sent without a comment as having none', () => {

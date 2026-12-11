@@ -17,12 +17,10 @@ import {
 } from '@mui/material';
 import type { AdminFundingNode, FundingTransferKind } from '@streaming-monorepo/web2-admin-common';
 
-import { shortHex } from '../../format';
-import { CopyButton } from '../CopyButton';
 import { acceptsAmountTyping, formatShort, formatUnits, readAmount } from './amounts';
 import { NO_DRAFT, nodeCaption, nodeName, TOKENS, type Drafts, type NodeDraft, type NodeGroup } from './balance';
 import { CHECKBOX_WIDTH } from './Ticks';
-import { monoFont } from '../../theme/createAdminTheme';
+import { ItemCard } from './ItemCard';
 
 const KINDS: readonly FundingTransferKind[] = ['xdai', 'xbzz'];
 
@@ -46,9 +44,12 @@ function Line({ children, end = false }: { children: ReactNode; end?: boolean })
   );
 }
 
-/** Whether the brand wallet may send to the node's address, as one chip; a changed one names the old one on hover. */
+/**
+ * A chip when the brand wallet may not send to the node's address yet: New address, or Address changed, which names
+ * the old one on hover. A confirmed address shows none.
+ */
 function PinChip({ node }: { node: AdminFundingNode }) {
-  if (node.pin === 'pinned') return <Chip size="small" variant="outlined" color="success" label="Confirmed" />;
+  if (node.pin === 'pinned') return null;
   if (node.pin === 'new') return <Chip size="small" variant="outlined" color="warning" label="New address" />;
   return (
     <Chip
@@ -62,40 +63,22 @@ function PinChip({ node }: { node: AdminFundingNode }) {
 }
 
 /**
- * A node in three lines: its name, which never wraps and has the whole label as its tooltip, then its stage and role,
- * then its wallet with a copy button and the state of its address. A read error comes under them. The Stamps tab's
- * rows show it too, under the batch the node pays for, and the Chequebooks tab's beside its chequebook.
+ * A node in three lines, on the shared {@link ItemCard}: its name, which never wraps and has the whole label as its
+ * tooltip, then its stage and role, then its wallet with a copy button and, while it is not confirmed, the chip that
+ * says so. A read error comes under them. The Stamps tab's rows show it too, under the batch the node pays for, and the
+ * Chequebooks tab's beside its chequebook.
  */
 export function NodeCard({ node, group }: { node: AdminFundingNode; group: NodeGroup }) {
   return (
-    <Stack spacing={0.25} sx={{ minWidth: 0 }}>
-      <Typography variant="body2" noWrap title={node.label}>
-        {nodeName(node, group)}
-      </Typography>
-      <Typography variant="caption" noWrap sx={{ color: 'text.secondary' }}>
-        {nodeCaption(node, group)}
-      </Typography>
-      <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
-        {node.walletAddress ? (
-          <>
-            <Typography variant="caption" sx={{ fontFamily: monoFont }}>
-              {shortHex(node.walletAddress)}
-            </Typography>
-            <CopyButton value={node.walletAddress} label="Wallet address" />
-          </>
-        ) : (
-          <Typography variant="caption" sx={{ color: 'text.secondary' }}>
-            Wallet not read
-          </Typography>
-        )}
-        <PinChip node={node} />
-      </Stack>
-      {node.readError ? (
-        <Typography variant="caption" sx={{ color: 'error.main' }}>
-          {node.readError}
-        </Typography>
-      ) : null}
-    </Stack>
+    <ItemCard
+      name={nodeName(node, group)}
+      title={node.label}
+      caption={nodeCaption(node, group)}
+      hex={node.walletAddress ? { value: node.walletAddress, label: 'Wallet address' } : null}
+      noHex="Wallet not read"
+      slot={<PinChip node={node} />}
+      error={node.readError}
+    />
   );
 }
 

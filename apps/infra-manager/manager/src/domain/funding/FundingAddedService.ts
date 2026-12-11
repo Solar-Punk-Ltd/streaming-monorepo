@@ -1,16 +1,23 @@
 import type {
   FundingAddedBatch,
   FundingAddedBatchAdd,
+  FundingAddedBatchEditAnswer,
   FundingAddedChequebook,
   FundingAddedChequebookAdd,
-  FundingAddedComment,
+  FundingAddedChequebookEditAnswer,
+  FundingAddedEdit,
   FundingInventory,
 } from '@streaming-monorepo/contracts';
 
 import { ChainEvidenceError } from '../errors/ChainEvidenceError.js';
 import { ChainReadError } from '../errors/ChainReadError.js';
 import { Logger } from '../Logger.js';
-import type { FundingAddedRow, FundingAddedStore } from './FundingAddedRepository.js';
+import type {
+  FundingAddedChange,
+  FundingAddedRow,
+  FundingAddedStore,
+  FundingAddedUpdate,
+} from './FundingAddedRepository.js';
 import { FundingApiError } from './FundingApiError.js';
 import { FUNDING_BLOCK_SECONDS, FUNDING_BZZ_TOKEN } from './FundingInventoryService.js';
 import {
@@ -45,9 +52,25 @@ function refused(message: string): FundingApiError {
   return new FundingApiError('added_refused', message);
 }
 
-/** What a comment change did, for the log. */
-function changed(request: FundingAddedComment): 'set' | 'cleared' {
-  return request.comment === null ? 'cleared' : 'set';
+/** Logs what a change did: a rename with the old and the new label, and a comment set or cleared. */
+function logChange(request: FundingAddedEdit, kind: 'batch' | 'chequebook', id: string, update: FundingAddedUpdate) {
+  if (request.label !== undefined && request.label !== update.previousLabel) {
+    logger.info(
+      `[Funding] ${request.requestedBy} renamed added ${kind} ${id} from "${update.previousLabel}" to "${request.label}"`,
+    );
+  }
+  if (request.comment !== undefined) {
+    const changed = request.comment === null ? 'cleared' : 'set';
+    logger.info(`[Funding] ${request.requestedBy} ${changed} the comment of added ${kind} ${id}`);
+  }
+}
+
+/** The fields of a change the store writes. */
+function changeOf(request: FundingAddedEdit): FundingAddedChange {
+  return {
+    ...(request.label !== undefined ? { label: request.label } : {}),
+    ...(request.comment !== undefined ? { comment: request.comment } : {}),
+  };
 }
 
 function chainSilent(err: unknown): boolean {
@@ -169,24 +192,25 @@ export class FundingAddedService {
   }
 
   /**
-   * Sets or clears the comment of a listed batch, and answers the batch as the inventory lists it, read from the
-   * postage contract now. Nothing changes on the chain. One that is not on the list is refused.
+   * Changes the label of a listed batch, sets or clears its comment, or both in one write, and answers the batch as the
+   * inventory lists it, read from the postage contract now, with the label it had before. Nothing changes on the chain.
+   * One that is not on the list is refused.
    */
-  async setBatchComment(batchId: string, request: FundingAddedComment): Promise<FundingAddedBatch> {
+  async editBatch(batchId: string, request: FundingAddedEdit): Promise<FundingAddedBatchEditAnswer> {
     const id = batchId.toLowerCase();
-    const row = await this.deps.store.setBatchComment(id, request.comment);
-    if (!row) throw refused('This batch is not on the list of added batches.');
-    logger.info(`[Funding] ${request.requestedBy} ${changed(request)} the comment of added batch ${id}`);
-    return this.batchOf(row);
+    const update = await this.deps.store.updateBatch(id, changeOf(request));
+    if (!update) throw refused('This batch is not on the list of added batches.');
+    logChange(request, 'batch', id, update);
+    return { ...(await this.batchOf(update.row)), previousLabel: update.previousLabel };
   }
 
-  /** Sets or clears the comment of a listed chequebook, and answers it with the xBZZ it holds now. */
-  async setChequebookComment(address: string, request: FundingAddedComment): Promise<FundingAddedChequebook> {
+  /** As {@link editBatch}, for a listed chequebook, answered with the xBZZ it holds now. */
+  async editChequebook(address: string, request: FundingAddedEdit): Promise<FundingAddedChequebookEditAnswer> {
     const id = address.toLowerCase();
-    const row = await this.deps.store.setChequebookComment(id, request.comment);
-    if (!row) throw refused('This chequebook is not on the list of added chequebooks.');
-    logger.info(`[Funding] ${request.requestedBy} ${changed(request)} the comment of added chequebook ${id}`);
-    return this.chequebookOf(row);
+    const update = await this.deps.store.updateChequebook(id, changeOf(request));
+    if (!update) throw refused('This chequebook is not on the list of added chequebooks.');
+    logChange(request, 'chequebook', id, update);
+    return { ...(await this.chequebookOf(update.row)), previousLabel: update.previousLabel };
   }
 
   /** Whether a chequebook is on the list, for the relay of a deposit. */

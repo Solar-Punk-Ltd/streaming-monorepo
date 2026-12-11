@@ -52,8 +52,9 @@ describe('the history kinds and groups', () => {
       'contract_approve',
       'contract_topup',
     ]);
-    assert.deepEqual(fundingHistoryKindsOf(['added']), ['added_add', 'added_remove', 'added_comment']);
+    assert.deepEqual(fundingHistoryKindsOf(['added']), ['added_add', 'added_remove', 'added_label', 'added_comment']);
     assert.equal(FUNDING_HISTORY_KIND_NAMES.added_comment, 'Comment changed');
+    assert.equal(FUNDING_HISTORY_KIND_NAMES.added_label, 'Renamed');
     assert.deepEqual(fundingHistoryKindsOf(['notification']), ['notice', 'test_notice']);
   });
 

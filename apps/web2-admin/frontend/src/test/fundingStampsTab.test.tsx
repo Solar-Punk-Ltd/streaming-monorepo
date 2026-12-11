@@ -140,7 +140,7 @@ describe('the batches', () => {
     expect(catalogue.getByText('0xaaaaaa…aaaaaa')).toHaveAttribute('title', BATCH.catalogue);
     expect(catalogue.getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
     expect(catalogue.getByText('uploader')).toBeInTheDocument();
-    expect(catalogue.getByText('Confirmed')).toBeInTheDocument();
+    expect(catalogue.queryByText('Confirmed')).not.toBeInTheDocument();
     expect(catalogue.getByText('20')).toBeInTheDocument();
     expect(catalogue.getByText('40 days')).toBeInTheDocument();
     expect(catalogue.getByText('25%')).toBeInTheDocument();

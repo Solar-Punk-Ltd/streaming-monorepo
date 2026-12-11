@@ -144,7 +144,7 @@ describe('the chequebooks', () => {
     // The node's card, its chequebook exactly, and its wallet to three decimals with the exact amount on hover.
     const uploader = rowOf('Main stage', 'stage-1-uploader');
     expect(uploader.getByText('Main stage · uploader')).toBeInTheDocument();
-    expect(uploader.getByText('Confirmed')).toBeInTheDocument();
+    expect(uploader.queryByText('Confirmed')).not.toBeInTheDocument();
     expect(uploader.getByText('Available')).toBeInTheDocument();
     expect(uploader.getByText('1.5 xBZZ')).toBeInTheDocument();
     expect(uploader.getByText('Total')).toBeInTheDocument();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Accordion,
   AccordionDetails,
@@ -51,9 +51,7 @@ import * as api from '../../api';
 import { copyText } from '../../clipboard';
 import { formatDateTime } from '../../dateUtil';
 import { errorMessage } from '../../errors';
-import { shortHex } from '../../format';
 import { monoFont } from '../../theme/createAdminTheme';
-import { CopyButton } from '../CopyButton';
 import { ModalDialog } from '../ModalDialog';
 import { useSnackbar } from '../Snackbar';
 import { txUrl } from './balance';
@@ -82,6 +80,7 @@ import {
   type HistorySortDirection,
   type HistorySortKey,
 } from './history';
+import { HexValue } from '../HexValue';
 
 /** A label with its value beside it, the value the label's next sibling. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -94,50 +93,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
         {children}
       </Typography>
     </Stack>
-  );
-}
-
-/** An id read character by character, short, with the whole of it on hover. */
-function Hex({ value }: { value: string }) {
-  return (
-    <Box component="span" title={value} sx={{ fontFamily: monoFont }}>
-      {shortHex(value)}
-    </Box>
-  );
-}
-
-/**
- * A value that copies itself whole when it is clicked, and says so: an address, a hash or an id. It shows the value
- * short, or whole when asked to, and the whole of it on hover.
- */
-function CopyOnClick({ value, label, whole = false }: { value: string; label: string; whole?: boolean }) {
-  const snackbar = useSnackbar();
-  const shown = whole ? value : shortHex(value);
-  const copy = async () => {
-    if ((await copyText(value)) === 'copied') snackbar.success(`${label} copied to your clipboard.`);
-    else snackbar.error(`Could not copy the ${label.toLowerCase()}.`);
-  };
-  return (
-    <Link
-      component="button"
-      type="button"
-      underline="hover"
-      title={`${value}\nClick to copy`}
-      aria-label={`Copy ${label.toLowerCase()} ${shown}`}
-      onClick={(event: MouseEvent) => {
-        event.stopPropagation();
-        void copy();
-      }}
-      sx={{
-        color: 'inherit',
-        fontFamily: monoFont,
-        verticalAlign: 'baseline',
-        textAlign: 'left',
-        overflowWrap: 'anywhere',
-      }}
-    >
-      {shown}
-    </Link>
   );
 }
 
@@ -183,9 +138,7 @@ function Target({ line }: { line: FundingHistoryLine }) {
     <Stack sx={{ alignItems: 'center' }}>
       {target.name ? <Typography variant="body2">{target.name}</Typography> : null}
       {target.address && target.addressLabel ? (
-        <Typography variant="caption" sx={{ ...ONE_LINE, color: 'text.secondary' }}>
-          (<CopyOnClick value={target.address} label={target.addressLabel} />)
-        </Typography>
+        <HexValue value={target.address} label={target.addressLabel} variant="caption" color="text.secondary" />
       ) : null}
       {target.note ? <Typography variant="caption">{target.note}</Typography> : null}
     </Stack>
@@ -241,12 +194,12 @@ function Detail({ line }: { line: FundingHistoryLine }) {
       return (
         <Stack spacing={0.5}>
           <Fact label="To">
-            <CopyOnClick value={line.detail.toAddress} label="Wallet address" whole />
+            <HexValue value={line.detail.toAddress} label="Wallet address" whole />
           </Fact>
           <Fact label="State">{ITEM_STATE_NAMES[line.detail.state]}</Fact>
           <Fact label="Block">{line.detail.blockNumber ?? '—'}</Fact>
           <Fact label="Part of send">
-            <Hex value={line.detail.bulkId} />
+            <HexValue value={line.detail.bulkId} label="Operation id" />
           </Fact>
         </Stack>
       );
@@ -262,7 +215,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           <Fact label="Amount per chunk">{line.detail.amountPerChunkPlur} PLUR</Fact>
           {line.detail.replacesBatchId ? (
             <Fact label="In place of">
-              <CopyOnClick value={line.detail.replacesBatchId} label="Batch id" />
+              <HexValue value={line.detail.replacesBatchId} label="Batch id" />
             </Fact>
           ) : null}
           <Fact label="State">{purchaseStateName(line.detail.state)}</Fact>
@@ -289,7 +242,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           <Fact label="Amount per chunk">{line.detail.amountPerChunkPlur} PLUR</Fact>
           <Fact label="State">{ITEM_STATE_NAMES[line.detail.state]}</Fact>
           <Fact label="Part of operation">
-            <Hex value={line.detail.bulkId} />
+            <HexValue value={line.detail.bulkId} label="Operation id" />
           </Fact>
         </Stack>
       );
@@ -301,7 +254,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           </Fact>
           <Fact label="State">{ITEM_STATE_NAMES[line.detail.state]}</Fact>
           <Fact label="Part of operation">
-            <Hex value={line.detail.bulkId} />
+            <HexValue value={line.detail.bulkId} label="Operation id" />
           </Fact>
         </Stack>
       );
@@ -313,7 +266,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           <Fact label="Available then">{xbzzExact(line.detail.availablePlur)}</Fact>
           <Fact label="State">{ITEM_STATE_NAMES[line.detail.state]}</Fact>
           <Fact label="Part of operation">
-            <Hex value={line.detail.bulkId} />
+            <HexValue value={line.detail.bulkId} label="Operation id" />
           </Fact>
         </Stack>
       );
@@ -324,7 +277,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
         <Stack spacing={0.5}>
           <Fact label="Paid by">The brand wallet, by contract</Fact>
           <Fact label={line.kind === 'contract_deposit' ? 'Chequebook' : 'Contract'}>
-            <CopyOnClick
+            <HexValue
               value={line.detail.toAddress}
               label={line.kind === 'contract_deposit' ? 'Chequebook address' : 'Contract address'}
               whole
@@ -336,7 +289,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           <Fact label="State">{ITEM_STATE_NAMES[line.detail.state]}</Fact>
           <Fact label="Block">{line.detail.blockNumber ?? '—'}</Fact>
           <Fact label="Part of operation">
-            <Hex value={line.detail.bulkId} />
+            <HexValue value={line.detail.bulkId} label="Operation id" />
           </Fact>
         </Stack>
       );
@@ -345,7 +298,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
       return (
         <Stack spacing={0.5}>
           <Fact label={line.detail.added === 'batch' ? 'Batch' : 'Chequebook'}>
-            <CopyOnClick
+            <HexValue
               value={line.detail.id}
               label={line.detail.added === 'batch' ? 'Batch id' : 'Chequebook address'}
               whole
@@ -354,11 +307,27 @@ function Detail({ line }: { line: FundingHistoryLine }) {
           <Fact label="On chain">Nothing changed</Fact>
         </Stack>
       );
+    case 'added_label':
+      return (
+        <Stack spacing={0.5}>
+          <Fact label={line.detail.added === 'batch' ? 'Batch' : 'Chequebook'}>
+            <HexValue
+              value={line.detail.id}
+              label={line.detail.added === 'batch' ? 'Batch id' : 'Chequebook address'}
+              whole
+            />
+          </Fact>
+          <Fact label="Label">
+            {line.detail.previousLabel} → {line.detail.label}
+          </Fact>
+          <Fact label="On chain">Nothing changed</Fact>
+        </Stack>
+      );
     case 'added_comment':
       return (
         <Stack spacing={0.5}>
           <Fact label={line.detail.added === 'batch' ? 'Batch' : 'Chequebook'}>
-            <CopyOnClick
+            <HexValue
               value={line.detail.id}
               label={line.detail.added === 'batch' ? 'Batch id' : 'Chequebook address'}
               whole
@@ -376,7 +345,7 @@ function Detail({ line }: { line: FundingHistoryLine }) {
         <Box component="ul" sx={{ m: 0, pl: 2.5 }} aria-label="Stamps">
           {line.detail.stamps.map((stamp) => (
             <li key={stamp.batchId}>
-              <CopyOnClick value={stamp.batchId} label="Batch id" />
+              <HexValue value={stamp.batchId} label="Batch id" />
               {stamp.nodeId ? ` on ${stamp.nodeId}` : null}
             </li>
           ))}
@@ -447,11 +416,11 @@ function DebugDetails({ line }: { line: FundingHistoryLine }) {
         <Stack spacing={1}>
           <Stack spacing={0.5}>
             <Fact label="Line id">
-              <CopyOnClick value={line.id} label="Line id" whole />
+              <HexValue value={line.id} label="Line id" whole />
             </Fact>
             {line.node ? (
               <Fact label="Node id">
-                <CopyOnClick value={line.node.id} label="Node id" whole />
+                <HexValue value={line.node.id} label="Node id" whole />
               </Fact>
             ) : null}
             <Fact label="Moment, UTC">{line.at}</Fact>
@@ -540,11 +509,7 @@ function Line({ line, onDetails }: { line: FundingHistoryLine; onDetails: () => 
         />
       </TableCell>
       <TableCell sx={ONE_LINE}>
-        {line.txHash ? (
-          <Link href={txUrl(line.txHash)} target="_blank" rel="noopener noreferrer" sx={{ fontFamily: monoFont }}>
-            {shortHex(line.txHash)}
-          </Link>
-        ) : null}
+        {line.txHash ? <HexValue value={line.txHash} label="Transaction hash" href={txUrl(line.txHash)} /> : null}
       </TableCell>
     </TableRow>
   );
@@ -572,7 +537,7 @@ function LineDetails({ line, onClose }: { line: FundingHistoryLine; onClose: () 
                   {target.name ? <span>{target.name}</span> : null}
                   {target.address && target.addressLabel ? (
                     <span>
-                      <CopyOnClick value={target.address} label={target.addressLabel} whole />
+                      <HexValue value={target.address} label={target.addressLabel} whole />
                     </span>
                   ) : null}
                   {target.note ? <span>{target.note}</span> : null}
@@ -585,17 +550,7 @@ function LineDetails({ line, onClose }: { line: FundingHistoryLine; onClose: () 
             {line.reason ? <Fact label="Why it failed">{line.reason}</Fact> : null}
             <Fact label="Transaction">
               {line.txHash ? (
-                <Stack component="span" direction="row" sx={{ alignItems: 'center' }}>
-                  <Link
-                    href={txUrl(line.txHash)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    sx={{ fontFamily: monoFont, overflowWrap: 'anywhere' }}
-                  >
-                    {line.txHash}
-                  </Link>
-                  <CopyButton value={line.txHash} label="Transaction hash" />
-                </Stack>
+                <HexValue value={line.txHash} label="Transaction hash" href={txUrl(line.txHash)} whole />
               ) : (
                 '—'
               )}

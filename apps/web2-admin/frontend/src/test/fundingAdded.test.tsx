@@ -30,6 +30,7 @@ import {
   hasTickBox,
   whyNoTickBox,
 } from '../components/funding/stamps';
+import { shortHex } from '../format';
 import { FundingPage } from '../pages/FundingPage';
 import {
   ADDED_BATCH_ID,
@@ -216,6 +217,12 @@ describe('the Stamps tab: added batches', () => {
     const table = within(screen.getByRole('table', { name: 'Added batches' }));
     expect(table.getByText('Partner batch')).toBeInTheDocument();
     expect(table.queryByText(/pays for it by contract/)).not.toBeInTheDocument();
+    // With no comment, the pencil and the trash end the label's line, as a node's chip ends its address line.
+    const lastLine = table
+      .getByRole('button', { name: 'Edit the added batch Partner batch' })
+      .closest('div')?.parentElement;
+    expect(lastLine).toContainElement(table.getByText('Partner batch'));
+    expect(lastLine).toContainElement(table.getByRole('button', { name: 'Remove the added batch Partner batch' }));
     expect(table.getByRole('checkbox', { name: 'Top up the added batch Partner batch' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Add batch' }));
@@ -251,13 +258,25 @@ describe('the Stamps tab: added batches', () => {
     await openTab('Stamps');
 
     const table = within(screen.getByRole('table', { name: 'Added batches' }));
-    expect(table.getByText('Gateway batch')).toBeInTheDocument();
+    // The card of a node's: the label, then the comment as its grey caption, whole on hover, which the pencil and the
+    // trash end. The batch id stays on the batch line above.
+    const comment = table.getByText('Gateway batch');
+    expect(comment).toHaveAttribute('title', 'Gateway batch');
+    expect(table.getByText('Partner batch').compareDocumentPosition(comment)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const lastLine = table
+      .getByRole('button', { name: 'Edit the added batch Partner batch' })
+      .closest('div')?.parentElement;
+    expect(lastLine).toContainElement(comment);
+    expect(lastLine).not.toContainElement(table.getByText('Partner batch'));
+    expect(table.getByText(shortHex(ADDED_BATCH_ID))).toHaveAttribute('title', ADDED_BATCH_ID);
     // The pencil stands beside the trash button of each added batch, and of nothing else.
-    expect(screen.getAllByRole('button', { name: /^Comment on / })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Edit the added / })).toHaveLength(1);
 
-    fireEvent.click(table.getByRole('button', { name: 'Comment on the added batch Partner batch' }));
-    let dialog = within(await screen.findByRole('dialog', { name: 'Comment on Partner batch' }));
+    fireEvent.click(table.getByRole('button', { name: 'Edit the added batch Partner batch' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Edit Partner batch' }));
     expect(dialog.queryByLabelText('Your password')).not.toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(dialog.getByLabelText('Label')).toHaveValue('Partner batch');
     expect(dialog.getByLabelText('Comment')).toHaveValue('Gateway batch');
     fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: 'x'.repeat(121) } });
     expect(dialog.getByText('A comment is 120 characters at most.')).toBeInTheDocument();
@@ -271,16 +290,58 @@ describe('the Stamps tab: added batches', () => {
       path: fundingAddedBatchAdminPath(ADDED_BATCH_ID),
       body: { comment: 'Second gateway' },
     });
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Comment on Partner batch' })).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Partner batch' })).not.toBeInTheDocument());
 
-    fireEvent.click(table.getByRole('button', { name: 'Comment on the added batch Partner batch' }));
-    dialog = within(await screen.findByRole('dialog', { name: 'Comment on Partner batch' }));
+    fireEvent.click(table.getByRole('button', { name: 'Edit the added batch Partner batch' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'Edit Partner batch' }));
     fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: '   ' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]?.body).toEqual({ comment: null });
+  });
+
+  it('renames an added batch with the pencil, sending the label alone or with the comment, and nothing unchanged', async () => {
+    const sent: { method: string; path: string; body: unknown }[] = [];
+    serve(() => makeStampView({ addedBatches: [makeAddedBatch({ label: 'operator', comment: 'Chat' })] }), sent);
+    await openTab('Stamps');
+
+    const table = within(screen.getByRole('table', { name: 'Added batches' }));
+    fireEvent.mouseOver(table.getByRole('button', { name: 'Edit the added batch operator' }));
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Edit');
+    fireEvent.click(table.getByRole('button', { name: 'Edit the added batch operator' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Edit operator' }));
+
+    // Saved unchanged, it sends nothing and closes.
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit operator' })).not.toBeInTheDocument());
+    expect(sent).toEqual([]);
+
+    fireEvent.click(table.getByRole('button', { name: 'Edit the added batch operator' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'Edit operator' }));
+    fireEvent.change(dialog.getByLabelText('Label'), { target: { value: 'x'.repeat(65) } });
+    expect(dialog.getByText('A label is 64 characters at most.')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText('Label'), { target: { value: '   ' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await dialog.findByText('Type a label.')).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    fireEvent.change(dialog.getByLabelText('Label'), { target: { value: ' Gateway ' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'PATCH',
+      path: fundingAddedBatchAdminPath(ADDED_BATCH_ID),
+      body: { label: 'Gateway' },
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit operator' })).not.toBeInTheDocument());
+
+    fireEvent.click(table.getByRole('button', { name: 'Edit the added batch operator' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'Edit operator' }));
+    fireEvent.change(dialog.getByLabelText('Label'), { target: { value: 'Events' } });
+    fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: 'Paid by the events team' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]?.body).toEqual({ label: 'Events', comment: 'Paid by the events team' });
   });
 
   it('removes an added batch behind the password', async () => {
@@ -311,7 +372,8 @@ describe('the Chequebooks tab: added chequebooks', () => {
 
     const table = within(screen.getByRole('table', { name: 'Chequebooks of Added chequebooks' }));
     const row = within(table.getByText('Partner chequebook').closest('tr') as HTMLElement);
-    expect(row.getByText(ADDED_CHEQUEBOOK_ADDRESS)).toBeInTheDocument();
+    expect(row.getByText(shortHex(ADDED_CHEQUEBOOK_ADDRESS))).toHaveAttribute('title', ADDED_CHEQUEBOOK_ADDRESS);
+    expect(row.getByRole('button', { name: 'copy chequebook address' })).toBeInTheDocument();
     expect(row.queryByText(CONTRACT_PAYER_TEXT)).not.toBeInTheDocument();
     expect(row.getByText('Total')).toBeInTheDocument();
     expect(row.queryByText('Available')).not.toBeInTheDocument();
@@ -350,15 +412,30 @@ describe('the Chequebooks tab: added chequebooks', () => {
     const table = within(screen.getByRole('table', { name: 'Chequebooks of Added chequebooks' }));
     const row = within(table.getByText('Partner chequebook').closest('tr') as HTMLElement);
     expect(row.getByText('Viewer node')).toBeInTheDocument();
+    // A node's card: the label, the comment as its caption, then the address with its copy button, and the pencil and
+    // the trash where a node's chip sits.
+    const address = row.getByText(shortHex(ADDED_CHEQUEBOOK_ADDRESS));
+    expect(row.getByText('Viewer node').compareDocumentPosition(address)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const addressLine = row
+      .getByRole('button', { name: 'Edit the added chequebook Partner chequebook' })
+      .closest('div')?.parentElement;
+    expect(addressLine).toContainElement(address);
+    expect(addressLine).toContainElement(row.getByRole('button', { name: 'copy chequebook address' }));
+    expect(addressLine).toContainElement(
+      row.getByRole('button', { name: 'Remove the added chequebook Partner chequebook' }),
+    );
+    expect(addressLine).not.toContainElement(row.getByText('Viewer node'));
     expect(row.queryByText(CONTRACT_PAYER_TEXT)).not.toBeInTheDocument();
     expect(row.getByText('Brand wallet')).toBeInTheDocument();
     // A gateway's chequebook keeps the sentence, and has no pencil.
     expect(screen.getByText(CONTRACT_PAYER_TEXT)).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Comment on / })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Edit the added / })).toHaveLength(1);
 
-    fireEvent.click(row.getByRole('button', { name: 'Comment on the added chequebook Partner chequebook' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Comment on Partner chequebook' }));
+    fireEvent.click(row.getByRole('button', { name: 'Edit the added chequebook Partner chequebook' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit Partner chequebook' }));
+    expect(dialog.queryByLabelText('Your password')).not.toBeInTheDocument();
     expect(dialog.getByLabelText('Comment')).toHaveValue('Viewer node');
+    fireEvent.change(dialog.getByLabelText('Label'), { target: { value: 'Viewer' } });
     fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: 'Second viewer' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
 
@@ -366,7 +443,7 @@ describe('the Chequebooks tab: added chequebooks', () => {
     expect(sent[0]).toEqual({
       method: 'PATCH',
       path: fundingAddedChequebookAdminPath(ADDED_CHEQUEBOOK_ADDRESS),
-      body: { comment: 'Second viewer' },
+      body: { label: 'Viewer', comment: 'Second viewer' },
     });
   });
 

@@ -4,6 +4,7 @@ import type { AutoTopUpView } from '@streaming-monorepo/web2-admin-common';
 
 import { CHEQUEBOOK_WARNING_EMPTY, XDAI_WARNING_EMPTY } from '../components/funding/autoTopUp';
 import { formatAgo, formatDateTime } from '../dateUtil';
+import { shortHex } from '../format';
 import { FundingPage } from '../pages/FundingPage';
 import { BATCH, makeAutoTopUpView, makeChannelStatus, makeMark, makeView, xbzz } from './fundingFixtures';
 import { jsonError, jsonOk, mockFetch, renderWithProviders, type Route } from './helpers';
@@ -108,6 +109,8 @@ describe('the Auto top-up tab', () => {
     const coming = within(await screen.findByRole('table', { name: 'Top-ups coming up' }));
     const row = within(coming.getByText('pool-360p').closest('tr') as HTMLElement);
     expect(row.getByText(formatDateTime('2026-10-06T08:00:00.000Z'))).toBeInTheDocument();
+    expect(row.getByText(shortHex(BATCH.rung))).toHaveAttribute('title', BATCH.rung);
+    expect(row.getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
     expect(coming.getByRole('columnheader', { name: 'Time Left (Current)' })).toBeInTheDocument();
     expect(coming.queryByRole('columnheader', { name: 'Days' })).not.toBeInTheDocument();
     expect(row.getByText('2 days 5 h')).toBeInTheDocument();
