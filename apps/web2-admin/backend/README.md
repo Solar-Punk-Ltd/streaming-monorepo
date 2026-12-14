@@ -1912,8 +1912,9 @@ the user's name: `funding.auto_topup.settings`, `.mark`, `.unmark`, `.job` and `
 A marked stamp shows a coming top-up while its alert is recorded and the manager's inventory reads it with a price of
 postage: the figures are the alert's, which the alert job records again within a tick once a top-up of the stamp is
 confirmed or the numbers are saved, and when it falls due is the plan's now, as is `ttlSeconds`, the stamp's time left
-in the inventory read for the view. `sendAt` is the end of the alert's wait, while something is sent for it and the
-alert was given.
+in the inventory read for the view. `sendAt` is when the wallet job sends for it, while something is sent for it and
+the alert was given: once it is due and the alert's wait is over, or once it has under two look-aheads left, whichever
+comes first.
 
 The settings carry two floors in base units: `xdaiWarningWei`, the brand wallet's xDAI, and `chequebookWarningPlur`,
 what a node's chequebook can pay out, 1 xBZZ (`10000000000000000`) by default. The alert job raises a warning of kind
