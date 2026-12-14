@@ -8,7 +8,7 @@ services:
   # --- Bee Nodes ---
 
   bee-uploader:
-    image: ethersphere/bee:2.8.3@sha256:3a03e58a693e91d0cc631325423124cf59dc7c2461f5977e16848defde41cdc1
+    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
     profiles: ['bee-uploader']
     restart: unless-stopped
     logging: *default-logging
@@ -60,7 +60,7 @@ services:
   # batch. Four nodes is four things to fund and four batches to watch, which is the cost of the
   # measurement being honest rather than an accident of one node's ceiling.
   bee-uploader-480p:
-    image: ethersphere/bee:2.8.3@sha256:3a03e58a693e91d0cc631325423124cf59dc7c2461f5977e16848defde41cdc1
+    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
     profiles: ['bee-uploader-480p']
     restart: unless-stopped
     logging: *default-logging
@@ -85,7 +85,7 @@ services:
       - --password-file=/home/bee/.bee/password
 
   bee-uploader-720p:
-    image: ethersphere/bee:2.8.3@sha256:3a03e58a693e91d0cc631325423124cf59dc7c2461f5977e16848defde41cdc1
+    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
     profiles: ['bee-uploader-720p']
     restart: unless-stopped
     logging: *default-logging
@@ -110,7 +110,7 @@ services:
       - --password-file=/home/bee/.bee/password
 
   bee-uploader-1080p:
-    image: ethersphere/bee:2.8.3@sha256:3a03e58a693e91d0cc631325423124cf59dc7c2461f5977e16848defde41cdc1
+    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
     profiles: ['bee-uploader-1080p']
     restart: unless-stopped
     logging: *default-logging
@@ -135,7 +135,7 @@ services:
       - --password-file=/home/bee/.bee/password
 
   bee-gateway:
-    image: ethersphere/bee:2.8.3@sha256:3a03e58a693e91d0cc631325423124cf59dc7c2461f5977e16848defde41cdc1
+    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
     profiles: ['bee-gateway']
     restart: unless-stopped
     logging: *default-logging
@@ -155,13 +155,14 @@ services:
       - start
       - --api-addr=${BEE_GATEWAY_API_LISTEN:-${HOST_NETWORK_LISTEN:-}}:${BEE_GATEWAY_API_PORT:-1733}
       - --p2p-addr=:${BEE_GATEWAY_P2P_PORT:-1734}
-      # ⛔ These two lines ARE the mode, and the endpoint is the half that decides it. Bee reads
-      # `pkg/node/node.go:1605` isChainEnabled: `chainDisabled := swapEndpoint == ""`, `lightMode :=
-      # !o.FullNodeMode`, and only those two together give ultra-light. `--swap-enable` takes no
-      # part in the decision, it is only refused at node.go:429 when swap is asked for without a
-      # chain. So an endpoint left set here keeps the chain ON however the other flags read: the
-      # node comes up as plain `light`, replays the postage contract for about three minutes on
-      # every empty data dir and answers 503 throughout, and gains nothing for it.
+      # ⛔ These two lines ARE the mode, and the endpoint is the half that decides it. With
+      # `--node-mode` unset, Bee 2.8.4 infers the mode in `cmd/bee/cmd/start.go`
+      # resolveLegacyNodeMode: `--full-node` gives full, an endpoint gives light, and only neither
+      # gives ultra-light. Bee v2.11.0 drops this inference and requires `--node-mode`.
+      # `--swap-enable` takes no part in the decision, it is only refused when swap is asked for
+      # without a chain. So an endpoint left set here keeps the chain ON however the other flags
+      # read: the node comes up as plain `light`, replays the postage contract for about three
+      # minutes on every empty data dir and answers 503 throughout, and gains nothing for it.
       #
       # A node's mode is chosen when the node is created, so the two flags below are settings and
       # their defaults start an ultra-light gateway. A deployment that sets neither key gets that
