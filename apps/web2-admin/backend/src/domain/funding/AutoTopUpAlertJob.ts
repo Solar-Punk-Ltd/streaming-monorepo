@@ -62,8 +62,9 @@ import { estimateDepthsOf, stampNameOf } from './autoTopUpReadings.js';
  *   once a top-up of the stamp was confirmed after it, and when the numbers were saved after it, since it covers one
  *   top-up at the numbers it was recorded under;
  * - clears the alert of a stamp that is healthy again, which a top-up makes it, or that expired;
- * - sends the "top-ups coming up" notice when a stamp turns upcoming, at most once a day, listing every recorded alert
- *   not given yet, and with no notification channel on counts an alert as given when it is recorded;
+ * - sends the "top-ups coming up" notice when a stamp turns upcoming, listing every recorded alert not given yet: at
+ *   most once a day, but at the next run for a stamp already due and after the numbers are saved or a stamp is marked;
+ *   with no notification channel on it counts an alert as given when it is recorded;
  * - raises, words anew and clears the warnings, and sends each one's first notice at once and the daily repeats of the
  *   standing ones together; a node's chequebook under the chequebook warning is warned about for every node the
  *   manager lists, whether or not any stamp is marked;
@@ -495,8 +496,11 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
 
   /**
    * Gives the recorded alerts not given yet. With a channel on, the "top-ups coming up" notice goes once a stamp among
-   * them is upcoming or due, at most once a day, and lists every one of them; they count as given once one channel
-   * took it. With no channel on each counts as given when it was recorded, since the tab has shown it since.
+   * them is upcoming or due, and lists every one of them; they count as given once one channel took it. It goes at
+   * most once a day for stamps that turned upcoming as time passed. A stamp among them already due, or marked since the
+   * last notice, and the numbers saved since then, send it at this run, so what the tab shows after a change is told
+   * at once and the wallet job's wait starts. With no channel on each counts as given when it was recorded, since the
+   * tab has shown it since.
    */
   private async giveComingAlerts(
     input: AlertJobInput,
@@ -520,8 +524,14 @@ export class AutoTopUpAlertJob implements AutoTopUpJobRunner {
       }
       return null;
     }
-    const turned = ungiven.some((stamp) => stamp.plan.phase !== 'healthy');
-    if (!turned || msSince(noticesRow.lastComingAt, now) < ONCE_PER_MS) return null;
+    const turned = ungiven.filter((stamp) => stamp.plan.phase !== 'healthy');
+    if (turned.length === 0) return null;
+    const last = noticesRow.lastComingAt;
+    const changedSince = (at: Date | null) => at !== null && (last === null || at.getTime() > last.getTime());
+    const atOnce =
+      changedSince(input.settingsSavedAt) ||
+      turned.some((stamp) => stamp.plan.phase === 'due' || changedSince(stamp.mark.markedAt));
+    if (!atOnce && msSince(last, now) < ONCE_PER_MS) return null;
 
     const topUps: ComingTopUpText[] = ungiven.map((stamp) => ({
       stamp: stamp.reading.name,

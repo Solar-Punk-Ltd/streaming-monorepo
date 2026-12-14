@@ -248,6 +248,70 @@ describe('the alert job records an alert', () => {
     assert.equal(alertOf(BATCH_2)?.alertedAt?.getTime(), at(DAY).getTime());
   });
 
+  describe('sends it within the day', () => {
+    it('for a stamp already due whose alert was not given', async () => {
+      await run(input({ [BATCH_1]: operable(BATCH_1, 7.5 * DAY, RICH) }, T0));
+      await run(
+        input(
+          { [BATCH_1]: operable(BATCH_1, 7.25 * DAY, RICH), [BATCH_2]: operable(BATCH_2, 6.5 * DAY, RICH) },
+          at(6 * HOUR),
+        ),
+      );
+      assert.equal(notifier.sent.length, 2);
+      assert.equal(notifier.sent[1]!.title, '[Funding] 1 stamp top-up coming up');
+      assert.match(notifier.sent[1]!.text, /Stage c2/);
+      assert.equal(alertOf(BATCH_2)?.alertedAt?.getTime(), at(6 * HOUR).getTime());
+      assert.equal(store.noticesRow.lastComingAt?.getTime(), at(6 * HOUR).getTime());
+    });
+
+    it('at the first run after the numbers are saved', async () => {
+      await run(input({ [BATCH_1]: operable(BATCH_1, 7.5 * DAY, RICH) }, T0));
+      // Under the new numbers the stamp with 9.5 days left is within a look-ahead of its top-up.
+      const saved = {
+        settings: { ...AUTO_TOPUP_DEFAULTS, topUpUnderDays: 9, topUpToDays: 16 },
+        settingsSavedAt: at(HOUR),
+      };
+      await run(
+        input(
+          { [BATCH_1]: operable(BATCH_1, 7.4 * DAY, RICH), [BATCH_2]: operable(BATCH_2, 9.5 * DAY, RICH) },
+          at(2 * HOUR),
+          saved,
+        ),
+      );
+      assert.equal(notifier.sent.length, 2);
+      assert.match(notifier.sent[1]!.text, /Stage c2/);
+      assert.equal(alertOf(BATCH_2)?.alertedAt?.getTime(), at(2 * HOUR).getTime());
+    });
+
+    it('at the first run after a stamp is marked', async () => {
+      await run(input({ [BATCH_1]: operable(BATCH_1, 7.5 * DAY, RICH) }, T0));
+      await store.mark([{ batchId: BATCH_3, nodeId: 'node-a', nodeLabel: 'node-a label' }], 'operator', at(HOUR));
+      await run(
+        input(
+          { [BATCH_1]: operable(BATCH_1, 7.4 * DAY, RICH), [BATCH_3]: operable(BATCH_3, 7.6 * DAY, RICH) },
+          at(2 * HOUR),
+        ),
+      );
+      assert.equal(notifier.sent.length, 2);
+      assert.match(notifier.sent[1]!.text, /Stage d3/);
+      assert.equal(alertOf(BATCH_3)?.alertedAt?.getTime(), at(2 * HOUR).getTime());
+    });
+
+    it('but not for a stamp that turned upcoming as time passed, with the numbers saved before the last notice', async () => {
+      const history = { settingsSavedAt: at(-HOUR) };
+      await run(input({ [BATCH_1]: operable(BATCH_1, 7.5 * DAY, RICH) }, T0, history));
+      await run(
+        input(
+          { [BATCH_1]: operable(BATCH_1, 7.25 * DAY, RICH), [BATCH_2]: operable(BATCH_2, 7.6 * DAY, RICH) },
+          at(6 * HOUR),
+          history,
+        ),
+      );
+      assert.equal(notifier.sent.length, 1);
+      assert.equal(alertOf(BATCH_2)?.alertedAt, null);
+    });
+  });
+
   it('with no channel on, counts an alert given when it is recorded, and sends nothing', async () => {
     notifier.isOn = false;
     const outcome = await run(input({ [BATCH_1]: operable(BATCH_1, 7.5 * DAY, RICH) }, T0));
@@ -431,9 +495,9 @@ describe('an alert covers one top-up', () => {
       );
       const grown = alertOf(BATCH_1)!;
       assert.ok(BigInt(grown.sendPlur) > BigInt(first.sendPlur));
-      assert.equal(grown.alertedAt, null);
+      assert.equal(grown.alertedAt?.getTime(), at(HOUR).getTime(), 'given afresh, by a new notice at this run');
+      assert.equal(notifier.sent.length, 2);
 
-      store.markRows.get(BATCH_1)!.alert = { ...grown, alertedAt: at(2 * HOUR) };
       await run(
         input({ [BATCH_1]: operable(BATCH_1, 3.4 * DAY, SHORT_OF_GAS) }, at(3 * HOUR), {
           settings: UNDER_3_TO_4,
@@ -444,7 +508,8 @@ describe('an alert covers one top-up', () => {
       assert.ok(BigInt(gas.sendPlur) <= BigInt(grown.sendPlur), 'the send is within the last one');
       assert.equal(gas.gasSend, true);
       assert.equal(gas.days, 1);
-      assert.equal(gas.alertedAt, null, 'the notice given named no gas');
+      assert.equal(gas.alertedAt?.getTime(), at(3 * HOUR).getTime(), 'the notice given named no gas: a new one went');
+      assert.equal(notifier.sent.length, 3);
     });
   });
 
