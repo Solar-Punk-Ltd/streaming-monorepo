@@ -107,11 +107,11 @@ To debug the uploader natively, set `stream-uploader` to `"native"` and run it o
 
 | Service              | Image                                             | What it is                                                                            |
 | -------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `bee-uploader`       | `ethersphere/bee:2.8.3`                           | The Bee node that publishes, and the 360p rung's node                                 |
-| `bee-uploader-480p`  | `ethersphere/bee:2.8.3`                           | The 480p rung's own Bee node. Off by default                                          |
-| `bee-uploader-720p`  | `ethersphere/bee:2.8.3`                           | The 720p rung's own Bee node. Off by default                                          |
-| `bee-uploader-1080p` | `ethersphere/bee:2.8.3`                           | The 1080p rung's own Bee node. Off by default                                         |
-| `bee-gateway`        | `ethersphere/bee:2.8.3`                           | The Bee node viewers read through                                                     |
+| `bee-uploader`       | `ethersphere/bee:2.8.4`                           | The Bee node that publishes, and the 360p rung's node                                 |
+| `bee-uploader-480p`  | `ethersphere/bee:2.8.4`                           | The 480p rung's own Bee node. Off by default                                          |
+| `bee-uploader-720p`  | `ethersphere/bee:2.8.4`                           | The 720p rung's own Bee node. Off by default                                          |
+| `bee-uploader-1080p` | `ethersphere/bee:2.8.4`                           | The 1080p rung's own Bee node. Off by default                                         |
+| `bee-gateway`        | `ethersphere/bee:2.8.4`                           | The Bee node viewers read through                                                     |
 | `stream-uploader`    | Built from `Dockerfile.uploader`                  | Receives segments and publishes them to Swarm                                         |
 | `srs`                | `ghcr.io/solar-punk-ltd/swarm-srs:6.0-r2-swarm.5` | SRT and RTMP to HLS, ABR transcode. See the [engines reference](../engines/README.md) |
 | `ome`                | `airensoft/ovenmediaengine:v0.21.0`               | SRT ingest. The uploader pulls HLS over HTTP                                          |
