@@ -255,6 +255,35 @@ describe("stamp auto top-up's view", () => {
     assert.equal(view.dailyCeilingPlur, (BigInt(estimate) / 2n).toString());
   });
 
+  it('says the send goes once the stamp is due and its alert a look-ahead old, or under two look-aheads', async () => {
+    const { service, store, manager } = setup();
+    const inventory = stampInventory();
+    // The stage's batch is due and has two look-aheads left in 12 hours. The catalogue's falls due in 36 hours.
+    inventory.stages[0]!.nodes[0]!.batch = fundingBatch({ ttlSeconds: 2.5 * DAY });
+    inventory.catalogue!.batch = fundingBatch({ batchId: BATCH_CATALOGUE, depth: 18, ttlSeconds: 8.5 * DAY });
+    manager!.inventoryAnswer = inventory;
+    await service.setMarks(TEST_OPERATOR, true, [
+      { nodeId: NODE_A, batchId: BATCH_STAGE },
+      { nodeId: NODE_CATALOGUE, batchId: BATCH_CATALOGUE },
+    ]);
+    const alertedAt = new Date(NOW - 3600_000);
+    const alert = {
+      days: 7,
+      costPlur: '1000',
+      costWithMarginPlur: '1100',
+      sendPlur: '400',
+      gasSend: false,
+      recordedAt: alertedAt,
+      alertedAt,
+    };
+    await store.setAlert(BATCH_STAGE, alert);
+    await store.setAlert(BATCH_CATALOGUE, alert);
+
+    const [stage, catalogue] = (await service.view()).stamps;
+    assert.equal(stage?.coming?.sendAt, new Date(NOW + 0.5 * DAY * 1000).toISOString());
+    assert.equal(catalogue?.coming?.sendAt, new Date(NOW + 1.5 * DAY * 1000).toISOString());
+  });
+
   it("names the node of a low chequebook's warning, with its label while the manager lists it", async () => {
     const { service, store, manager } = setup();
     const at = new Date(NOW);

@@ -341,8 +341,8 @@ export class StampAutoTopUpService {
 /**
  * The top-up coming for a marked stamp, from its recorded alert and its plan at today's price, or null while no alert
  * is recorded. The figures are the alert's, which the wallet job sends by; `due`, `dueAt` and `ttlSeconds`, the
- * stamp's time left as the manager reads it now, are the plan's now. `sendAt` is the end of the alert's wait, while
- * something is sent for it and the alert was given.
+ * stamp's time left as the manager reads it now, are the plan's now. `sendAt` is when the wallet job sends for it, while
+ * something is sent for it and the alert was given ({@link sendMoment}).
  */
 function comingOf(
   mark: AutoTopUpMarkRow,
@@ -366,7 +366,25 @@ function comingOf(
     alertedAt: alert.alertedAt?.toISOString() ?? null,
     sendAt:
       sends && alert.alertedAt
-        ? new Date(alert.alertedAt.getTime() + settings.lookAheadDays * SECONDS_PER_DAY * 1000).toISOString()
+        ? new Date(sendMoment(alert.alertedAt.getTime(), ttlSeconds, plan, settings, now)).toISOString()
         : null,
   };
+}
+
+/**
+ * When the wallet job sends for a stamp's top-up by the notice rule (`autoTopUpSendTiming`), milliseconds: once the
+ * stamp is due and its alert, given at `alertedAt`, is a look-ahead old, or once it has under two look-aheads left,
+ * whichever comes first.
+ */
+function sendMoment(
+  alertedAt: number,
+  ttlSeconds: number,
+  plan: ReturnType<typeof autoTopUpStampPlan>,
+  settings: AutoTopUpSettings,
+  now: number,
+): number {
+  const lookAheadMs = settings.lookAheadDays * SECONDS_PER_DAY * 1000;
+  const dueAt = now + plan.dueInSeconds * 1000;
+  const floorAt = now + Math.max(0, ttlSeconds * 1000 - 2 * lookAheadMs);
+  return Math.max(dueAt, Math.min(alertedAt + lookAheadMs, floorAt));
 }
