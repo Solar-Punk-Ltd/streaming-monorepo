@@ -417,6 +417,10 @@ the address is not read.
   and turning it on or off writes the catalogue entry again. When the stage batch of a quality with
   no archive has expired, the card says so beside the switch. While an archive of the stream runs,
   the card says where it stands, with a button that opens it.
+- Above the OBS panel, while the stream's stage is not ready, the same warning the stream form shows:
+  the manager's verdict with its reasons, such as a stage blocked on "Stamp expired", and when the
+  manager last confirmed it. A blocked stage refuses a new broadcast. The page reads
+  `GET /api/stages` for it, and a list that cannot be read leaves the warning out.
 - The OBS panel, with Rotate key, described below.
 - Test this setup, in the row under the title, opens Create New Stream with the Test stream box
   checked and this stream's stage.
@@ -433,6 +437,7 @@ has been live and "Left running" after an hour:
 
 - The status notice and Finalize, and Download on a finished recording, as on any stream.
 - A note naming any other stream live on its stage, as information.
+- The stage's readiness warning while the stage is not ready, as on any stream's page.
 - The OBS panel at once, from its creation: the server line with the stream id and the key.
 - Watching the test. "Deploying a viewer" gives the catalogue's owner as the Feed owner, with `0x`
   in front as the manager takes it, and the catalogue's topic as the Feed topic, from

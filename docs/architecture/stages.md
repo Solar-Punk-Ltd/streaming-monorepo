@@ -167,6 +167,9 @@ stage's owner. To move a published stream, unpublish it, change the stage and pu
 stream that holds a recording keeps its stage, since the recording lives under that stage's owner.
 The OBS panel shows the ingest details of the stream's stage. The admin warns before a stream is
 scheduled on a stage whose readiness is not `ready`, and says when the manager last confirmed it.
+The stream page shows the same warning above the OBS panel, whatever the stream's state. On a stage
+whose batch has expired the uploader refuses a new broadcast, so the warning is where an operator
+learns why OBS cannot connect.
 
 The database holds a `stages` table (the record, the passphrase in a column no list selects, the
 token hash, the owner, and when each record was observed, received and retired), `stage_retirements`

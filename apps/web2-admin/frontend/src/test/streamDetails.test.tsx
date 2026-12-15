@@ -12,6 +12,7 @@ import {
   jsonError,
   jsonOk,
   makeIngest,
+  makeStage,
   makeStream,
   mockFetch,
   type Route as MockRoute,
@@ -993,3 +994,45 @@ function unpublishCalls(fetchMock: ReturnType<typeof mockFetch>): number {
     ([url, init]) => String(url) === `/api/streams/${ID}/unpublish` && init?.method === 'POST',
   ).length;
 }
+
+describe("StreamDetailsPage, the stage's readiness above the OBS details", () => {
+  const STAMP_EXPIRED = makeStage({ readiness: { tone: 'blocked', reasons: ['Stamp expired'] } });
+  const stagesRoute = (stage: ReturnType<typeof makeStage>): MockRoute => ({
+    path: '/api/stages',
+    respond: () => jsonOk({ stages: [stage] }),
+  });
+
+  /** Whether `first` comes before `second` in the page. */
+  const isAbove = (first: Element, second: Element) =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('warns that the stage is blocked, with its reason, above the OBS details', async () => {
+    mockFetch(routesFor(makeStream({ id: ID, stageId: MAIN_STAGE_ID }), [stagesRoute(STAMP_EXPIRED)]));
+
+    renderDetails();
+
+    const warning = await screen.findByText(/^Main stage is blocked: Stamp expired\. The manager last confirmed it/);
+    const obs = await screen.findByText('OBS connection details');
+    expect(isAbove(warning, obs)).toBe(true);
+  });
+
+  it('warns on a test stream too, above its OBS details', async () => {
+    mockFetch(routesFor(makeStream({ id: ID, stageId: MAIN_STAGE_ID, test: true }), [stagesRoute(STAMP_EXPIRED)]));
+
+    renderDetails();
+
+    const warning = await screen.findByText(/^Main stage is blocked: Stamp expired/);
+    expect(isAbove(warning, await screen.findByText('OBS connection details'))).toBe(true);
+  });
+
+  it('says nothing while the stage is ready', async () => {
+    const fetchMock = mockFetch(routesFor(makeStream({ id: ID, stageId: MAIN_STAGE_ID }), [stagesRoute(makeStage())]));
+
+    renderDetails();
+
+    await screen.findByText('OBS connection details');
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/stages')).toBe(true));
+    await act(async () => undefined);
+    expect(screen.queryByText(/Main stage (is blocked|has a warning|'s readiness is unknown)/)).not.toBeInTheDocument();
+  });
+});
