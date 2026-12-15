@@ -1,4 +1,4 @@
-import { createTheme, type Theme } from '@mui/material';
+import { createTheme, type PaletteMode, type Theme } from '@mui/material';
 
 import type { AdminThemeName } from './themeNames';
 import { THEME_TOKENS, type ThemeTokens } from './tokens';
@@ -15,6 +15,9 @@ declare module '@mui/material/styles' {
 
 const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
+/** Every look is dark: the palette's mode, and the colour scheme the page declares to the browser. */
+const MODE: PaletteMode = 'dark';
+
 function headingTypography(tokens: ThemeTokens) {
   const weight = tokens.headingWeight === null ? {} : { fontWeight: tokens.headingWeight };
   return Object.fromEntries(HEADINGS.map((h) => [h, { fontFamily: tokens.fonts.heading, ...weight }]));
@@ -27,7 +30,7 @@ export function createAdminTheme(name: AdminThemeName): Theme {
 
   return createTheme({
     palette: {
-      mode: 'dark',
+      mode: MODE,
       background: { default: colors.background, paper: colors.surface },
       divider: colors.divider,
       text: { primary: colors.text, secondary: colors.textSecondary, disabled: colors.textDisabled },
@@ -55,9 +58,12 @@ export function createAdminTheme(name: AdminThemeName): Theme {
       // keys still scroll it, and a frame that scrolls inside the page keeps its
       // own. `scrollbar-width` hides it, `::-webkit-scrollbar` in a browser that
       // does not read that.
+      // The page declares the colour scheme it is drawn in, so the browser draws
+      // its own controls for a dark page too: a date field's calendar icon reads
+      // light on the dark field, and the calendar it opens is dark.
       MuiCssBaseline: {
         styleOverrides: {
-          html: { scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } },
+          html: { colorScheme: MODE, scrollbarWidth: 'none', '&::-webkit-scrollbar': { display: 'none' } },
         },
       },
       MuiAppBar: {
