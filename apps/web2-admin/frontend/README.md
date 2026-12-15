@@ -287,6 +287,10 @@ No page has a scrollbar of its own, in any look, so a browser that keeps scrollb
 none beside it: the wheel, the trackpad and the keys scroll the page. A frame that scrolls inside a
 page, such as the History tab's table, keeps its own.
 
+Every look declares the page's colour scheme dark, as its palette is, so the browser draws its own
+controls for a dark page: a date field's calendar icon reads light on the field, and the calendar it
+opens is dark.
+
 ### Sign in, `#/login`
 
 Username, password and Log in. The API's error text shows inline. On a database with no users the
