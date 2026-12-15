@@ -166,6 +166,13 @@ SRS writes segments to a volume both containers share. The uploader reads each s
 uploads it, and deletes the file. Both routes check `SRS_WEBHOOK_TOKEN` in the hook URL, the only
 channel SRS 6 offers for a secret.
 
+`on_publish` admits a broadcaster by its publish key, or in admin mode by the stream's declaration.
+Once it has, it refuses a publish that would start a new broadcast while a rung's node has answered
+that its batch cannot be stamped. See [Batches read again](#batches-read-again). A publish that resumes
+a broadcast the uploader still holds is admitted as before, so a running broadcast is never cut. The
+ladder's rungs, which SRS publishes from loopback, are not checked. OME is not checked either: the
+admin takes streams on SRS stages only.
+
 ### OME
 
 With `ENGINE=ome` the uploader mounts `POST /engines/ome/admission`, which OME calls when a publish
@@ -456,6 +463,28 @@ fix. The service is degraded while a warning stands, which the healthcheck and
 `CHEQUEBOOK_RECHECK_MS` (`libs/ChequebookRecheck.ts`). The uploader never moves money. Funding a node
 is the operator's job.
 
+### Batches read again
+
+After the boot, every rung's postage batch is read again every 60 seconds, through the same nodes the
+postage gate reads (`libs/PostageRecheck.ts`). The interval is fixed in the code. A read starts once the
+last has answered, so two never overlap.
+
+A rung refuses a new broadcast while its node has answered that its batch cannot be stamped:
+
+- the node reports the batch `usable=false`;
+- the node does not hold it, which bee answers with a 404;
+- its time has run out, which bee-js reports as one second left;
+- it is immutable and fuller than `STAMP_MAX_UTILIZATION`.
+
+`STAMP_MIN_TTL_HOURS` is not held here: a batch with little time left still carries a broadcast. A node
+that cannot be read, a timeout, a refused connection or a 5xx, refuses nothing. Each read replaces the
+last, so a rung clears as soon as a read finds its batch stamping again or its node not answering.
+
+While any rung refuses, the SRS `on_publish` hook answers a publish that would start a broadcast with a
+refusal, and logs one warning naming the stream, the rungs and the reasons. OBS then reports that the
+connection was refused, rather than streaming into a stage that drops every segment. The log says when a
+rung starts and stops refusing. `/health` and `/metrics` do not report it.
+
 ## Metrics
 
 `GET /metrics` serves Prometheus text exposition. The values are totals for the life of the process,
@@ -666,6 +695,7 @@ With `PUBLISH_KEY_SECRET` set, add the stream's key inside the `r=` value:
 | `LadderLiveness`     | Which rungs are still producing, so the master stops offering one that is not   |
 | `LadderMarkerWriter` | Writes a ladder's time markers                                                  |
 | `NodeWait`           | The boot's wait for a Bee node                                                  |
+| `PostageRecheck`     | Reads every batch after the boot, and refuses a new broadcast on a dead one     |
 
 | Script           | What it does                                                             |
 | ---------------- | ------------------------------------------------------------------------ |

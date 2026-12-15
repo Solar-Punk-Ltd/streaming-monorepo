@@ -61,10 +61,10 @@ import { GateCollector, GateFinding } from './StartGates.js';
  *
  * ## Scope
  *
- * Startup only and no periodic re-check. A warning this gate leaves is latched onto `/health` as
- * `start_gate_warned` and stays there until a restart. The chequebook gate's warning is read again
- * after the boot by `ChequebookRecheck` and this one is not. A batch that fills mid-broadcast is a
- * different question and is not answered here.
+ * Startup only. A warning this gate leaves is latched onto `/health` as `start_gate_warned` and stays
+ * there until a restart. After the boot `PostageRecheck` reads the same batches again every minute,
+ * but for a different purpose: it reports nothing on `/health`, and refuses a new broadcast while a
+ * node says a batch cannot be stamped. A batch that fills mid-broadcast is not cut off by either.
  */
 export class PostageGate {
   constructor(
@@ -217,7 +217,7 @@ interface PostageClient {
   readonly stamp: { get(batchId: string): Promise<PostageBatch> };
 }
 
-/** What the gate needs out of a batch, once the response has been narrowed. */
+/** What the gate needs out of a batch, once the response has been narrowed. `PostageRecheck` reads it too. */
 interface BatchReading {
   readonly usable: boolean;
   readonly ttlSeconds: number;
@@ -251,7 +251,7 @@ interface FundingLogger {
  * ⛔ Mutability is read the same way round. Only an explicit `false` makes a batch mutable, so a
  * batch that does not say is held to the ceiling of the kind that refuses when full.
  */
-function parseBatch(batch: PostageBatch): BatchReading | null {
+export function parseBatch(batch: PostageBatch): BatchReading | null {
   const ttl = numberOf(secondsOf(batch.duration));
   const usage = numberOf(batch.usage);
   if (ttl === null || usage === null) {

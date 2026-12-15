@@ -330,6 +330,8 @@ export function makeFakeOrchestrator(overrides: Record<string, unknown> = {}): S
     // And a single stream's unpublish calls one of these after a takeover.
     resumeDeferredReturn: () => {},
     dropDeferredReturn: () => {},
+    // And a publish asks this while a batch cannot be stamped, to tell a resume from a new broadcast.
+    holdsBroadcast: () => false,
     handleSegment: () => ({ accepted: true }),
     handleSegmentLoss: () => true,
     keepAlive: () => false,

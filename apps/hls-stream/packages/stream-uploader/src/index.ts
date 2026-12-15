@@ -26,6 +26,7 @@ import { Logger } from './libs/Logger.js';
 import { MasterFeedWriter } from './libs/MasterFeedWriter.js';
 import { assertNodeReachable, waitForNode } from './libs/NodeWait.js';
 import { PostageGate } from './libs/PostageGate.js';
+import { PostageRecheck } from './libs/PostageRecheck.js';
 import { registerCrashHandlers, registerShutdownSignals } from './libs/processSignals.js';
 import { RecoveryStore } from './libs/RecoveryStore.js';
 import { ServiceMetrics } from './libs/ServiceMetrics.js';
@@ -207,7 +208,20 @@ async function start() {
 
     lifecycle.trackOrchestrator(streamOrchestrator);
 
-    const engines = loadEngines(config.engine, { adminApi, signerOwner });
+    // Built before the engines, because the SRS publish webhook asks it whether a new broadcast may
+    // start, and started only once the boot is over, like the chequebook re-read below. Until then it
+    // refuses nothing. See `libs/PostageRecheck.ts`.
+    const postageRecheck = new PostageRecheck({
+      publishers: gateNodes,
+      maxUtilization: config.stampMaxUtilization,
+      logger,
+    });
+
+    const engines = loadEngines(config.engine, {
+      adminApi,
+      signerOwner,
+      publishRefusal: () => postageRecheck.refusal(),
+    });
 
     // ⛔ Stripped once, here, because a node url may carry basic auth in its userinfo and everything
     // built from this reaches `/health`, which takes no credential of its own. `waitForNode` strips
@@ -300,6 +314,12 @@ async function start() {
       store: streamOrchestrator,
       logger,
     }).start();
+
+    // From here every rung's batch is read again every minute through the same gate pool, and while a
+    // node answers that its batch cannot be stamped, expired, unusable, absent or, when immutable, full,
+    // the SRS publish webhook refuses a publish that would start a new broadcast. A batch that expired
+    // after the boot otherwise admitted an encoder whose every segment bee then refused.
+    postageRecheck.start();
 
     // An engine that pulls segments itself must re-attach its fetch loop to recovered streams.
     // Otherwise the recovered stream produces no segments and is finalized as VOD at the timeout.
