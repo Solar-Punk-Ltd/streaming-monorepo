@@ -19,6 +19,12 @@ export interface EngineFactoryDeps {
    * declaration's owner. Read only when `adminApi` is set. See `resolveAdminPublish`.
    */
   signerOwner?: string;
+  /**
+   * Why a new broadcast is refused now, or null, which `PostageRecheck.refusal` answers. Read only by
+   * the SRS engine's publish webhook, which refuses a publish that would start a broadcast while this
+   * gives a reason, and admits one resuming a broadcast the uploader still holds.
+   */
+  publishRefusal?: () => string | null;
 }
 
 export interface EnginePlugin {

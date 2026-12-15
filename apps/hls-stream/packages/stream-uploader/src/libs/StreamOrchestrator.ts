@@ -2581,6 +2581,22 @@ export class StreamOrchestrator {
   }
 
   /**
+   * Whether a session that is not finalizing holds this id, or, for a ladder's source, any rung of it.
+   *
+   * What the publish webhook asks before it refuses a new broadcast on a batch that cannot be stamped:
+   * an encoder back inside the reap window, or one taking over a live session, resumes a broadcast
+   * this answers true for, and that is never cut. A session already finalizing is not held, because a
+   * publish on its id starts a broadcast of its own. See `PostageRecheck`.
+   */
+  public holdsBroadcast(streamId: string): boolean {
+    const isHeld = (id: string) => {
+      const uploader = this.activeStreams.get(id);
+      return uploader !== undefined && !this.isDraining(id, uploader);
+    };
+    return isHeld(streamId) || [...this.streamBases].some(([rung, base]) => base === streamId && isHeld(rung));
+  }
+
+  /**
    * What became of a stream, for the caller `POST /stream/stop` answered `202` to.
    *
    * A stop is answered before the drain runs, because a drain has `DRAIN_TIMEOUT_MS` to finish and no

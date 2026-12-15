@@ -245,7 +245,8 @@ broadcasters admits players too. Nothing in the stack needs to play from SRS: a 
 broadcast from Swarm, and the only player is the ladder's own transcode input, which dials loopback
 inside the container. So both vhosts allow play from loopback alone (`127.0.0.1`, `::1` and
 `::ffff:127.0.0.1`) and publish from everywhere, because the `on_publish` hook checks a broadcaster's
-key.
+key. It also refuses a publish that would start a new broadcast while a rung's batch cannot be stamped,
+which the uploader's README describes under "Batches read again".
 
 `SRS_PLAY_FROM` is that list. It takes addresses and CIDR blocks, separated by spaces or commas, or
 `all`, and the entrypoint refuses anything else. A list without loopback stops the ladder.
