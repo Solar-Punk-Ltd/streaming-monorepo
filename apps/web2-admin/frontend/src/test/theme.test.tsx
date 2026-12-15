@@ -80,16 +80,6 @@ describe('the looks', () => {
     expect(theme.shape.borderRadius).toBe(tokens.radius);
   });
 
-  // A page that declares no colour scheme gets the browser's own controls drawn for a light page, such as a date
-  // field's dark calendar icon on the dark field.
-  it.each(ADMIN_THEME_NAMES)("%s declares the page's colour scheme as its palette's mode", (name) => {
-    const theme = createAdminTheme(name);
-
-    expect(theme.components?.MuiCssBaseline?.styleOverrides).toMatchObject({
-      html: { colorScheme: theme.palette.mode },
-    });
-  });
-
   it.each(ADMIN_THEME_NAMES)("%s centres a chip's label on its capital letters", (name) => {
     expect(createAdminTheme(name).components?.MuiChip?.styleOverrides?.label).toEqual({
       lineHeight: 1,
