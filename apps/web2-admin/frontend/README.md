@@ -784,7 +784,8 @@ Everyone can change their own password. `#/account` redirects here.
 Every modal is drawn by `components/ModalDialog.tsx`: an X at its top right closes it, as Esc does,
 and a click beside it never does. While a modal works, buying, sending or saving, its X is off and
 Esc does nothing. The X is a modal's one way out: no modal has a Close or a Cancel button, and a
-question such as "Cancel the export?" shows only the button that does it. Back, in a modal with
+question such as "Cancel the export?" shows only the button that does it. The one exception is the
+Download panel of a finished export, whose Close sits after Save file. Back, in a modal with
 steps, goes to the step before.
 
 ### Downloading a recording
@@ -808,7 +809,8 @@ One export runs at a time for the whole admin, and every signed-in user sees it
   everything read so far is deleted. Once it is done, how long it took from start to finish, pauses
   included, or "0 s from cache" under half a second, when the node had every segment already, with
   Save file and Clear, and Archive this quality, which opens the archive panel on that stream with
-  the exported quality ticked: the catalogue node has just read the recording whole.
+  the exported quality ticked: the catalogue node has just read the recording whole. Close, last,
+  closes the panel and leaves the indicator.
   The panel's title links to the stream's page with ↗, which closes the panel.
 - **The indicator.** From the moment an export starts, it shows in the header of every page for
   every signed-in user, before or after the archive's, the panel open or not: its stream and

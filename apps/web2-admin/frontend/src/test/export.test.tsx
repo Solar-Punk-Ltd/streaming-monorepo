@@ -358,6 +358,42 @@ describe('exporting a recording', () => {
     ).toBeInTheDocument();
   });
 
+  it('offers Close after Save file in the panel of a finished export, which closes the panel and leaves its indicator', async () => {
+    const fetchMock = mockFetch(
+      pageRoutes(
+        recorded(),
+        makeExport({
+          state: 'done',
+          fileName: 'opening-keynote-2026-11-05-1080p.mp4',
+          sizeBytes: 2_100_000_000,
+          finishedAt: '2026-11-10T10:20:00.000Z',
+          actions: ['dismiss', 'clear'],
+        }),
+      ),
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'open the export' }));
+    const panel = await screen.findByRole('dialog');
+    const actions = panel.querySelector('.MuiDialogActions-root')!;
+    expect([...actions.children].map((each) => each.textContent).slice(-2)).toEqual(['Save file', 'Close']);
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('status', { name: 'export' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('offers no Close in the panel while an export runs: its X closes it', async () => {
+    mockFetch(pageRoutes(recorded(), makeExport()));
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'open the export' }));
+    const panel = await screen.findByRole('dialog');
+    expect(within(panel).getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+  });
+
   it('shows the kept file above the OBS details and in its indicator, to save, and closes the indicator on request', async () => {
     const done = makeExport({
       state: 'done',

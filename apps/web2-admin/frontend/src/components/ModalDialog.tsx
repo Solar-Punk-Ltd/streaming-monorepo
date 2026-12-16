@@ -4,7 +4,8 @@ import { Dialog, IconButton, type DialogProps } from '@mui/material';
 /**
  * A modal that a click beside it leaves open, so a step under way is not lost to a stray click. The X at its top right
  * closes it, and so does Esc, except while `closeDisabled` holds it open: then the X is off and Esc does nothing. The
- * X is a modal's one way out: none has a Close or a Cancel button of its own. It takes MUI's Dialog's props, with
+ * X is a modal's one way out: none has a Close or a Cancel button of its own, but for the Download panel of a finished
+ * export, whose Close sits after Save file. It takes MUI's Dialog's props, with
  * `onClose` called without arguments.
  */
 export function ModalDialog({
