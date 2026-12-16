@@ -860,7 +860,9 @@ One export runs at a time for the whole admin, and every signed-in user sees it
   quality, where it stands, and a thin bar while it runs. Clicking it opens the panel, and so does
   its icon, a button a keyboard reaches. It turns orange and says "Paused: needs a decision" when a
   pause asks for one. A finished export turns green and says it is ready to save, with Save file
-  and a close button, and each user closes it for themselves. On a screen narrower than a tablet it
+  and a close button, and each user closes it for themselves. Dismiss all, after Clear in the
+  finished export's panel, closes the export's indicator and a finished archive's for this user at
+  once, then the panel; a running archive stays. On a screen narrower than a tablet it
   is its icon, with an orange dot when it needs a decision and a green one when it is ready; a
   finished export keeps its close button beside the icon, and Save file is in the panel.
 - **Coming to front.** When an export pauses for a decision, the panel opens by itself for the user
