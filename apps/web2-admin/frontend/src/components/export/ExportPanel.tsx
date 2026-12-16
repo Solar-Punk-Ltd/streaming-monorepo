@@ -144,7 +144,7 @@ function ArchiveThisQualityButton({
  */
 export function ExportPanel() {
   const { current, panel, closePanel, start, act } = useExport();
-  const { openPanel: openArchivePanel } = useArchive();
+  const { current: archive, act: archiveAct, openPanel: openArchivePanel } = useArchive();
   const snackbar = useSnackbar();
   const [view, setView] = useState<'choose' | 'follow'>('follow');
   const [options, setOptions] = useState<ExportOptionsResponse | null>(null);
@@ -204,6 +204,21 @@ export function ExportPanel() {
     }, 'The export could not start.');
 
   const doAction = (action: ExportAction) => run(() => act(action), 'The export did not take that.');
+
+  /**
+   * Dismiss all: closes the finished export's indicator and, when there is one, the finished archive's, for this user
+   * alone, as their close buttons do, then the panel. Funding runs are not jobs a user dismisses for themselves.
+   */
+  const dismissAll = () =>
+    run(async () => {
+      const results = await Promise.allSettled([
+        act('dismiss'),
+        ...(archive?.actions.includes('dismiss') ? [archiveAct({ action: 'dismiss' })] : []),
+      ]);
+      const failed = results.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      closePanel();
+    }, 'They could not all be dismissed.');
 
   const keptHere =
     current?.state === 'done' && current.streamId === panel.streamId && current.rendition === choice ? current : null;
@@ -372,10 +387,17 @@ export function ExportPanel() {
                   Clear
                 </Button>
               ) : null}
+              {current?.state === 'done' && current.actions.includes('dismiss') ? (
+                <Button disabled={busy} onClick={() => void dismissAll()}>
+                  Dismiss all
+                </Button>
+              ) : null}
               {current?.state === 'done' ? (
                 <ArchiveThisQualityButton exported={current} onOpen={openArchivePanel} />
               ) : null}
               {current?.state === 'done' ? <SaveFileButton current={current} /> : null}
+              {/* The one modal with a Close of its own: a finished export leaves nothing more to do here. */}
+              {current?.state === 'done' ? <Button onClick={closePanel}>Close</Button> : null}
             </DialogActions>
           </>
         )}

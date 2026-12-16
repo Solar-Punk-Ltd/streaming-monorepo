@@ -827,7 +827,8 @@ Everyone can change their own password. `#/account` redirects here.
 Every modal is drawn by `components/ModalDialog.tsx`: an X at its top right closes it, as Esc does,
 and a click beside it never does. While a modal works, buying, sending or saving, its X is off and
 Esc does nothing. The X is a modal's one way out: no modal has a Close or a Cancel button, and a
-question such as "Cancel the export?" shows only the button that does it. Back, in a modal with
+question such as "Cancel the export?" shows only the button that does it. The one exception is the
+Download panel of a finished export, whose Close sits after Save file. Back, in a modal with
 steps, goes to the step before.
 
 ### Downloading a recording
@@ -851,14 +852,17 @@ One export runs at a time for the whole admin, and every signed-in user sees it
   everything read so far is deleted. Once it is done, how long it took from start to finish, pauses
   included, or "0 s from cache" under half a second, when the node had every segment already, with
   Save file and Clear, and Archive this quality, which opens the archive panel on that stream with
-  the exported quality ticked: the catalogue node has just read the recording whole.
+  the exported quality ticked: the catalogue node has just read the recording whole. Close, last,
+  closes the panel and leaves the indicator.
   The panel's title links to the stream's page with ↗, which closes the panel.
 - **The indicator.** From the moment an export starts, it shows in the header of every page for
   every signed-in user, before or after the archive's, the panel open or not: its stream and
   quality, where it stands, and a thin bar while it runs. Clicking it opens the panel, and so does
   its icon, a button a keyboard reaches. It turns orange and says "Paused: needs a decision" when a
   pause asks for one. A finished export turns green and says it is ready to save, with Save file
-  and a close button, and each user closes it for themselves. On a screen narrower than a tablet it
+  and a close button, and each user closes it for themselves. Dismiss all, after Clear in the
+  finished export's panel, closes the export's indicator and a finished archive's for this user at
+  once, then the panel; a running archive stays. On a screen narrower than a tablet it
   is its icon, with an orange dot when it needs a decision and a green one when it is ready; a
   finished export keeps its close button beside the icon, and Save file is in the panel.
 - **Coming to front.** When an export pauses for a decision, the panel opens by itself for the user
