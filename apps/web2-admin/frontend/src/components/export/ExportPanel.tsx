@@ -376,6 +376,8 @@ export function ExportPanel() {
                 <ArchiveThisQualityButton exported={current} onOpen={openArchivePanel} />
               ) : null}
               {current?.state === 'done' ? <SaveFileButton current={current} /> : null}
+              {/* The one modal with a Close of its own: a finished export leaves nothing more to do here. */}
+              {current?.state === 'done' ? <Button onClick={closePanel}>Close</Button> : null}
             </DialogActions>
           </>
         )}
