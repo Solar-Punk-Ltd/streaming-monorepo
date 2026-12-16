@@ -212,7 +212,16 @@ export function ExportPanel() {
 
   return (
     <>
-      <ModalDialog open={panel.open} onClose={closePanel} maxWidth="sm" fullWidth aria-labelledby="export-panel-title">
+      <ModalDialog
+        open={panel.open}
+        onClose={closePanel}
+        maxWidth="sm"
+        fullWidth
+        aria-labelledby="export-panel-title"
+        // A stream's title, and the file named after it, may be one unbroken word: the panel breaks it anywhere
+        // rather than run past its edge, so it never scrolls sideways and its X stays in view.
+        slotProps={{ paper: { sx: { overflowWrap: 'anywhere' } } }}
+      >
         {view === 'choose' ? (
           <>
             <DialogTitle id="export-panel-title">
@@ -296,7 +305,9 @@ export function ExportPanel() {
           <>
             {/* The dialog is named by the title's text alone, so the link beside it keeps an id of its own. */}
             <DialogTitle id="export-panel-title-row" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-              <span id="export-panel-title">{current ? `“${current.streamTitle}”` : 'Download'}</span>
+              <Box component="span" id="export-panel-title" sx={{ minWidth: 0 }}>
+                {current ? `“${current.streamTitle}”` : 'Download'}
+              </Box>
               {current ? (
                 <Tooltip title={STREAM_PAGE_LINK_LABEL}>
                   <IconButton

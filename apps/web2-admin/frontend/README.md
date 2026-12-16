@@ -843,6 +843,7 @@ One export runs at a time for the whole admin, and every signed-in user sees it
   says so first. Starting another export replaces the kept file, and the
   panel says so. While an export holds the
   slot, the panel follows that export, whichever stream it is, and says one runs at a time.
+  A title or file name that is one long word breaks to fit the panel, which never scrolls sideways.
 - **Following an export.** Where it stands, with a progress bar, who started it and when, in UTC to
   the second, and the buttons
   for what it allows now: Pause; after a pause, Resume, or Try them again when segments could not

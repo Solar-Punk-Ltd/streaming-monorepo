@@ -717,3 +717,55 @@ describe('the timer that looks at the export', () => {
     }
   });
 });
+
+describe('a stream title that is one long word', () => {
+  const LONG = '0123456789'.repeat(10);
+
+  it('breaks anywhere in the panel that follows the export, with the title beside its link free to shrink', async () => {
+    mockFetch([
+      {
+        path: '/api/export',
+        respond: () =>
+          jsonOk({
+            export: makeExport({
+              streamTitle: LONG,
+              state: 'done',
+              fileName: `${LONG}-2026-11-05-1080p.mp4`,
+              sizeBytes: 2_100_000_000,
+              finishedAt: '2026-11-10T10:20:00.000Z',
+              startedByYou: true,
+              actions: ['dismiss', 'clear'],
+            }),
+          }),
+      },
+    ]);
+    renderWithProviders(
+      <ExportProvider>
+        <JobIndicators />
+        <ExportPanel />
+      </ExportProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'open the export' }));
+    const panel = await screen.findByRole('dialog', { name: `“${LONG}”` });
+    // jsdom lays nothing out, so the test reads the styles that let the words break: overflow-wrap on the panel,
+    // which every line in it inherits, the "Ready: …" line among them, and a title that may shrink beside its link.
+    expect(getComputedStyle(panel).overflowWrap).toBe('anywhere');
+    expect(within(panel).getByText(new RegExp(`^Ready: ${LONG}-2026-11-05-1080p\\.mp4`))).toBeInTheDocument();
+    expect(getComputedStyle(document.getElementById('export-panel-title')!).minWidth).toMatch(/^0(px)?$/);
+    expect(within(panel).getByRole('button', { name: 'close the dialog' })).toBeInTheDocument();
+  });
+
+  it('breaks anywhere in the panel that offers the qualities', async () => {
+    mockFetch(
+      pageRoutes(recorded(), null, [
+        { path: `/api/streams/${ID}/export`, respond: () => jsonOk({ ...OPTIONS, title: LONG }) },
+      ]),
+    );
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    const panel = await screen.findByRole('dialog', { name: `Download “${LONG}”` });
+    expect(getComputedStyle(panel).overflowWrap).toBe('anywhere');
+  });
+});
