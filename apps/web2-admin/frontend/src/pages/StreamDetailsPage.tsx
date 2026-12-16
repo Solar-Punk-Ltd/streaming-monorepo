@@ -28,6 +28,7 @@ import type {
   IngestDetails,
   PublicConfig,
   PublishResult,
+  StageSummary,
   Stream,
   StreamStatus,
 } from '@streaming-monorepo/web2-admin-common';
@@ -48,6 +49,7 @@ import { UploadStreamCard } from '../components/upload/UploadStreamCard';
 import { KeptExportCard } from '../components/export/KeptExportCard';
 import { MEDIA_TYPE_LABEL, StatusChip } from '../components/StatusChip';
 import { useSnackbar } from '../components/Snackbar';
+import { StageReadinessWarning } from '../components/stages/StageField';
 import { CopyButton } from '../components/CopyButton';
 import {
   SharedStageNote,
@@ -217,6 +219,9 @@ export function StreamDetailsPage() {
   // Every stream, for what else is live on this one's stage. Null until read, and a list that cannot be read only
   // leaves that note out.
   const [streams, setStreams] = useState<Stream[] | null>(null);
+  // Every stage, for the readiness warning over the OBS details. Null until read, and a list that cannot be read
+  // shows no warning: it is information, and blocks nothing.
+  const [stages, setStages] = useState<StageSummary[] | null>(null);
   const now = useLiveClock(stream?.test === true && stream.status === 'live');
 
   // Bumped on every load and every Finalize, so a slow response for the
@@ -269,6 +274,15 @@ export function StreamDetailsPage() {
       .catch(() => {
         if (current()) setStreams(null);
       });
+    // Only for the warning over the OBS details, while the stream's stage is not ready.
+    api
+      .fetchStages()
+      .then((list) => {
+        if (current()) setStages(list);
+      })
+      .catch(() => {
+        if (current()) setStages(null);
+      });
   }, [id, snackbar]);
 
   useEffect(() => {
@@ -277,6 +291,7 @@ export function StreamDetailsPage() {
     setStream(null);
     setIngest(null);
     setStreams(null);
+    setStages(null);
     setLastResult(null);
     setUnpublishOpen(false);
     setFinalizeOpen(false);
@@ -489,6 +504,11 @@ export function StreamDetailsPage() {
     </Alert>
   ) : null;
 
+  // The stream's stage as the manager last reported it, for the warning over the OBS details: a blocked stage, a
+  // stamp expired for one, admits an encoder and drops every segment it sends.
+  const stage = stages?.find((each) => each.stageId === stream.stageId) ?? null;
+  const readinessWarning = ingest && stage ? <StageReadinessWarning stage={stage} /> : null;
+
   if (stream.test) {
     // A test stream's page: its encoder details first, then how the team watches it. It has no catalogue entry, so
     // no Publish, no image and no archive, and its title, media type and stage stay as it was created.
@@ -497,6 +517,7 @@ export function StreamDetailsPage() {
         {header}
         {noticeAlert}
         <SharedStageNote stream={stream} streams={streams} />
+        {readinessWarning}
         {ingest ? <IngestPanel streamId={stream.id} details={ingest} onRotated={setIngest} /> : null}
         <TestStreamViewerCard
           stream={stream}
@@ -822,6 +843,7 @@ export function StreamDetailsPage() {
 
       {/* An upload stream shows its upload where a broadcast stream shows its encoder details. */}
       {isUpload ? <UploadStreamCard stream={stream} onFinished={load} /> : null}
+      {isUpload ? null : readinessWarning}
       {ingest && !isUpload ? <IngestPanel streamId={stream.id} details={ingest} onRotated={setIngest} /> : null}
 
       <ConfirmDialog

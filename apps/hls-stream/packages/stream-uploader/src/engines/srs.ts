@@ -60,6 +60,11 @@ export interface SrsEngineOptions {
    */
   signerOwner?: string;
   /**
+   * Why a new broadcast is refused now, or null. See {@link EngineFactoryDeps.publishRefusal}. Absent,
+   * nothing is refused for it, which is every deployment built before the batches were read again.
+   */
+  publishRefusal?: () => string | null;
+  /**
    * A monotonic clock in milliseconds, which tells how long a connection has gone unsettled. See
    * `TAKEOVER_SETTLE_MS`. Injected by tests only.
    */
@@ -156,6 +161,7 @@ export function createSrsEngineFromEnv(deps: EngineFactoryDeps = {}): EnginePlug
     abr: readAbrConfig() ?? undefined,
     adminApi: deps.adminApi,
     signerOwner: deps.signerOwner,
+    publishRefusal: deps.publishRefusal,
   });
   // After construction, not before. `required` covers a missing or empty value, but the charset and
   // length checks live inside createSrsEngine, so logging first announced a successfully loaded
@@ -193,6 +199,7 @@ export function createSrsEngine(mediaRootPath: string, options: SrsEngineOptions
   const webhookToken = options.webhookToken ?? '';
   const adminApi = options.adminApi;
   const signerOwner = options.signerOwner;
+  const publishRefusal = options.publishRefusal;
   const clock = options.clock ?? (() => performance.now());
   // Blanked rather than read alongside, so no later change can accidentally consult both. The two
   // modes answer the same question — is this publisher the owner of this stream — from two different
@@ -274,7 +281,7 @@ export function createSrsEngine(mediaRootPath: string, options: SrsEngineOptions
           req,
           res,
           streamOrchestrator,
-          { publishKeySecret, adminApi, signerOwner },
+          { publishKeySecret, adminApi, signerOwner, publishRefusal },
           abr,
           authenticatedBases,
           connections,
@@ -433,6 +440,46 @@ interface SrsPublishGate {
   adminApi?: AdminApiClient;
   /** The owner every feed this service writes resolves under, compared with each declaration's. */
   signerOwner?: string;
+  /** Why a new broadcast is refused now, or null. See {@link reasonToRefuseNewBroadcast}. */
+  publishRefusal?: () => string | null;
+}
+
+/**
+ * Why this publish may not start a broadcast now, or null to let it through.
+ *
+ * Asked after the publish has authenticated, by its key or by its declaration, so a stranger learns
+ * nothing about the stage's batches. A rung's node that has answered that its batch cannot be stamped
+ * would admit the encoder and then drop every segment it sends, with nothing reaching the encoder or
+ * the viewer. So a `single` or `source` publish that would start a broadcast is refused while
+ * `PostageRecheck` gives a reason.
+ *
+ * ⛔ A publish that resumes a broadcast the uploader still holds is let through as before: an encoder
+ * back inside the reap window, or a connection taking over a source SRS still holds. A broadcast
+ * already running is never cut. Rungs, which publish from loopback, never reach this.
+ */
+function reasonToRefuseNewBroadcast(
+  gate: SrsPublishGate,
+  role: LadderStreamRole,
+  streamId: string,
+  streamOrchestrator: StreamOrchestrator,
+  authenticatedBases: Map<string, AdminSession | null>,
+): string | null {
+  const refusal = gate.publishRefusal?.() ?? null;
+  if (refusal === null) {
+    return null;
+  }
+  const resumes =
+    streamOrchestrator.holdsBroadcast(streamId) || (role.kind === 'source' && authenticatedBases.has(streamId));
+  return resumes ? null : refusal;
+}
+
+/** Says why a new broadcast was refused, in one line, and refuses it. */
+function refuseNewBroadcast(res: Response, streamId: string, refusal: string): void {
+  logger.warn(
+    `[SRS] Refused a new broadcast of ${streamId}: a batch this stage stamps with cannot be stamped, so every ` +
+      `segment would be dropped. ${refusal}`,
+  );
+  srsResponse(res, SRS_REJECT);
 }
 
 async function handleStreams(
@@ -658,6 +705,12 @@ async function handleStreams(
         return;
       }
 
+      const batchRefusal = reasonToRefuseNewBroadcast(gate, role, streamId, streamOrchestrator, authenticatedBases);
+      if (batchRefusal !== null) {
+        refuseNewBroadcast(res, streamId, batchRefusal);
+        return;
+      }
+
       if (role.kind === 'source') {
         // Not ingested, exactly as outside admin mode: the uploader publishes the ladder's rungs and
         // the source exists to be transcoded into them. What is remembered is the declaration rather
@@ -699,6 +752,12 @@ async function handleStreams(
       // never sees it, and a live deployment refusing keyless publishes reported nothing.
       streamOrchestrator.recordAuthRejection();
       srsResponse(res, SRS_REJECT);
+      return;
+    }
+
+    const batchRefusal = reasonToRefuseNewBroadcast(gate, role, streamId, streamOrchestrator, authenticatedBases);
+    if (batchRefusal !== null) {
+      refuseNewBroadcast(res, streamId, batchRefusal);
       return;
     }
 
