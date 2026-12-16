@@ -1036,3 +1036,43 @@ describe("StreamDetailsPage, the stage's readiness above the OBS details", () =>
     expect(screen.queryByText(/Main stage (is blocked|has a warning|'s readiness is unknown)/)).not.toBeInTheDocument();
   });
 });
+
+describe('StreamDetailsPage, its header', () => {
+  /** The row that holds the refresh button, checked to hold the rest and not the name. */
+  function actionsRow() {
+    const row = screen.getByLabelText('refresh stream').parentElement!;
+    expect(row).not.toContainElement(screen.getByRole('heading', { level: 1 }));
+    return row;
+  }
+
+  // jsdom lays nothing out, so the test reads the structure and the styles: the name in a column of its own, and the
+  // marks and the actions together in one row under it that may wrap, whatever the name's length.
+  it('puts the marks and the actions on a row of their own under a short name', async () => {
+    mockFetch(routesFor(makeStream({ id: ID, title: 'Demo', status: 'vod', manifestIndex: 12, durationSeconds: 60 })));
+
+    renderDetails();
+
+    const name = await screen.findByRole('heading', { level: 1, name: 'Demo' });
+    const row = actionsRow();
+    expect(getComputedStyle(name.parentElement!).flexDirection).toBe('column');
+    expect(name.parentElement).toContainElement(row);
+    expect(name.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(getComputedStyle(row).flexWrap).toBe('wrap');
+    for (const label of ['Edit', 'Test this setup', 'Download', 'Back to Streams']) {
+      expect(within(row).getByRole(label === 'Edit' ? 'link' : 'button', { name: label })).toBeInTheDocument();
+    }
+    expect(within(row).getByText('VOD')).toBeInTheDocument();
+    expect([...row.children].at(-1)).toHaveTextContent('Back to Streams');
+  });
+
+  it('puts the Test mark and the actions under the name of a test stream too', async () => {
+    mockFetch(routesFor(makeStream({ id: ID, title: 'Demo', test: true })));
+
+    renderDetails();
+
+    await screen.findByRole('heading', { level: 1, name: 'Demo' });
+    const row = actionsRow();
+    expect(within(row).getByText('Test')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Back to Streams' })).toBeInTheDocument();
+  });
+});
