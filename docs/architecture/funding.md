@@ -377,7 +377,8 @@ that meets a person's open send or stamp operation waits for the next tick.
 - **The notice rule.** The wallet job sends for a top-up once its alert is a day old. The day
   counts from one notification channel taking the alert's notice, or, with no channel on, from the
   alert showing on the tab. A stamp with under 2 days left is sent for at once, and the notice says
-  so.
+  so. The Auto top-up tab shows when the send goes: whichever of the two comes first, and not
+  before the top-up is due.
 - **The amount rule.** A send is at most what its alert said. When a top-up lacks more than that,
   a new alert goes out with the new figure and its day counts again. The margin covers a day of
   the price's fastest rise: the price oracle moves it by at most 0.08% each 152 blocks, 9.5% a day.
@@ -458,8 +459,10 @@ Chequebooks tab.
   rounded half up to two decimals, such as `0.19 xBZZ`, and one above zero that rounds to nothing
   reads `<0.01`. The jobs count the exact amounts.
 - A "top-ups coming up" notice also lists every other top-up falling due within two days, and
-  those are announced by it. At most one such notice goes out a day, and each top-up is announced a
-  day ahead or more.
+  those are announced by it. At most one such notice goes out a day for top-ups that come up as
+  time passes, and each of those is announced a day ahead or more. A top-up already due, a stamp
+  marked since the last such notice and numbers saved since then are told of at the next tick, so
+  the alert's day starts at once.
 - A standing warning's first notice goes at once, together with the others raised by the same
   tick. The daily repeats go as one notice that lists every warning still open.
 - A notice is given once one channel took it. One that no channel took is sent again at the next
