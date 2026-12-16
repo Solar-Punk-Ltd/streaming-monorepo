@@ -31,6 +31,7 @@ import { STREAM_PAGE_LINK_LABEL } from '../components/export/exportText';
 import { JobIndicators, JobProviders } from '../components/Jobs';
 import { StreamDetailsPage } from '../pages/StreamDetailsPage';
 import {
+  jsonError,
   jsonOk,
   makeIngest,
   makeStream,
@@ -1231,5 +1232,91 @@ describe('the timer that looks at the archive', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Dismiss all in a finished export's panel", () => {
+  const doneExport = () =>
+    makeExport({
+      state: 'done',
+      fileName: 'opening-keynote-720p.mp4',
+      sizeBytes: 1_000_000_000,
+      finishedAt: '2026-11-10T10:20:00.000Z',
+      actions: ['dismiss', 'clear'],
+    });
+  const doneArchive = () =>
+    makeJob({
+      state: 'done',
+      holdsPlace: false,
+      items: [makeItem({ state: 'done', result: 'complete', chunksCopied: 544_000 })],
+      finishedAt: '2026-11-10T11:04:14.000Z',
+      actions: ['dismiss'],
+    });
+
+  /** The panels with `archive` and a finished export on the server, whose dismiss answers as `exportAnswer` says. */
+  function renderWith(
+    archive: ArchiveJobSummary | null,
+    exportAnswer: () => Response = () => jsonOk({ export: null }),
+  ) {
+    const exported = doneExport();
+    const fetchMock = mockFetch([
+      ...jobRoutes(archive, makeOptions(), exported),
+      { path: `/api/export/${EXPORT_ID}/actions`, method: 'POST', respond: exportAnswer },
+      {
+        path: `/api/archive/${JOB_ID}/actions`,
+        method: 'POST',
+        respond: () => jsonOk({ archive: archive && { ...archive, dismissed: true, actions: [] } }),
+      },
+    ]);
+    renderPanels({ streamId: null });
+    return fetchMock;
+  }
+
+  async function openExportPanel() {
+    const exported = await screen.findByRole('status', { name: 'export' });
+    fireEvent.click(within(exported).getByRole('button', { name: 'open the export' }));
+    return screen.findByRole('dialog', { name: '“Opening keynote”' });
+  }
+
+  it('sits after Clear, and closes the finished export and the finished archive for this user, then the panel', async () => {
+    const fetchMock = renderWith(doneArchive(), () =>
+      jsonOk({ export: { ...doneExport(), dismissed: true, actions: ['clear'] } }),
+    );
+    await screen.findByRole('status', { name: 'archive' });
+
+    const panel = await openExportPanel();
+    const clear = within(panel).getByRole('button', { name: 'Clear' });
+    expect(clear.nextElementSibling).toHaveTextContent('Dismiss all');
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Dismiss all' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(bodyOf(fetchMock, 'POST', `/api/export/${EXPORT_ID}/actions`)).toEqual({ action: 'dismiss' });
+    expect(bodyOf(fetchMock, 'POST', `/api/archive/${JOB_ID}/actions`)).toEqual({ action: 'dismiss' });
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'export' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('status', { name: 'archive' })).not.toBeInTheDocument();
+  });
+
+  it('leaves an archive that is still running alone', async () => {
+    const fetchMock = renderWith(makeJob({ holdsPlace: false }), () =>
+      jsonOk({ export: { ...doneExport(), dismissed: true, actions: ['clear'] } }),
+    );
+
+    const panel = await openExportPanel();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Dismiss all' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(bodyOf(fetchMock, 'POST', `/api/export/${EXPORT_ID}/actions`)).toEqual({ action: 'dismiss' });
+    expect(bodyOf(fetchMock, 'POST', `/api/archive/${JOB_ID}/actions`)).toBeUndefined();
+    expect(screen.getByRole('status', { name: 'archive' })).toBeInTheDocument();
+  });
+
+  it('keeps the panel open and says so when a dismiss fails, while the other one still goes', async () => {
+    const fetchMock = renderWith(doneArchive(), () => jsonError(500, { error: 'internal' }));
+    await screen.findByRole('status', { name: 'archive' });
+
+    const panel = await openExportPanel();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Dismiss all' }));
+    expect(await screen.findByRole('alert', { hidden: true })).toHaveTextContent('internal');
+    expect(screen.getByRole('dialog', { name: '“Opening keynote”' })).toBeInTheDocument();
+    expect(bodyOf(fetchMock, 'POST', `/api/archive/${JOB_ID}/actions`)).toEqual({ action: 'dismiss' });
   });
 });
