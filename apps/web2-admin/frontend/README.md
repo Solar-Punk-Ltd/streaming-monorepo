@@ -364,6 +364,9 @@ the address is not read.
 
 ### Stream details, `#/streams/:id`
 
+- The stream's name on a row of its own, whatever its length, and under it one row that wraps: its
+  marks (on a test stream the "Test" mark, then the status and the archive's badge), Refresh, the
+  actions the stream offers (Edit, Test this setup, Download), and Back to Streams last.
 - The stream's details and its stage. Publish stays disabled on a draft with no stage, with a link
   to the form.
 - Publish and Unpublish, with what the catalogue write did. Republish stays disabled while the

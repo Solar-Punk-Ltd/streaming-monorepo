@@ -407,48 +407,54 @@ export function StreamDetailsPage() {
   const viewerBaseUrl = config?.viewerBaseUrl ?? null;
 
   const header = (
-    <Stack direction="row" spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+    <Stack spacing={1}>
       {/*
         A name or description may be one unbroken word of the full length the
         form allows, so both break anywhere rather than run off the card.
       */}
-      <Typography variant="h5" component="h1" sx={{ flexGrow: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+      <Typography variant="h5" component="h1" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
         {stream.title}
       </Typography>
-      {stream.test ? <TestMark /> : null}
-      <StatusChip status={stream.status} publishError={stream.publishError} />
-      <TestLiveMark stream={stream} now={now} />
-      <ArchiveBadge archive={stream.archive} />
       {/*
-        While `publishing` both publish buttons are disabled and nothing
-        pushes the transition here, so without this the operator is stuck
-        looking at a screen that will not change.
+        The marks and the actions sit on a row of their own under the name,
+        whatever its length, and that row wraps on a narrow screen.
       */}
-      <Tooltip title="Refresh">
-        <IconButton size="small" aria-label="refresh stream" onClick={load} disabled={busy}>
-          <RefreshIcon fontSize="small" />
-        </IconButton>
-      </Tooltip>
-      {/* A test stream stays as it was created: the API refuses an edit of one. */}
-      {stream.test ? null : (
-        <Button size="small" startIcon={<EditIcon />} component={RouterLink} to={`/edit/${stream.id}`}>
-          Edit
+      <Stack direction="row" useFlexGap spacing={2} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
+        {stream.test ? <TestMark /> : null}
+        <StatusChip status={stream.status} publishError={stream.publishError} />
+        <TestLiveMark stream={stream} now={now} />
+        <ArchiveBadge archive={stream.archive} />
+        {/*
+          While `publishing` both publish buttons are disabled and nothing
+          pushes the transition here, so without this the operator is stuck
+          looking at a screen that will not change.
+        */}
+        <Tooltip title="Refresh">
+          <IconButton size="small" aria-label="refresh stream" onClick={load} disabled={busy}>
+            <RefreshIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        {/* A test stream stays as it was created: the API refuses an edit of one. */}
+        {stream.test ? null : (
+          <Button size="small" startIcon={<EditIcon />} component={RouterLink} to={`/edit/${stream.id}`}>
+            Edit
+          </Button>
+        )}
+        {stream.test ? null : (
+          <Button size="small" startIcon={<ScienceOutlinedIcon />} onClick={() => navigate(testSetupPath(stream))}>
+            Test this setup
+          </Button>
+        )}
+        {/* A finished recording, published or not, can be exported into an MP4 and saved. */}
+        {holdsFinishedRecording(stream) ? (
+          <Button size="small" startIcon={<DownloadIcon />} onClick={() => openPanel(stream.id)}>
+            Download
+          </Button>
+        ) : null}
+        <Button size="small" onClick={() => navigate('/')}>
+          Back to Streams
         </Button>
-      )}
-      {stream.test ? null : (
-        <Button size="small" startIcon={<ScienceOutlinedIcon />} onClick={() => navigate(testSetupPath(stream))}>
-          Test this setup
-        </Button>
-      )}
-      {/* A finished recording, published or not, can be exported into an MP4 and saved. */}
-      {holdsFinishedRecording(stream) ? (
-        <Button size="small" startIcon={<DownloadIcon />} onClick={() => openPanel(stream.id)}>
-          Download
-        </Button>
-      ) : null}
-      <Button size="small" onClick={() => navigate('/')}>
-        Back to Streams
-      </Button>
+      </Stack>
     </Stack>
   );
 
