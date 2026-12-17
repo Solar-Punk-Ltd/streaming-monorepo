@@ -1,6 +1,6 @@
 services:
   bee-uploader:
-    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
+    image: ethersphere/bee:2.8.5@sha256:9304ccb6de24095fea5bc4037ec01b8754753a8fa015727802bdd9143792b636
     container_name: bee-uploader
     env_file: ../.env
     restart: unless-stopped
@@ -22,7 +22,7 @@ services:
       - --password=${BEE_UPLOADER_PASSWORD:-}
 
   bee-gateway:
-    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
+    image: ethersphere/bee:2.8.5@sha256:9304ccb6de24095fea5bc4037ec01b8754753a8fa015727802bdd9143792b636
     container_name: bee-gateway
     env_file: ../.env
     restart: unless-stopped
