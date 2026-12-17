@@ -8,7 +8,7 @@ services:
   # --- Bee Nodes ---
 
   bee-uploader:
-    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
+    image: ethersphere/bee:2.8.5@sha256:9304ccb6de24095fea5bc4037ec01b8754753a8fa015727802bdd9143792b636
     profiles: ['bee-uploader']
     restart: unless-stopped
     logging: *default-logging
@@ -60,7 +60,7 @@ services:
   # batch. Four nodes is four things to fund and four batches to watch, which is the cost of the
   # measurement being honest rather than an accident of one node's ceiling.
   bee-uploader-480p:
-    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
+    image: ethersphere/bee:2.8.5@sha256:9304ccb6de24095fea5bc4037ec01b8754753a8fa015727802bdd9143792b636
     profiles: ['bee-uploader-480p']
     restart: unless-stopped
     logging: *default-logging
@@ -85,7 +85,7 @@ services:
       - --password-file=/home/bee/.bee/password
 
   bee-uploader-720p:
-    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
+    image: ethersphere/bee:2.8.5@sha256:9304ccb6de24095fea5bc4037ec01b8754753a8fa015727802bdd9143792b636
     profiles: ['bee-uploader-720p']
     restart: unless-stopped
     logging: *default-logging
@@ -110,7 +110,7 @@ services:
       - --password-file=/home/bee/.bee/password
 
   bee-uploader-1080p:
-    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
+    image: ethersphere/bee:2.8.5@sha256:9304ccb6de24095fea5bc4037ec01b8754753a8fa015727802bdd9143792b636
     profiles: ['bee-uploader-1080p']
     restart: unless-stopped
     logging: *default-logging
@@ -135,7 +135,7 @@ services:
       - --password-file=/home/bee/.bee/password
 
   bee-gateway:
-    image: ethersphere/bee:2.8.4@sha256:22e58552f2bfb2c7d12b352efba5e43e2affbcc36db53fd19002014900fe58eb
+    image: ethersphere/bee:2.8.5@sha256:9304ccb6de24095fea5bc4037ec01b8754753a8fa015727802bdd9143792b636
     profiles: ['bee-gateway']
     restart: unless-stopped
     logging: *default-logging
