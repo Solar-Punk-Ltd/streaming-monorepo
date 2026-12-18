@@ -15,7 +15,12 @@ import {
   type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
 
-import { addedCommentProblem, addedIdProblem, addedLabelProblem } from '../components/funding/AddedItems';
+import {
+  addedCommentProblem,
+  addedIdProblem,
+  addedLabelProblem,
+  batchIdDigitsOf,
+} from '../components/funding/AddedItems';
 import { formatShort, formatUnits } from '../components/funding/amounts';
 import {
   byContract,
@@ -181,6 +186,7 @@ describe('the added and gateway chequebooks, as the Chequebooks tab reckons them
 describe('what an added item is typed as', () => {
   it('takes a batch id of 64 hex digits and an address of 40, and a label of a reasonable length', () => {
     expect(addedIdProblem('batch', ADDED_BATCH_ID)).toBeNull();
+    expect(addedIdProblem('batch', ADDED_BATCH_ID.slice(2))).toBeNull();
     expect(addedIdProblem('batch', ADDED_CHEQUEBOOK_ADDRESS)).toMatch(/64 hex digits/);
     expect(addedIdProblem('chequebook', ADDED_CHEQUEBOOK_ADDRESS)).toBeNull();
     expect(addedIdProblem('chequebook', '0x12')).toMatch(/40 hex digits/);
@@ -190,6 +196,19 @@ describe('what an added item is typed as', () => {
     expect(addedCommentProblem('')).toBeNull();
     expect(addedCommentProblem(` ${'x'.repeat(120)} `)).toBeNull();
     expect(addedCommentProblem('x'.repeat(121))).toBe('A comment is 120 characters at most.');
+  });
+
+  it("keeps a batch id's digits without the 0x its field shows, typed or pasted", () => {
+    const digits = 'ab'.repeat(32);
+    expect(batchIdDigitsOf(digits)).toBe(digits);
+    expect(batchIdDigitsOf(`0x${digits}`)).toBe(digits);
+    expect(batchIdDigitsOf(` 0X${digits.toUpperCase()}\n`)).toBe(digits.toUpperCase());
+    // Typed by hand, a lone 0 stays, and the 0x a typed x then makes of it goes.
+    expect(batchIdDigitsOf('0')).toBe('0');
+    expect(batchIdDigitsOf('0x')).toBe('');
+    // Only at the front: a 0x further in stays, and the check refuses the id.
+    expect(batchIdDigitsOf(`ab0x${digits}`)).toBe(`ab0x${digits}`);
+    expect(addedIdProblem('batch', `ab0x${digits}`)).toMatch(/64 hex digits/);
   });
 });
 
@@ -267,11 +286,15 @@ describe('the Stamps tab: added batches', () => {
     expect(dialog.queryByLabelText('Your password')).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Add a batch' }).querySelector('input[type="password"]')).toBeNull();
     expect(dialog.getByLabelText('Batch id')).toHaveFocus();
+    // The field shows the 0x itself, before the digits.
+    expect(dialog.getByText('0x')).toBeInTheDocument();
     fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
     expect(await dialog.findByText('Type the batch id and a label.')).toBeInTheDocument();
     expect(sent).toHaveLength(0);
 
     fireEvent.change(dialog.getByLabelText('Batch id'), { target: { value: `0x${'be'.repeat(32)}` } });
+    // A pasted 0x goes, since the field shows its own.
+    expect(dialog.getByLabelText('Batch id')).toHaveValue('be'.repeat(32));
     fireEvent.change(dialog.getByLabelText('Label'), { target: { value: ' Event batch ' } });
     fireEvent.change(dialog.getByLabelText('Comment'), { target: { value: '  Paid by the events team ' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
@@ -287,6 +310,27 @@ describe('the Stamps tab: added batches', () => {
       },
     });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a batch' })).not.toBeInTheDocument());
+  });
+
+  it('adds a batch id pasted as a Bee node prints it, without the 0x, and sends it with the 0x', async () => {
+    const sent: { method: string; path: string; body: unknown }[] = [];
+    serve(stampView, sent);
+    await openTab('Stamps');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add batch' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add a batch' }));
+    fireEvent.change(dialog.getByLabelText('Batch id'), { target: { value: 'cd'.repeat(32) } });
+    expect(dialog.getByLabelText('Batch id')).toHaveValue('cd'.repeat(32));
+    expect(dialog.queryByText('A batch id is 64 hex digits.')).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText('Label'), { target: { value: 'Gateway chat' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Add' }));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      method: 'POST',
+      path: FUNDING_ADDED_BATCHES_ADMIN_PATH,
+      body: { batchId: `0x${'cd'.repeat(32)}`, label: 'Gateway chat', comment: null },
+    });
   });
 
   it("shows what the brand wallet holds after a ticked added batch's top-up, named under it", async () => {
@@ -435,6 +479,8 @@ describe('the Chequebooks tab: added chequebooks', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Add a chequebook' }));
     expect(dialog.queryByLabelText('Your password')).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Add a chequebook' }).querySelector('input[type="password"]')).toBeNull();
+    // An address is typed with its 0x, as Bee prints a chequebook's address, so its field shows none of its own.
+    expect(dialog.queryByText('0x')).not.toBeInTheDocument();
     fireEvent.change(dialog.getByLabelText('Chequebook address'), {
       target: { value: '0x2222222222222222222222222222222222222222' },
     });
