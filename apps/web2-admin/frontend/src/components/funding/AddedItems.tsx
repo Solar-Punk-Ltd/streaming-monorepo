@@ -9,6 +9,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  InputAdornment,
   Stack,
   TextField,
   Tooltip,
@@ -34,16 +35,45 @@ import { PasswordDialog } from './PasswordDialog';
 
 export type AddedKind = 'batch' | 'chequebook';
 
+/**
+ * What the batch id field shows, fixed, before what is typed. A Bee node prints a batch id without it, so the field
+ * takes the 64 digits as they are copied, and the id is sent with it.
+ */
+const BATCH_ID_PREFIX = '0x';
+
+/**
+ * What the batch id field keeps of a typed or pasted value: trimmed, and without a leading `0x`, which the field shows
+ * itself.
+ */
+export function batchIdDigitsOf(typed: string): string {
+  const trimmed = typed.trim();
+  return trimmed.slice(0, BATCH_ID_PREFIX.length).toLowerCase() === BATCH_ID_PREFIX
+    ? trimmed.slice(BATCH_ID_PREFIX.length)
+    : trimmed;
+}
+
+/** What an id is checked as: a batch id's digits without the `0x`, an address with it. */
 const ID_PATTERN: Readonly<Record<AddedKind, RegExp>> = {
-  batch: /^0x[0-9a-fA-F]{64}$/,
+  batch: /^[0-9a-fA-F]{64}$/,
   chequebook: /^0x[0-9a-fA-F]{40}$/,
 };
 
-/** Why the typed id cannot be added, or null. */
+/** The typed id as it is checked: a batch id's digits, an address trimmed. */
+function typedIdOf(kind: AddedKind, typed: string): string {
+  return kind === 'batch' ? batchIdDigitsOf(typed) : typed.trim();
+}
+
+/** The typed id as it is sent: a batch id with `0x` before its digits, an address as typed. */
+function sentIdOf(kind: AddedKind, typed: string): string {
+  return kind === 'batch' ? `${BATCH_ID_PREFIX}${batchIdDigitsOf(typed)}` : typed.trim();
+}
+
+/** Why the typed id cannot be added, or null. A batch id is read without the `0x` its field shows. */
 export function addedIdProblem(kind: AddedKind, typed: string): string | null {
-  if (typed.trim() === '') return null;
-  if (ID_PATTERN[kind].test(typed.trim())) return null;
-  return kind === 'batch' ? 'A batch id is 0x and 64 hex digits.' : 'An address is 0x and 40 hex digits.';
+  const id = typedIdOf(kind, typed);
+  if (id === '') return null;
+  if (ID_PATTERN[kind].test(id)) return null;
+  return kind === 'batch' ? 'A batch id is 64 hex digits.' : 'An address is 0x and 40 hex digits.';
 }
 
 /** Why the typed label cannot be used, or null. */
@@ -113,7 +143,7 @@ function AddAddedDialog({ kind, onClose, onAdded }: { kind: AddedKind; onClose: 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
-    if (id.trim() === '' || label.trim() === '' || idProblem || labelProblem) {
+    if (typedIdOf(kind, id) === '' || label.trim() === '' || idProblem || labelProblem) {
       setError(kind === 'batch' ? 'Type the batch id and a label.' : 'Type the address and a label.');
       return;
     }
@@ -124,8 +154,8 @@ function AddAddedDialog({ kind, onClose, onAdded }: { kind: AddedKind; onClose: 
     setBusy(true);
     setError(null);
     try {
-      if (kind === 'batch') await api.addFundingBatch(id.trim(), label.trim(), commentOf(comment));
-      else await api.addFundingChequebook(id.trim(), label.trim(), commentOf(comment));
+      if (kind === 'batch') await api.addFundingBatch(sentIdOf(kind, id), label.trim(), commentOf(comment));
+      else await api.addFundingChequebook(sentIdOf(kind, id), label.trim(), commentOf(comment));
       onAdded();
     } catch (err: unknown) {
       setError(errorMessage(err, `The ${kind} could not be added.`));
@@ -143,12 +173,17 @@ function AddAddedDialog({ kind, onClose, onAdded }: { kind: AddedKind; onClose: 
             <TextField
               label={kind === 'batch' ? 'Batch id' : 'Chequebook address'}
               value={id}
-              onChange={(e) => setId(e.target.value)}
+              onChange={(e) => setId(kind === 'batch' ? batchIdDigitsOf(e.target.value) : e.target.value)}
               disabled={busy}
               error={idProblem !== null}
               helperText={idProblem ?? ' '}
               autoFocus
               fullWidth
+              slotProps={
+                kind === 'batch'
+                  ? { input: { startAdornment: <InputAdornment position="start">{BATCH_ID_PREFIX}</InputAdornment> } }
+                  : undefined
+              }
             />
             <TextField
               label="Label"

@@ -95,9 +95,10 @@ password, because each node pays from its own wallet and nothing more leaves the
   it, in red with what it lacks when it cannot pay. It shows no fill. An added batch takes top-ups
   only, no dilution and no Buy new, and an expired one is not topped up. It can be marked for auto
   top-up. **Add batch**, under the group, asks for the batch id, a label and an optional comment,
-  without the password. The pencil on its row, **Edit**, changes the label and sets, changes or
-  clears the comment without the password. The trash button beside it asks for the password and
-  takes the batch off the list.
+  without the password. The batch id's field shows a fixed `0x` and takes the 64 hex digits as a
+  Bee node prints them, dropping a pasted `0x`. The pencil on its row, **Edit**, changes the label
+  and sets, changes or clears the comment without the password. The trash button beside it asks
+  for the password and takes the batch off the list.
 
 ### Chequebooks tab
 
