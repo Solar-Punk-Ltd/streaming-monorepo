@@ -50,8 +50,10 @@ one at a time, a stage at a time or all at once. One days slider, any whole numb
 or 1 or 2 dilution steps, applies to every ticked batch, and each row shows what its batch has left
 after the operation and what it costs. The bar under the tables says what the ticked top-ups come
 to with the funding wizard's 10% price margin, and the margin in brackets. Each node's amount is
-rounded up as the wizard sends it, so the total is the most the wizard sends the nodes for them,
-and a brand wallet that holds it is not left short. Start Wizard, in that bar, opens the funding
+rounded up as the wizard sends it. An added batch counts at its cost, since the brand wallet tops
+it up by contract without a margin, and while no node's batch is ticked the line names no margin.
+The total, rounded up to three decimals, is the most the brand wallet pays for the top-ups, so a
+brand wallet that holds it is not left short. Start Wizard, in that bar, opens the funding
 wizard for the operation, such as "Top up 3 batches" ([Funding the nodes](#funding-the-nodes)): it
 sends each node what it lacks for the operation, then asks for the operation in a confirm step
 without the password, because each node pays from its own wallet and nothing more leaves the brand

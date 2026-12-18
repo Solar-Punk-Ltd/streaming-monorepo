@@ -607,6 +607,10 @@ describe('what the ticked top-ups come to with the price margin', () => {
     expect(topUpWithMargin(check)?.totalPlur).toBe(sentInAll(check));
   });
 
+  it('names no margin while nothing is ticked', () => {
+    expect(topUpWithMargin(checkStamps(makeStampView(), selection([])))).toEqual({ totalPlur: '0', marginPlur: null });
+  });
+
   it('is null for a dilution and while a top-up is not priced', () => {
     const dilution = checkStamps(makeStampView(), selection([BATCH.catalogue], { operation: 'dilute' }));
     expect(topUpWithMargin(dilution)).toBeNull();
