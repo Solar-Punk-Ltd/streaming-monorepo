@@ -43,10 +43,14 @@ the Stamps and Chequebooks tabs sends on its own and leaves these amounts as the
 The catalogue batch first, then the archive stamps, then each stage's batches. You choose Top up or Dilute and tick batches,
 one at a time, a stage at a time or all at once. One days slider, any whole number of days from 1,
 or 1 or 2 dilution steps, applies to every ticked batch, and each row shows what its batch has left
-after the operation and what it costs. Start Wizard, under the tables, opens the funding wizard for
-the operation, such as "Top up 3 batches" ([Funding the nodes](#funding-the-nodes)): it sends each
-node what it lacks for the operation, then asks for the operation in a confirm step without the
-password, because each node pays from its own wallet and nothing more leaves the brand wallet.
+after the operation and what it costs. The bar under the tables says what the ticked top-ups come
+to with the funding wizard's 10% price margin, and the margin in brackets. Each node's amount is
+rounded up as the wizard sends it, so the total is the most the wizard sends the nodes for them,
+and a brand wallet that holds it is not left short. Start Wizard, in that bar, opens the funding
+wizard for the operation, such as "Top up 3 batches" ([Funding the nodes](#funding-the-nodes)): it
+sends each node what it lacks for the operation, then asks for the operation in a confirm step
+without the password, because each node pays from its own wallet and nothing more leaves the brand
+wallet.
 
 - Every batch the manager reads whole, usable and not expired can be topped up.
 - A dilution takes at most 2 steps and must leave the batch 7 days or more.

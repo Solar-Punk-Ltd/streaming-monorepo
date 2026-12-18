@@ -659,6 +659,11 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
   it to its operations' cost plus 10% of that cost (`FUND_PRICE_MARGIN_PERCENT` in
   `components/funding/balance.ts`, `stampFundNeeds` in `stamps.ts`), rounded up to three decimals,
   and 0.01 xDAI to one with none.
+- The bar's line says what the ticked top-ups come to with that margin and what the margin adds,
+  such as "To top up: 2 batches, 30 days more each, 7.177 xBZZ in all (with 0.654 xBZZ margin).",
+  with the exact amounts on hover (`topUpWithMargin` in `stamps.ts`, `costWithMargin` in
+  `balance.ts`). Each node's amount is rounded up as the wizard sends it, so the total is the most
+  the wizard sends the nodes for the top-ups, what it sends nodes that hold no xBZZ.
 - Start Wizard, under the tables, starts a funding run for the operation, such as "Top up 3
   batches", with the ticked batches and what each node needs (`stampRunStart` in
   `components/funding/fundingRunStart.ts`, `docs/architecture/funding-runs.md`), as every funding

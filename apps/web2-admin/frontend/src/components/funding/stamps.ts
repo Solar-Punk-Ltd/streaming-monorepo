@@ -18,7 +18,15 @@ import {
 
 import { shortHex } from '../../format';
 import { formatShort, roundUpUnits } from './amounts';
-import { allNodes, fundNeeds, fundWithMargin, nodeGroups, type FundNeed, type NodeGroup } from './balance';
+import {
+  allNodes,
+  costWithMargin,
+  fundNeeds,
+  fundWithMargin,
+  nodeGroups,
+  type FundNeed,
+  type NodeGroup,
+} from './balance';
 
 /**
  * The Stamps tab's arithmetic and checks: the batches the page lists, which of them can be ticked, and what the ticked
@@ -531,4 +539,32 @@ export function stampFundNeeds(ledgerOf: ReadonlyMap<string, NodeLedger>): Reado
     withMargin.set(nodeId, { fundPlur, noGas: ledger.noGas });
   }
   return fundNeeds(withMargin);
+}
+
+/** What the ticked top-ups come to with the funding wizard's price margin, and what the margin adds, in PLUR. */
+export interface TopUpWithMargin {
+  /**
+   * Each node's top-ups with the margin ({@link costWithMargin}), added up: the most the wizard sends the nodes for
+   * them, which is what it sends when they hold no xBZZ.
+   */
+  totalPlur: string;
+  /** What the margin adds to their cost, each node's amount rounded up to three decimals as the wizard sends it. */
+  marginPlur: string;
+}
+
+/**
+ * What the ticked top-ups come to with the funding wizard's price margin, which the bar says, or null for a dilution
+ * and while a top-up is not priced. A brand wallet that holds the total holds the xBZZ the wizard sends the nodes for
+ * them at the page's price, however little they hold.
+ */
+export function topUpWithMargin(check: StampCheck): TopUpWithMargin | null {
+  if (check.totalCostPlur === null) return null;
+  // Each node once, with the costs of all its ticked batches, as the wizard funds it.
+  const costOf = new Map<string, bigint>();
+  for (const line of check.lines) {
+    const nodeId = line.node.nodeId;
+    costOf.set(nodeId, (costOf.get(nodeId) ?? 0n) + BigInt(line.costPlur ?? '0'));
+  }
+  const totalPlur = sumBaseUnits([...costOf.values()].map((cost) => costWithMargin(cost.toString())));
+  return { totalPlur, marginPlur: (BigInt(totalPlur) - BigInt(check.totalCostPlur)).toString() };
 }

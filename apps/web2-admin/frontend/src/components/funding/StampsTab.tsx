@@ -37,6 +37,7 @@ import {
   reportsBatches,
   stepCount,
   tickableBatches,
+  topUpWithMargin,
   type StampCheck,
   type StampSelection,
 } from './stamps';
@@ -132,9 +133,23 @@ function StampControls({
   );
 }
 
+/** An amount in the bar's line: xBZZ to three decimals, as the rows have theirs, and the exact amount on hover. */
+function LineAmount({ plur }: { plur: string }) {
+  return (
+    <Box
+      component="span"
+      title={`${formatUnits(plur, XBZZ_DECIMALS)} xBZZ`}
+      sx={{ fontVariantNumeric: 'tabular-nums' }}
+    >
+      {`${formatShort(plur, XBZZ_DECIMALS)} xBZZ`}
+    </Box>
+  );
+}
+
 /**
- * What the ticked batches come to, in a line: a top-up's total in xBZZ to three decimals, as the rows have their
- * amounts, with the exact amount on hover.
+ * What the ticked batches come to, in a line: a top-up's total with the funding wizard's price margin, and the margin
+ * (`topUpWithMargin`). The total is the most the wizard sends the nodes for the top-ups, so a brand wallet funded with
+ * it is not left short when the wizard adds the margin.
  */
 function Summary({
   check,
@@ -151,18 +166,15 @@ function Summary({
   if (operation === 'dilute') return <>{`To dilute: ${batches}, ${stepCount(steps)} deeper each.`}</>;
   const read = readDays(days);
   const each = read.kind === 'ok' ? `, ${dayCount(read.days)} more each` : '';
-  if (check.totalCostPlur === null) return <>{`To top up: ${batches}${each}.`}</>;
+  const withMargin = topUpWithMargin(check);
+  if (withMargin === null) return <>{`To top up: ${batches}${each}.`}</>;
   return (
     <>
       {`To top up: ${batches}${each}, `}
-      <Box
-        component="span"
-        title={`${formatUnits(check.totalCostPlur, XBZZ_DECIMALS)} xBZZ`}
-        sx={{ fontVariantNumeric: 'tabular-nums' }}
-      >
-        {`${formatShort(check.totalCostPlur, XBZZ_DECIMALS)} xBZZ`}
-      </Box>
-      {' in all.'}
+      <LineAmount plur={withMargin.totalPlur} />
+      {' in all (with '}
+      <LineAmount plur={withMargin.marginPlur} />
+      {' margin).'}
     </>
   );
 }
