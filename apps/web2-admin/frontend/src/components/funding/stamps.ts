@@ -617,30 +617,42 @@ export function stampFundNeeds(ledgerOf: ReadonlyMap<string, NodeLedger>): Reado
   return fundNeeds(withMargin);
 }
 
-/** What the ticked top-ups come to with the funding wizard's price margin, and what the margin adds, in PLUR. */
+/**
+ * What the ticked top-ups come to with the funding wizard's price margin, and the margin, in PLUR. An added batch takes
+ * no margin: the brand wallet tops it up by contract, at its cost.
+ */
 export interface TopUpWithMargin {
   /**
-   * Each node's top-ups with the margin ({@link costWithMargin}), added up: the most the wizard sends the nodes for
-   * them, which is what it sends when they hold no xBZZ.
+   * Their cost plus the margin on the nodes' top-ups, rounded up to three decimals: the most the brand wallet pays for
+   * them in xBZZ, which is what the wizard sends nodes that hold no xBZZ ({@link costWithMargin}) and what it pays for
+   * the added batches by contract.
    */
   totalPlur: string;
-  /** What the margin adds to their cost, each node's amount rounded up to three decimals as the wizard sends it. */
-  marginPlur: string;
+  /**
+   * What the margin adds to the nodes' top-ups, each node's amount rounded up to three decimals as the wizard sends it,
+   * or null while no node's batch is ticked.
+   */
+  marginPlur: string | null;
 }
 
 /**
  * What the ticked top-ups come to with the funding wizard's price margin, which the bar says, or null for a dilution
- * and while a top-up is not priced. A brand wallet that holds the total holds the xBZZ the wizard sends the nodes for
- * them at the page's price, however little they hold.
+ * and while a top-up is not priced. A brand wallet that holds the total holds the xBZZ the wizard sends the nodes and
+ * what it pays for the added batches, at the page's price, however little the nodes hold.
  */
 export function topUpWithMargin(check: StampCheck): TopUpWithMargin | null {
   if (check.totalCostPlur === null) return null;
-  // Each node once, with the costs of all its ticked batches, as the wizard funds it.
+  // Each node once, with the costs of all its ticked batches, as the wizard funds it. An added batch is the brand
+  // wallet's to pay, by contract and at its cost, so no node is funded for it and it takes no margin.
   const costOf = new Map<string, bigint>();
   for (const line of check.lines) {
     const nodeId = line.node.nodeId;
+    if (isAddedFundingId(nodeId)) continue;
     costOf.set(nodeId, (costOf.get(nodeId) ?? 0n) + BigInt(line.costPlur ?? '0'));
   }
-  const totalPlur = sumBaseUnits([...costOf.values()].map((cost) => costWithMargin(cost.toString())));
-  return { totalPlur, marginPlur: (BigInt(totalPlur) - BigInt(check.totalCostPlur)).toString() };
+  const margin = [...costOf.values()].reduce((sum, cost) => sum + BigInt(costWithMargin(cost.toString())) - cost, 0n);
+  return {
+    totalPlur: roundUpUnits(BigInt(check.totalCostPlur) + margin, XBZZ_DECIMALS).toString(),
+    marginPlur: costOf.size === 0 ? null : margin.toString(),
+  };
 }

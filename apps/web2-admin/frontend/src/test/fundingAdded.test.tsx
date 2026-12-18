@@ -35,6 +35,7 @@ import {
   batchGroups,
   checkStamps,
   hasTickBox,
+  topUpWithMargin,
   whyNoTickBox,
   type StampSelection,
 } from '../components/funding/stamps';
@@ -62,6 +63,10 @@ const chequebookView = (): FundingView => makeChequebookView({ addedChequebooks:
 
 /** A 30-day top-up of the added batch alone. */
 const ADDED_TOP_UP: StampSelection = { operation: 'topup', days: '30', steps: 1, ticked: new Set([ADDED_BATCH_ID]) };
+
+/** The Stamps tab's line of what the ticked batches come to, by its whole text. */
+const barLine = (text: string) =>
+  screen.getByText((_content, element) => element?.tagName === 'P' && element.textContent === text);
 
 /** An amount of xBZZ as a row shows it, and the exact amount its title gives on hover. */
 const shownXbzz = (plur: string) => ({
@@ -128,6 +133,18 @@ describe('the added batches, as the Stamps tab reckons them', () => {
     const unread = makeStampView({ addedBatches: [makeAddedBatch()], wallet: null });
     expect(checkStamps(unread, ADDED_TOP_UP).brandLedger).toBeNull();
     expect(checkStamps(stampView(), { ...ADDED_TOP_UP, ticked: new Set([BATCH.catalogue]) }).brandLedger).toBeNull();
+  });
+
+  it("counts its top-up at its cost in the bar's total: the brand wallet pays it by contract, with no margin", () => {
+    // 1.30459631616 xBZZ, rounded up to three decimals, and no margin while no node's batch is ticked.
+    expect(topUpWithMargin(checkStamps(stampView(), ADDED_TOP_UP))).toEqual({
+      totalPlur: xbzz('1.305'),
+      marginPlur: null,
+    });
+    // With the catalogue's batch: its node's 1.30459631616 with the margin, 1.436 as the wizard sends it, and the
+    // added batch's 1.30459631616, rounded up. The margin is the catalogue node's alone.
+    const both = checkStamps(stampView(), { ...ADDED_TOP_UP, ticked: new Set([BATCH.catalogue, ADDED_BATCH_ID]) });
+    expect(topUpWithMargin(both)).toEqual({ totalPlur: xbzz('2.741'), marginPlur: xbzz('0.13140368384') });
   });
 });
 
@@ -343,6 +360,19 @@ describe('the Stamps tab: added batches', () => {
     const after = shownXbzz(checkStamps(stampView(), ADDED_TOP_UP).brandLedger?.afterPlur ?? '');
     expect(row.getByTitle(after.title)).toHaveTextContent(after.text);
     expect(row.getByText('Brand wallet')).toBeInTheDocument();
+  });
+
+  it("says a ticked added batch's top-up at its cost, and the margin of a node's batch alone", async () => {
+    serve(stampView, []);
+    await openTab('Stamps');
+    const table = within(screen.getByRole('table', { name: 'Added batches' }));
+    fireEvent.click(table.getByRole('checkbox', { name: 'Top up the added batch Partner batch' }));
+    expect(barLine('To top up: 1 batch, 30 days more each, 1.305 xBZZ in all.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' }));
+    expect(
+      barLine('To top up: 2 batches, 30 days more each, 2.741 xBZZ in all (with 0.131 xBZZ margin).'),
+    ).toBeInTheDocument();
   });
 
   it('shows the comment under the label, and sets, changes and clears it with the pencil, asking no password', async () => {

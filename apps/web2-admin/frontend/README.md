@@ -673,8 +673,10 @@ wallet, so the operation asks no password, only a confirm step in the funding wi
 - The bar's line says what the ticked top-ups come to with that margin and what the margin adds,
   such as "To top up: 2 batches, 30 days more each, 7.177 xBZZ in all (with 0.654 xBZZ margin).",
   with the exact amounts on hover (`topUpWithMargin` in `stamps.ts`, `costWithMargin` in
-  `balance.ts`). Each node's amount is rounded up as the wizard sends it, so the total is the most
-  the wizard sends the nodes for the top-ups, what it sends nodes that hold no xBZZ.
+  `balance.ts`). Each node's amount is rounded up as the wizard sends it, what it sends nodes that
+  hold no xBZZ. An added batch counts at its cost, since the brand wallet tops it up by contract
+  without a margin, and while no node's batch is ticked the line names no margin. The total is
+  rounded up to three decimals, the most the brand wallet pays for the top-ups.
 - Start Wizard, under the tables, starts a funding run for the operation, such as "Top up 3
   batches", with the ticked batches and what each node needs (`stampRunStart` in
   `components/funding/fundingRunStart.ts`, `docs/architecture/funding-runs.md`), as every funding

@@ -150,8 +150,8 @@ function LineAmount({ plur }: { plur: string }) {
 
 /**
  * What the ticked batches come to, in a line: a top-up's total with the funding wizard's price margin, and the margin
- * (`topUpWithMargin`). The total is the most the wizard sends the nodes for the top-ups, so a brand wallet funded with
- * it is not left short when the wizard adds the margin.
+ * while a node's batch is ticked (`topUpWithMargin`). The total is the most the brand wallet pays for the top-ups, so a
+ * brand wallet funded with it is not left short when the wizard adds the margin.
  */
 function Summary({
   check,
@@ -174,9 +174,15 @@ function Summary({
     <>
       {`To top up: ${batches}${each}, `}
       <LineAmount plur={withMargin.totalPlur} />
-      {' in all (with '}
-      <LineAmount plur={withMargin.marginPlur} />
-      {' margin).'}
+      {withMargin.marginPlur === null ? (
+        ' in all.'
+      ) : (
+        <>
+          {' in all (with '}
+          <LineAmount plur={withMargin.marginPlur} />
+          {' margin).'}
+        </>
+      )}
     </>
   );
 }
