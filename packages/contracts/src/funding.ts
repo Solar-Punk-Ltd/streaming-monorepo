@@ -156,6 +156,60 @@ export function fundingArchiveBatchPath(batchId: string): string {
   return `${FUNDING_ARCHIVE_BATCHES_PATH}/${batchId.toLowerCase()}`;
 }
 
+/**
+ * Swarm's postage contract on Gnosis Chain, `PostageStamp` of storage-incentives, which keeps every batch's owner,
+ * depth and balance and takes its top-ups. The address is the one Swarm's smart contract reference lists for Gnosis
+ * Chain (docs.ethswarm.org, "Smart contracts", read 2026-10-08), which `scripts/public-leaks/allow.json` names as well.
+ * The manager reads batches from it, and the admin signs the brand wallet's top-ups of added batches to it alone.
+ */
+export const FUNDING_POSTAGE_STAMP = '0x45a1502382541cd610cc9068e88727426b696293';
+
+/**
+ * Swarm's chequebook factory on Gnosis Chain, `SimpleSwapFactory` of swap-swear-and-swindle, which deploys every Bee
+ * node's chequebook and records each in its public `deployedContracts(address)` mapping. The address is Bee's own
+ * `CurrentFactoryAddress` for Gnosis Chain (`pkg/config/chain.go` of Bee, read 2026-12-09), which lists no legacy
+ * factory for that chain. `scripts/public-leaks/allow.json` names it as well.
+ */
+export const FUNDING_CHEQUEBOOK_FACTORY = '0xc2d5a532cf69aa9a1378737d8ccdef884b6e7420';
+
+/**
+ * `POST`: add a batch to the manager's list of added batches, with {@link fundingAddedBatchAddSchema} as its body. An
+ * added batch is one of the brand's that no node of the manager holds, such as a gateway's: the brand wallet tops it
+ * up by a call of the postage contract, which the manager relays. {@link fundingAddedBatchPath} removes one.
+ */
+export const FUNDING_ADDED_BATCHES_PATH = `${ADMIN_FUNDING_PATH}/added-batches`;
+
+/**
+ * `DELETE`: take one batch off the list of added batches, with {@link fundingAddedRemovalSchema} as its body. `PATCH`:
+ * change its label, set or clear its comment, or both, with {@link fundingAddedEditSchema} as its body.
+ */
+export function fundingAddedBatchPath(batchId: string): string {
+  if (!FUNDING_BATCH_ID_PATTERN.test(batchId)) throw new Error('An added batch is a batch id, 0x and 64 hex digits.');
+  return `${FUNDING_ADDED_BATCHES_PATH}/${batchId.toLowerCase()}`;
+}
+
+/**
+ * `POST`: add a chequebook to the manager's list of added chequebooks, with {@link fundingAddedChequebookAddSchema}
+ * as its body. An added chequebook is one no node of the manager holds: the brand wallet deposits into it with an xBZZ
+ * transfer, which the manager relays. {@link fundingAddedChequebookPath} removes one.
+ */
+export const FUNDING_ADDED_CHEQUEBOOKS_PATH = `${ADMIN_FUNDING_PATH}/added-chequebooks`;
+
+/**
+ * `DELETE`: take one chequebook off the list of added chequebooks, with {@link fundingAddedRemovalSchema} as its body.
+ * `PATCH`: change its label, set or clear its comment, or both, with {@link fundingAddedEditSchema} as its body.
+ */
+export function fundingAddedChequebookPath(address: string): string {
+  if (!ADDRESS_PATTERN.test(address)) throw new Error('An added chequebook is an address, 0x and 40 hex digits.');
+  return `${FUNDING_ADDED_CHEQUEBOOKS_PATH}/${address.toLowerCase()}`;
+}
+
+/** The most characters the label of an added batch or chequebook takes. */
+export const FUNDING_ADDED_LABEL_MAX_LENGTH = 64;
+
+/** The most characters the comment of an added batch or chequebook takes. */
+export const FUNDING_ADDED_COMMENT_MAX_LENGTH = 120;
+
 /** What a funded node does for its stage. The catalogue node is answered on its own, as a node of role `uploader`. */
 export const FUNDING_NODE_ROLES = ['uploader', 'gateway', 'rung'] as const;
 export type FundingNodeRole = (typeof FUNDING_NODE_ROLES)[number];
@@ -337,6 +391,12 @@ export const FUNDING_ERROR_CODES = [
    * Nothing was asked of the node.
    */
   'chequebook_refused',
+  /**
+   * An added batch or chequebook was refused, to be added or removed, and the sentence says why: a batch the postage
+   * contract does not hold or that has expired, a chequebook Swarm's factory did not deploy, one of the manager's own,
+   * one added already, or one that is not on the list.
+   */
+  'added_refused',
 ] as const;
 export type FundingErrorCode = (typeof FUNDING_ERROR_CODES)[number];
 
@@ -355,6 +415,7 @@ export const FUNDING_ERROR_STATUS: Readonly<Record<FundingErrorCode, number>> = 
   stamp_refused: 422,
   node_unreachable: 502,
   chequebook_refused: 422,
+  added_refused: 422,
 };
 
 const someText = z.string().min(1);
@@ -486,6 +547,134 @@ export type FundingArchiveBatchRemoval = z.infer<typeof fundingArchiveBatchRemov
 export const fundingArchiveBatchRemovalAnswerSchema = z.object({ batchId });
 export type FundingArchiveBatchRemovalAnswer = z.infer<typeof fundingArchiveBatchRemovalAnswerSchema>;
 
+/** The label of an added batch or chequebook: 1 to {@link FUNDING_ADDED_LABEL_MAX_LENGTH} characters, trimmed. */
+const addedLabel = z.string().trim().min(1).max(FUNDING_ADDED_LABEL_MAX_LENGTH);
+
+/** An added item's comment in a body: trimmed, at most {@link FUNDING_ADDED_COMMENT_MAX_LENGTH} characters. */
+const addedCommentText = z.string().trim().max(FUNDING_ADDED_COMMENT_MAX_LENGTH);
+
+/** No comment, as a body may send it: absent, null or empty, each read as null. */
+function noCommentAsNull(comment: string | null | undefined): string | null {
+  return comment ? comment : null;
+}
+
+/** The comment an item is listed with: 1 to {@link FUNDING_ADDED_COMMENT_MAX_LENGTH} characters, or null for none. */
+const listedComment = z.string().min(1).max(FUNDING_ADDED_COMMENT_MAX_LENGTH).nullable().default(null);
+
+/** The admin user who asked for an addition or a removal, which the manager logs, as for an archive batch's removal. */
+const requestedBy = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, 'must be 1 to 64 letters, digits or ._-');
+
+/** The optional comment of an addition: absent, null or empty is none. */
+const addedComment = addedCommentText.nullish().transform(noCommentAsNull);
+
+/**
+ * `POST` {@link FUNDING_ADDED_BATCHES_PATH}: add a batch to the list of added batches. The manager reads the batch from
+ * the postage contract now and refuses it, with `added_refused` and the sentence why, when the contract holds no such
+ * batch, when it has expired, when it is one of the manager's own (a stage's, a rung's, the catalogue's or an archive
+ * batch), and when it is on the list already. It answers 201 with the batch as the inventory lists it. `comment` is
+ * optional; the rows of the admin's Stamps tab show it.
+ */
+export const fundingAddedBatchAddSchema = z.object({
+  batchId,
+  label: addedLabel,
+  comment: addedComment,
+  requestedBy,
+});
+export type FundingAddedBatchAdd = z.infer<typeof fundingAddedBatchAddSchema>;
+
+/**
+ * `POST` {@link FUNDING_ADDED_CHEQUEBOOKS_PATH}: add a chequebook to the list of added chequebooks. The manager asks
+ * Swarm's chequebook factory ({@link FUNDING_CHEQUEBOOK_FACTORY}) now, and refuses, with `added_refused` and the
+ * sentence why, an address the factory did not deploy, the chequebook of one of the manager's own nodes, gateways
+ * included, and one on the list already. It answers 201 with the chequebook as the inventory lists it. `comment` is
+ * optional; the rows of the admin's Chequebooks tab show it.
+ */
+export const fundingAddedChequebookAddSchema = z.object({
+  address,
+  label: addedLabel,
+  comment: addedComment,
+  requestedBy,
+});
+export type FundingAddedChequebookAdd = z.infer<typeof fundingAddedChequebookAddSchema>;
+
+/**
+ * `DELETE` {@link fundingAddedBatchPath} or {@link fundingAddedChequebookPath}: take an added batch or chequebook off
+ * the list. Nothing changes on the chain. One that is not on the list is refused with `added_refused`.
+ */
+export const fundingAddedRemovalSchema = z.object({ requestedBy });
+export type FundingAddedRemoval = z.infer<typeof fundingAddedRemovalSchema>;
+
+/**
+ * `PATCH` {@link fundingAddedBatchPath} or {@link fundingAddedChequebookPath}: change the label of an added batch or
+ * chequebook, set its comment or clear it with null or an empty string, or both at once. `label` follows the rule of an
+ * addition, and at least one of the two is there. Nothing changes on the chain, and the manager logs who asked. It
+ * answers 200 with {@link fundingAddedBatchEditAnswerSchema} or {@link fundingAddedChequebookEditAnswerSchema}. One that
+ * is not on the list is refused with `added_refused`.
+ */
+export const fundingAddedEditSchema = z
+  .object({
+    label: addedLabel.optional(),
+    comment: addedCommentText.nullable().transform(noCommentAsNull).optional(),
+    requestedBy,
+  })
+  .refine((edit) => edit.label !== undefined || edit.comment !== undefined, {
+    message: 'takes a label, a comment or both',
+  });
+export type FundingAddedEdit = z.infer<typeof fundingAddedEditSchema>;
+
+/**
+ * An added batch as the inventory lists it, read from the postage contract: its `label` and its `comment`, null when it
+ * has none or the manager keeps no comments; the wallet that bought it
+ * (`owner`); its `depth`; `immutable`; and `ttlSeconds`, the time its balance lasts at the contract's price now, its
+ * remaining balance per chunk over the price, times the block time, 0 once it has expired. `state` is `active`,
+ * `expired` once it has no time left, `gone` once the contract holds it no more, and `unknown` when the chain could not
+ * be read, and then every reading is null and `readError` says why in a sentence. Its fill is not known: only the node
+ * that writes with it knows that.
+ */
+export const fundingAddedBatchSchema = z.object({
+  batchId,
+  label: z.string().min(1).max(FUNDING_ADDED_LABEL_MAX_LENGTH),
+  comment: listedComment,
+  owner: address.nullable(),
+  depth: depth.nullable(),
+  immutable: z.boolean().nullable(),
+  ttlSeconds: z.number().int().nonnegative().nullable(),
+  state: z.enum(STAGE_STAMP_STATES),
+  readError: z.string().nullable(),
+  addedAt: isoMoment,
+});
+export type FundingAddedBatch = z.infer<typeof fundingAddedBatchSchema>;
+
+/**
+ * An added chequebook as the inventory lists it: its `address`, its `label`, its `comment` as for a batch, and
+ * `totalPlur`, the xBZZ the chequebook contract holds, read with the token's `balanceOf`. Only its issuer's node knows
+ * the cheques it wrote that are not cashed yet, so the available balance is not known. `totalPlur` is null when the chain could not be read, and
+ * `readError` says why.
+ */
+export const fundingAddedChequebookSchema = z.object({
+  address,
+  label: z.string().min(1).max(FUNDING_ADDED_LABEL_MAX_LENGTH),
+  comment: listedComment,
+  totalPlur: baseUnits.nullable(),
+  readError: z.string().nullable(),
+  addedAt: isoMoment,
+});
+export type FundingAddedChequebook = z.infer<typeof fundingAddedChequebookSchema>;
+
+/** The label an item had before a change of {@link fundingAddedEditSchema}, the label it has now when it kept it. */
+const previousLabel = z.string().min(1).max(FUNDING_ADDED_LABEL_MAX_LENGTH);
+
+/**
+ * What the manager answers a change of an added batch with, 200: the batch as the inventory lists it, after the
+ * change, and `previousLabel`, its label before it.
+ */
+export const fundingAddedBatchEditAnswerSchema = fundingAddedBatchSchema.extend({ previousLabel });
+export type FundingAddedBatchEditAnswer = z.infer<typeof fundingAddedBatchEditAnswerSchema>;
+
+/** As {@link fundingAddedBatchEditAnswerSchema}, for an added chequebook. */
+export const fundingAddedChequebookEditAnswerSchema = fundingAddedChequebookSchema.extend({ previousLabel });
+export type FundingAddedChequebookEditAnswer = z.infer<typeof fundingAddedChequebookEditAnswerSchema>;
+
 /**
  * What the manager recommends for a batch bought in place of a node's own, which the buy dialog opens with: the depth
  * and the kind of the batch the node pays with now, as the node reports them or as the manager last read them, and
@@ -573,6 +762,10 @@ export type FundingChain = z.infer<typeof fundingChainSchema>;
  * `archiveBatches` is every archive batch the manager keeps, in the order they were designated, each naming the node
  * that holds it. They are listed while no catalogue node is designated too, since each still needs its top-ups. It is
  * optional, so the answer of a manager that keeps none still parses, and absent is read as none.
+ *
+ * `addedBatches` and `addedChequebooks` are the batches and chequebooks added by hand, in the order they were added,
+ * each read from the chain through the manager's funding endpoint. Each is optional, so the answer of a manager that
+ * keeps no such list still parses, and absent is read as none.
  */
 export const fundingInventorySchema = z.object({
   observedAt: isoMoment,
@@ -580,13 +773,17 @@ export const fundingInventorySchema = z.object({
   stages: z.array(fundingStageSchema),
   catalogue: fundingNodeSchema.nullable(),
   archiveBatches: z.array(fundingArchiveBatchSchema).optional(),
+  addedBatches: z.array(fundingAddedBatchSchema).optional(),
+  addedChequebooks: z.array(fundingAddedChequebookSchema).optional(),
 });
 export type FundingInventory = z.infer<typeof fundingInventorySchema>;
 
 /**
  * `GET /api/admin-funding/accounts/:address`: what the admin needs to sign transfers from this account. The nonce is
  * the pending one. The fees are in wei per gas, and `gasNative` and `gasBzzTransfer` are the suggested gas limits of
- * an xDAI transfer and of an xBZZ `transfer` call, all decimal strings.
+ * an xDAI transfer and of an xBZZ `transfer` call, all decimal strings. `gasBzzApprove` and `gasPostageTopUp` are those
+ * of the xBZZ token's `approve` and of the postage contract's `topUp`, the brand wallet's top-up of an added batch;
+ * each is optional, so the answer of a manager that relays no such call still parses.
  */
 export const fundingAccountAnswerSchema = z.object({
   address,
@@ -598,6 +795,8 @@ export const fundingAccountAnswerSchema = z.object({
   maxPriorityFeePerGasWei: baseUnits,
   gasNative: baseUnits,
   gasBzzTransfer: baseUnits,
+  gasBzzApprove: baseUnits.optional(),
+  gasPostageTopUp: baseUnits.optional(),
 });
 export type FundingAccountAnswer = z.infer<typeof fundingAccountAnswerSchema>;
 
@@ -617,6 +816,70 @@ export const fundingTransferRequestSchema = z.object({
   rawTransaction,
 });
 export type FundingTransferRequest = z.infer<typeof fundingTransferRequestSchema>;
+
+/**
+ * The calls the brand wallet makes of a contract itself, with no node between, which the manager relays as it relays
+ * a transfer:
+ * - `postage_approve`: the xBZZ token's `approve(postage contract, amount)`, which lets the postage contract take a
+ *   top-up's cost from the brand wallet. `approve` sets the allowance, so a top-up that failed leaves one behind and
+ *   the next approval replaces it.
+ * - `postage_topup`: the postage contract's `topUp(batchId, amountPerChunk)` of an added batch, which takes
+ *   `amountPerChunk × 2^depth` from the brand wallet under the allowance.
+ * - `chequebook_deposit`: the xBZZ token's `transfer(chequebook, amount)` into an added chequebook or a stage gateway's.
+ */
+export const FUNDING_CONTRACT_CALL_KINDS = ['postage_approve', 'postage_topup', 'chequebook_deposit'] as const;
+export type FundingContractCallKind = (typeof FUNDING_CONTRACT_CALL_KINDS)[number];
+
+/**
+ * `POST /api/admin-funding/transfers`, a call of a contract the brand wallet signed, one of
+ * {@link FUNDING_CONTRACT_CALL_KINDS}. The manager decodes `rawTransaction` and holds it to exactly the call the
+ * request names, on its chain and within its fee and gas bounds, before it journals and broadcasts it:
+ * - `postage_approve` names an added batch and the amount per chunk of its top-up, and `amount` must be that amount
+ *   times `2^depth` at the depth the postage contract holds now. The call is the xBZZ token's `approve` with the
+ *   postage contract as the spender and that amount.
+ * - `postage_topup` names an added batch and the amount per chunk: the call is the postage contract's `topUp` of it.
+ * - `chequebook_deposit` names `to`, an added chequebook or the chequebook of a stage's gateway as the inventory lists
+ *   it now, and the call is the xBZZ token's `transfer` of `amount` to it.
+ *
+ * None sends a value. The same `requestId` sent again answers the call's state and never sends it twice;
+ * {@link fundingTransferPath} reads it, as it reads a transfer.
+ */
+export const fundingContractCallRequestSchema = z.discriminatedUnion('kind', [
+  z.object({
+    requestId: uuid,
+    kind: z.literal('postage_approve'),
+    batchId,
+    amountPerChunkPlur: positiveBaseUnits,
+    amount: positiveBaseUnits,
+    rawTransaction,
+  }),
+  z.object({
+    requestId: uuid,
+    kind: z.literal('postage_topup'),
+    batchId,
+    amountPerChunkPlur: positiveBaseUnits,
+    rawTransaction,
+  }),
+  z.object({
+    requestId: uuid,
+    kind: z.literal('chequebook_deposit'),
+    to: address,
+    amount: positiveBaseUnits,
+    rawTransaction,
+  }),
+]);
+export type FundingContractCallRequest = z.infer<typeof fundingContractCallRequestSchema>;
+
+/** Whether a relay request is a contract call rather than a transfer to a node's wallet. */
+export function isFundingContractCall(
+  request: FundingTransferRequest | FundingContractCallRequest,
+): request is FundingContractCallRequest {
+  return (FUNDING_CONTRACT_CALL_KINDS as readonly string[]).includes(request.kind);
+}
+
+/** What `POST /api/admin-funding/transfers` takes: a transfer to a node's wallet, or a contract call. */
+export const fundingRelayRequestSchema = z.union([fundingTransferRequestSchema, fundingContractCallRequestSchema]);
+export type FundingRelayRequest = z.infer<typeof fundingRelayRequestSchema>;
 
 /** What `POST /api/admin-funding/transfers` answers, with 202: the transfer's state, and its hash once there is one. */
 export const fundingTransferAnswerSchema = z.object({

@@ -1,9 +1,14 @@
-import { UUID_PATTERN } from '@streaming-monorepo/contracts';
+import {
+  FUNDING_ADDED_COMMENT_MAX_LENGTH,
+  FUNDING_ADDED_LABEL_MAX_LENGTH,
+  UUID_PATTERN,
+} from '@streaming-monorepo/contracts';
 import {
   CHEQUEBOOK_TARGET_MIN_PLUR,
   DILUTE_MAX_STEPS,
   FUNDING_STAMP_OPERATION_KINDS,
   FUNDING_TRANSFER_KINDS,
+  type FundingAddedEditRequest,
   type FundingChequebookOperationsRequest,
   type FundingStampOperationKind,
   type FundingTransferKind,
@@ -289,3 +294,94 @@ export const batchPurchaseSchema = object({
     .defined('replacesBatchId is required, null for a node with no batch')
     .matches(/^0x[0-9a-fA-F]{64}$/, 'replacesBatchId must be 0x and 64 hex digits'),
 });
+
+/** A chequebook's address: `0x` and 40 hex digits. */
+const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+
+/** The label of an added batch or chequebook: 1 to `FUNDING_ADDED_LABEL_MAX_LENGTH` characters once trimmed. */
+const addedLabel = string()
+  .strict()
+  .typeError('label is a string')
+  .required('label is required')
+  .test('label', 'label is required', (value) => value === undefined || value.trim().length > 0)
+  .test(
+    'label-length',
+    `label is ${FUNDING_ADDED_LABEL_MAX_LENGTH} characters at most`,
+    (value) => value === undefined || value.trim().length <= FUNDING_ADDED_LABEL_MAX_LENGTH,
+  );
+
+/** The comment of an added batch or chequebook: a string of `FUNDING_ADDED_COMMENT_MAX_LENGTH` characters at most once trimmed, or null. */
+const addedComment = string()
+  .strict()
+  .typeError('comment is a string or null')
+  .nullable()
+  .test(
+    'comment-length',
+    `comment is ${FUNDING_ADDED_COMMENT_MAX_LENGTH} characters at most`,
+    (value) => value === undefined || value === null || value.trim().length <= FUNDING_ADDED_COMMENT_MAX_LENGTH,
+  );
+
+/**
+ * `POST /api/funding/added-batches`: `FundingAddedBatchRequest`. It takes no password; a stray `password` is dropped
+ * with any other unknown key, so a page loaded before adding stopped asking for one still adds.
+ */
+export const fundingAddedBatchSchema = object({
+  batchId: string()
+    .strict()
+    .required('batchId is required')
+    .matches(BATCH_ID_RE, 'batchId must be 0x and 64 hex digits'),
+  label: addedLabel,
+  comment: addedComment.optional(),
+}).noUnknown(true);
+
+/** `POST /api/funding/added-chequebooks`: `FundingAddedChequebookRequest`. No password, as for a batch. */
+export const fundingAddedChequebookSchema = object({
+  address: string()
+    .strict()
+    .required('address is required')
+    .matches(ADDRESS_RE, 'address must be 0x and 40 hex digits'),
+  label: addedLabel,
+  comment: addedComment.optional(),
+}).noUnknown(true);
+
+/** `DELETE` an added batch or chequebook: `FundingAddedRemovalRequest`. */
+export const fundingAddedRemovalSchema = object({ password }).noUnknown(true);
+
+/**
+ * `PATCH` an added batch or chequebook: `FundingAddedEditRequest`. The label as for an addition, the comment as a string
+ * or null, and at least one of the two. It takes no password.
+ */
+export const fundingAddedEditSchema = object({
+  label: addedLabel.optional(),
+  comment: addedComment.optional(),
+})
+  .noUnknown(true)
+  .test(
+    'label-or-comment',
+    'label or comment is required',
+    (value) => value.label !== undefined || value.comment !== undefined,
+  );
+
+/** A comment as the manager is asked for it: trimmed, and null for none. */
+export function addedCommentOf(comment: string | null | undefined): string | null {
+  const trimmed = comment?.trim() ?? '';
+  return trimmed === '' ? null : trimmed;
+}
+
+/** A change as the manager is asked for it: the label trimmed and the comment as {@link addedCommentOf} gives it. */
+export function addedChangeOf(body: FundingAddedEditRequest): { label?: string; comment?: string | null } {
+  return {
+    ...(body.label !== undefined ? { label: body.label.trim() } : {}),
+    ...(body.comment !== undefined ? { comment: addedCommentOf(body.comment) } : {}),
+  };
+}
+
+/** The batch id in the path of an added batch's removal or change. */
+export const fundingAddedBatchParamSchema = object({
+  batchId: string().required().matches(BATCH_ID_RE, 'batchId must be 0x and 64 hex digits'),
+}).strict();
+
+/** The address in the path of an added chequebook's removal or comment. */
+export const fundingAddedChequebookParamSchema = object({
+  address: string().required().matches(ADDRESS_RE, 'address must be 0x and 40 hex digits'),
+}).strict();

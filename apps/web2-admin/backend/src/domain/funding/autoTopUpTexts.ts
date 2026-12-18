@@ -128,17 +128,22 @@ export function walletXdaiWarningText(input: {
  */
 export function chequebookLowWarningText(input: {
   nodeLabel: string;
-  /** Whether the node is a gateway, whose chequebook the manager does not move. */
+  /** Whether the node is a gateway, whose chequebook the brand wallet deposits into by contract. */
   gateway: boolean;
+  /** Whether it is a chequebook added by hand, read by its total, which the brand wallet deposits into by contract. */
+  added?: boolean;
+  /** What it can pay out, or for an added chequebook its total, PLUR. */
   availablePlur: string;
   thresholdPlur: string;
 }): string {
-  const where = input.gateway
-    ? "Deposit through the gateway's own Bee API; the admin can't move it."
-    : 'Deposit on Funding → Chequebooks.';
+  const where =
+    input.gateway || input.added
+      ? 'Deposit on Funding → Chequebooks; the brand wallet pays by contract.'
+      : 'Deposit on Funding → Chequebooks.';
+  const left = input.added ? 'in all' : 'left';
   return warningMessage(
     `Chequebook low: ${input.nodeLabel}`,
-    `${xbzzText(input.availablePlur)} left (warning at ${xbzzAmount(input.thresholdPlur)}). ${where}`,
+    `${xbzzText(input.availablePlur)} ${left} (warning at ${xbzzAmount(input.thresholdPlur)}). ${where}`,
   );
 }
 
@@ -198,6 +203,11 @@ export interface ComingNodeText {
     | { kind: 'paused' }
     | { kind: 'unconfirmed' }
     | { kind: 'not_sendable' };
+  /**
+   * Whether it is an added batch, which the brand wallet tops up itself by contract: `sendPlur` is then the top-up's
+   * cost.
+   */
+  contract?: boolean;
 }
 
 /** `0.36 xBZZ and 0.01 xDAI for gas`: what a node lacks, or null when it holds enough. */
@@ -215,6 +225,7 @@ function lackText(node: ComingNodeText): string | null {
  */
 function nodeSendText(node: ComingNodeText, lack: string, lookAheadDays: number, brandWallet: boolean): string {
   const label = node.nodeLabel;
+  if (node.contract) return contractTopUpText(node, lack, lookAheadDays, brandWallet);
   const sent = node.when.kind === 'at' || node.when.kind === 'now';
   if (sent && !brandWallet) return `${label} is short ${lack}: fund it by hand.`;
   switch (node.when.kind) {
@@ -228,6 +239,22 @@ function nodeSendText(node: ComingNodeText, lack: string, lookAheadDays: number,
       return `${label} is short ${lack}, and its address isn't confirmed: confirm it on Funding → Balance.`;
     case 'not_sendable':
       return `${label} is short ${lack}, and the brand wallet doesn't send to it: fund it by hand.`;
+  }
+}
+
+/** When the brand wallet tops an added batch up by contract, or why it does not. */
+function contractTopUpText(node: ComingNodeText, cost: string, lookAheadDays: number, brandWallet: boolean): string {
+  const label = node.nodeLabel;
+  if (!brandWallet) return `${label}: there is no brand wallet to top it up by contract; top it up by hand.`;
+  switch (node.when.kind) {
+    case 'now':
+      return `${label}: the brand wallet tops it up by contract for ${cost} without waiting, as it has under ${lookAheadDays * 2} d left.`;
+    case 'paused':
+      return `${label}: the wallet job is paused, so the brand wallet doesn't top it up: top it up on Funding → Stamps, or resume the job.`;
+    case 'at':
+      return `${label}: the brand wallet tops it up by contract for ${cost} from ${momentText(node.when.at)}.`;
+    default:
+      return `${label}: the brand wallet tops it up by contract for ${cost}.`;
   }
 }
 

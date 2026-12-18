@@ -1,11 +1,15 @@
 import {
+  addedAsNode,
   CHEQUEBOOK_TARGET_MIN_PLUR,
   chequebookMove,
+  chequebookRouteOf,
   movableChequebook,
   sumBaseUnits,
   XBZZ_DECIMALS,
   type AdminFundingNode,
+  type BrandWalletView,
   type ChequebookMove,
+  type FundingAddedChequebook,
   type FundingChequebookOperationsRequest,
   type FundingView,
 } from '@streaming-monorepo/web2-admin-common';
@@ -28,7 +32,7 @@ export const TARGET_FLOOR_TEXT = `At least ${FLOOR} xBZZ`;
 
 /** What the target does, said under the field. */
 export const TARGET_CAPTION =
-  "Each ticked chequebook is brought to the target: one under it takes a deposit of the difference from its node's wallet, one over it a withdrawal of the difference into its node's wallet.";
+  "Each ticked chequebook is brought to the target: one under it takes a deposit of the difference from its node's wallet, one over it a withdrawal of the difference into its node's wallet. The brand wallet deposits into an added chequebook and a gateway's, which take deposits only.";
 
 /** Why Apply waits while no target is typed. */
 export const TARGET_EMPTY_PROBLEM = 'Type a target, the balance to bring each ticked chequebook to.';
@@ -74,7 +78,43 @@ export const NO_CHEQUEBOOKS_REPORTED =
 /** Said in the catalogue node's group when the manager answers no chequebook for it. */
 export const NO_CATALOGUE_CHEQUEBOOK = 'The manager reports no chequebook for the catalogue node.';
 
-type Inventory = Pick<FundingView, 'stages' | 'catalogue'>;
+type Inventory = Pick<FundingView, 'stages' | 'catalogue'> & {
+  /** The chequebooks added by hand, which the brand wallet deposits into. Absent, the tab lists no such group. */
+  addedChequebooks?: readonly FundingAddedChequebook[];
+  /** The brand wallet as the view read it, which deposits by contract. Absent or null, it was not read. */
+  wallet?: BrandWalletView | null;
+};
+
+/** The title of the group of added chequebooks, under the stages' chequebooks. */
+export const ADDED_CHEQUEBOOKS_TITLE = 'Added chequebooks';
+
+/** Said in the added group while no chequebook is added. */
+export const NO_ADDED_CHEQUEBOOK = 'No chequebook added yet.';
+
+/** Under a stage gateway's chequebook: who pays for a deposit into it. */
+export const CONTRACT_PAYER_TEXT = 'The brand wallet deposits into it by contract.';
+
+/** Said when the target is under a chequebook the brand wallet deposits into, which only its own node withdraws from. */
+export const DEPOSITS_ONLY_PROBLEM = (label: string) =>
+  `The chequebook of ${label} takes deposits only: set a target above its balance.`;
+
+/**
+ * Whether a chequebook is one the brand wallet deposits into by contract: an added one, or a stage gateway's. Its own
+ * node never withdraws from it here, and no node's wallet pays.
+ */
+export function byContract(node: Pick<AdminFundingNode, 'nodeId'>): boolean {
+  return chequebookRouteOf(node.nodeId) === 'contract';
+}
+
+/**
+ * Whether a chequebook has a tick box: one the brand wallet deposits into, with its balance read; or, as the common
+ * `movableChequebook` has it, an uploader's or a rung's with its wallet and its chequebook read.
+ */
+export function tickableChequebook(node: AdminFundingNode): boolean {
+  if (!byContract(node)) return movableChequebook(node);
+  const chequebook = node.chequebook ?? null;
+  return chequebook !== null && chequebook.readError === null && chequebook.availablePlur !== null;
+}
 
 /**
  * The catalogue node's chequebook, or one stage's chequebooks: the node group, which the node cards need, and a row for
@@ -82,9 +122,13 @@ type Inventory = Pick<FundingView, 'stages' | 'catalogue'>;
  */
 export interface ChequebookGroup {
   key: string;
+  /** True for the group of added chequebooks. */
+  added?: boolean;
   title: string;
   nodes: NodeGroup;
   rows: AdminFundingNode[];
+  /** The comment of each added chequebook that has one, by its node id. */
+  comments?: ReadonlyMap<string, string>;
 }
 
 /** Whether the manager answered a chequebook for the node, read or not: null is a node that has none. */
@@ -99,12 +143,34 @@ function hasChequebook(node: AdminFundingNode): boolean {
  * nothing, has no row.
  */
 export function chequebookGroups(view: Inventory): ChequebookGroup[] {
-  return nodeGroups(view).map((nodes) => ({
+  const groups: ChequebookGroup[] = nodeGroups(view).map((nodes) => ({
     key: nodes.key,
     title: nodes.title,
     nodes,
     rows: nodes.nodes.filter(hasChequebook),
   }));
+  if (view.addedChequebooks === undefined) return groups;
+  const rows = view.addedChequebooks.map((added): AdminFundingNode => ({
+    ...addedAsNode(added),
+    pin: 'new',
+    pinnedAddress: null,
+  }));
+  const comments = new Map<string, string>();
+  view.addedChequebooks.forEach((added, index) => {
+    const row = rows[index];
+    if (row && added.comment) comments.set(row.nodeId, added.comment);
+  });
+  return [
+    ...groups,
+    {
+      key: 'added',
+      added: true,
+      title: ADDED_CHEQUEBOOKS_TITLE,
+      nodes: { key: 'added', title: ADDED_CHEQUEBOOKS_TITLE, catalogue: false, nodes: rows },
+      rows,
+      comments,
+    },
+  ];
 }
 
 /**
@@ -117,7 +183,7 @@ export function allChequebookNodes(view: Inventory): AdminFundingNode[] {
   for (const node of chequebookGroups(view).flatMap((group) => group.rows)) {
     const kept = byId.get(node.nodeId);
     // A node keeps the place it is first listed in, whichever listing it is kept for.
-    if (!kept || (!movableChequebook(kept) && movableChequebook(node))) byId.set(node.nodeId, node);
+    if (!kept || (!tickableChequebook(kept) && tickableChequebook(node))) byId.set(node.nodeId, node);
   }
   return [...byId.values()];
 }
@@ -127,7 +193,7 @@ export function allChequebookNodes(view: Inventory): AdminFundingNode[] {
  * and clears, and, from every group, what Select all ticks.
  */
 export function movableChequebooks(group: ChequebookGroup): string[] {
-  return [...new Set(group.rows.flatMap((node) => (movableChequebook(node) ? [node.nodeId] : [])))];
+  return [...new Set(group.rows.flatMap((node) => (tickableChequebook(node) ? [node.nodeId] : [])))];
 }
 
 /** Whether the manager names any node's chequebook: one older than the Chequebooks tab answers without them. */
@@ -141,7 +207,8 @@ export function reportsChequebooks(view: Inventory): boolean {
  * its wallet and its chequebook read.
  */
 export function whyNotMovable(node: AdminFundingNode): string | null {
-  if (movableChequebook(node)) return null;
+  if (tickableChequebook(node)) return null;
+  if (byContract(node)) return CHEQUEBOOK_UNREAD_TEXT;
   if (node.role === 'gateway') return GATEWAY_TEXT;
   const chequebook = node.chequebook ?? null;
   if (chequebook === null || chequebook.readError !== null || chequebook.availablePlur === null) {
@@ -225,6 +292,12 @@ export interface ChequebookCheck {
    * chequebook moves, the ones the funding wizard may fund.
    */
   ledgerOf: ReadonlyMap<string, ChequebookLedger>;
+  /**
+   * What the brand wallet holds after the deposits it makes by contract, into every ticked added chequebook and stage
+   * gateway's that moves. Null when none of them moves or the view did not read the brand wallet. It is not among the
+   * funding wizard's needs, which only nodes have.
+   */
+  brandLedger: ChequebookLedger | null;
   deposits: ChequebookTotal;
   withdrawals: ChequebookTotal;
   /**
@@ -259,6 +332,24 @@ function ledgerFor(move: ChequebookMove, xbzz: bigint, xdai: bigint): Chequebook
   };
 }
 
+/**
+ * The brand wallet's ledger for the deposits it makes by contract, those of the moving chequebooks it pays for, worked
+ * out as a node's ledger is for its own deposit. Null when none of them deposits or the view did not read the brand
+ * wallet. A shortfall is said in their rows and does not hold Start Wizard back: the run's operation refuses it before
+ * any call is signed. Such a chequebook's withdrawal is refused on its own, and costs the brand wallet nothing.
+ */
+function brandLedgerOf(
+  wallet: BrandWalletView | null | undefined,
+  moving: readonly MovingLine[],
+): ChequebookLedger | null {
+  const deposits = moving.filter((line) => byContract(line.node) && line.move.direction === 'deposit');
+  const xbzz = unitsOf(wallet?.xbzzPlur ?? null);
+  const xdai = unitsOf(wallet?.xdaiWei ?? null);
+  if (deposits.length === 0 || xbzz === null || xdai === null) return null;
+  const amountPlur = deposits.reduce((sum, line) => sum + BigInt(line.move.amountPlur), 0n).toString();
+  return ledgerFor({ direction: 'deposit', amountPlur }, xbzz, xdai);
+}
+
 function totalOf(lines: readonly MovingLine[], direction: ChequebookMove['direction']): ChequebookTotal {
   const amounts = lines.flatMap((line) => (line.move.direction === direction ? [line.move.amountPlur] : []));
   return { count: amounts.length, totalPlur: sumBaseUnits(amounts) };
@@ -275,7 +366,7 @@ function totalOf(lines: readonly MovingLine[], direction: ChequebookMove['direct
 export function checkChequebooks(view: Inventory, selection: ChequebookSelection): ChequebookCheck {
   const target = readTarget(selection.target);
   const ticked = allChequebookNodes(view).filter(
-    (node) => selection.ticked.has(node.nodeId) && movableChequebook(node),
+    (node) => selection.ticked.has(node.nodeId) && tickableChequebook(node),
   );
   const problems: string[] = [];
   if (target.kind === 'empty') problems.push(TARGET_EMPTY_PROBLEM);
@@ -295,6 +386,11 @@ export function checkChequebooks(view: Inventory, selection: ChequebookSelection
 
   const ledgers = new Map<string, ChequebookLedger>();
   for (const { node, move } of moving) {
+    if (byContract(node)) {
+      // The brand wallet pays for the deposit, so no node's wallet is counted; and only the node withdraws.
+      if (move.direction === 'withdraw') problems.push(DEPOSITS_ONLY_PROBLEM(node.label));
+      continue;
+    }
     const xbzz = unitsOf(node.xbzzPlur);
     const xdai = unitsOf(node.xdaiWei);
     // movableChequebook has the wallet read, so only a balance that is not base units comes here.
@@ -324,6 +420,7 @@ export function checkChequebooks(view: Inventory, selection: ChequebookSelection
     lines,
     lineOf: new Map(lines.map((line) => [line.node.nodeId, line])),
     ledgerOf: ledgers,
+    brandLedger: brandLedgerOf(view.wallet, moving),
     deposits: totalOf(moving, 'deposit'),
     withdrawals: totalOf(moving, 'withdraw'),
     request,

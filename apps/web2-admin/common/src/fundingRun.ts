@@ -36,7 +36,9 @@ import {
   type BuyablePurpose,
 } from './batchPurchase.js';
 import {
+  chequebookRouteOf,
   FUNDING_PATH,
+  stampRouteOf,
   XBZZ_DECIMALS,
   type FundingChequebookItem,
   type FundingChequebookOperationsRequest,
@@ -592,14 +594,36 @@ export interface FundingRunSendRequest {
 
 /**
  * `POST fundingRunOperationPath(id)`: the operation's own request, as its confirm step built it at the price read
- * then. It names what the run chose and nothing else ({@link operationMatchesChoice}).
+ * then. It names what the run chose and nothing else ({@link operationMatchesChoice}). `password`, the acting user's
+ * own, goes with an operation the brand wallet pays for itself ({@link operationNeedsPassword}), and is checked as a
+ * send's is; any other operation is paid for by its nodes and asks for none.
  */
-export type FundingRunOperationRequest =
+export type FundingRunOperationRequest = (
   | { kind: 'stamps'; request: FundingStampOperationsRequest }
   | { kind: 'chequebooks'; request: FundingChequebookOperationsRequest }
   | { kind: 'batch_purchase'; request: BatchPurchaseRequest }
   | { kind: 'archive_stamp'; request: ArchiveBuyChoice }
-  | { kind: 'archive_job'; request: ArchiveBuyChoice };
+  | { kind: 'archive_job'; request: ArchiveBuyChoice }
+) & { password?: string };
+
+/**
+ * Whether an operation holds an item the brand wallet pays for by contract: a top-up of an added batch, or a deposit
+ * into an added chequebook or a stage gateway's. Such an operation asks for the acting user's password.
+ */
+export function operationNeedsPassword(operation: Pick<FundingRunOperationRequest, 'kind' | 'request'>): boolean {
+  switch (operation.kind) {
+    case 'stamps':
+      return (operation.request as FundingStampOperationsRequest).items.some(
+        (item) => stampRouteOf(item.nodeId) === 'contract',
+      );
+    case 'chequebooks':
+      return (operation.request as FundingChequebookOperationsRequest).items.some(
+        (item) => chequebookRouteOf(item.nodeId) === 'contract',
+      );
+    default:
+      return false;
+  }
+}
 
 /** `POST fundingRunActionsPath(id)`. */
 export interface FundingRunActionRequest {

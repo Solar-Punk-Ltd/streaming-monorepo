@@ -160,6 +160,8 @@ describe('the answers', () => {
     openBulkId: BULK_ID,
     openStampBulkId: null,
     openChequebookBulkId: null,
+    addedBatches: [],
+    addedChequebooks: [],
   };
 
   it('name the open send on the Funding page, so a reload resumes it', () => {

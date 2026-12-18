@@ -66,7 +66,9 @@ export function readStamp(
     return {
       state: 'unread',
       stamp,
-      reason: `The wallet of ${nodeName(node)} could not be read${node.readError ? `: ${node.readError}` : '.'}`,
+      reason: stamp.added
+        ? `There is no brand wallet to pay for ${nodeName(node)}, or it could not be read.`
+        : `The wallet of ${nodeName(node)} could not be read${node.readError ? `: ${node.readError}` : '.'}`,
     };
   }
   if (batch.readError !== null || batch.depth === null || batch.ttlSeconds === null || batch.usable === null) {
@@ -158,21 +160,24 @@ export function stampNameOf(context: AutoTopUpTickContext, stamp: AutoTopUpMarke
       )
     : undefined;
   const stage = inventory.stages.find((candidate) => candidate.nodes.some((node) => node.nodeId === mark.nodeId));
-  const title = stamp.archive
-    ? archived?.label
-      ? `Archive stamp "${archived.label}"`
-      : 'Archive stamp'
-    : inventory.catalogue?.nodeId === mark.nodeId
-      ? 'Catalogue batch'
-      : stage
-        ? `Stage "${stage.name}"`
-        : 'Marked batch';
+  const title = stamp.added
+    ? `Added batch "${stamp.added.label}"`
+    : stamp.archive
+      ? archived?.label
+        ? `Archive stamp "${archived.label}"`
+        : 'Archive stamp'
+      : inventory.catalogue?.nodeId === mark.nodeId
+        ? 'Catalogue batch'
+        : stage
+          ? `Stage "${stage.name}"`
+          : 'Marked batch';
   return { batchId: mark.batchId, title, nodeLabel: stamp.node?.label ?? archived?.nodeLabel ?? mark.nodeLabel };
 }
 
 /**
  * The depths the monthly estimate counts: one for each marked stamp that can be topped up, a batch read whole, usable
- * and with time left, held by a node the admin funds (`autoTopUpMonthlyEstimatePlur`).
+ * and with time left, held by a node the admin funds or added by hand, which the brand wallet tops up itself
+ * (`autoTopUpMonthlyEstimatePlur`).
  */
 export function estimateDepthsOf(stamps: readonly AutoTopUpMarkedStamp[]): number[] {
   return stamps.flatMap((stamp) => (stamp.node && operableBatch(stamp.batch) ? [stamp.batch.depth] : []));

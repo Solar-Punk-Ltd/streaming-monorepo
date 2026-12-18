@@ -8,16 +8,22 @@ import type {
   FundingNode,
 } from '@streaming-monorepo/contracts';
 import {
+  addedAsNode,
+  addedFundingId,
+  addedTargetOf,
   CHEQUEBOOK_TARGET_MIN_PLUR,
   type ChequebookItemRequest,
   type ChequebookMove,
   chequebookMove,
   chequebookMoveNow,
+  chequebookRouteOf,
   type FundingChequebookBulkAnswer,
   type FundingChequebookItem,
   type FundingChequebookOperationsAnswer,
   type FundingChequebookOperationsRequest,
   formatBaseUnits,
+  type FundingRoute,
+  isAddedFundingId,
   movableChequebook,
   XBZZ_DECIMALS,
 } from '@streaming-monorepo/web2-admin-common';
@@ -36,7 +42,6 @@ import {
 import { Logger } from '../Logger.js';
 
 import {
-  chequebookRequestOf,
   holdsChequebookBulk,
   isChequebookAsked,
   type FundingChequebookRow,
@@ -51,6 +56,7 @@ import {
   managerProblem,
   nodeName,
 } from './FundingService.js';
+import { nodeChequebookRoute, type ChequebookOperationRoute } from './fundingRoutes.js';
 import { ManagerFundingError, type ManagerFundingClient } from './ManagerFundingClient.js';
 
 /**
@@ -222,6 +228,11 @@ export function checkChequebookShape(request: FundingChequebookOperationsRequest
  */
 export interface ChequebookTarget {
   item: ChequebookItemRequest;
+  /**
+   * How it is paid for: `node`, by the node itself from its wallet; `contract`, for an added chequebook or a stage
+   * gateway's, by the brand wallet, whose balance is checked when the deposit is signed.
+   */
+  route: FundingRoute;
   node: FundingNode;
   move: ChequebookMove;
   /**
@@ -286,6 +297,7 @@ export function chequebookTargetsOf(
 ): ChequebookTarget[] {
   const staged = inventory.stages.flatMap((stage) => stage.nodes);
   return request.items.map((item) => {
+    if (chequebookRouteOf(item.nodeId) === 'contract') return contractTargetOf(request, item, inventory);
     const listed = staged.filter((node) => node.nodeId === item.nodeId);
     // The catalogue node, which no stage lists, is moved as itself.
     const named = listed.length > 0 || inventory.catalogue?.nodeId !== item.nodeId ? listed : [inventory.catalogue];
@@ -310,8 +322,80 @@ export function chequebookTargetsOf(
         `The chequebook of ${nodeName(node)} holds ${xbzz(availableNow)} xBZZ available now, at the target or past it, so there is nothing to move. Read the page again. Nothing was sent.`,
       );
     }
-    return { item, node, move, fromPlur: balanceMovedFrom(request.targetPlur, move) };
+    return { item, route: 'node', node, move, fromPlur: balanceMovedFrom(request.targetPlur, move) };
   });
+}
+
+/**
+ * The chequebook a contract-route item names: an added one, by its `added:` id, from the inventory's
+ * `addedChequebooks`, its total standing for its balance; or a stage gateway's, from the stages' listings, with the
+ * available balance its node answers. Null when the inventory holds neither.
+ */
+export function contractChequebookOf(
+  nodeId: string,
+  inventory: Pick<FundingInventory, 'stages' | 'addedChequebooks'>,
+): FundingNode | null {
+  if (isAddedFundingId(nodeId)) {
+    const added = (inventory.addedChequebooks ?? []).find((each) => addedFundingId(each.address) === nodeId);
+    return added ? addedAsNode(added) : null;
+  }
+  for (const stage of inventory.stages) {
+    const gateway = stage.nodes.find((node) => node.nodeId === nodeId && node.role === 'gateway');
+    if (gateway) return gateway;
+  }
+  return null;
+}
+
+/**
+ * An item the brand wallet deposits into by contract ({@link chequebookRouteOf}): an added chequebook, or a stage
+ * gateway's. It must be listed and read, and its move a deposit: only a chequebook's issuer withdraws, so a target
+ * under its balance is refused. The move is worked out as a node's is, never more than the page showed.
+ */
+function contractTargetOf(
+  request: FundingChequebookOperationsRequest,
+  item: ChequebookItemRequest,
+  inventory: FundingInventory,
+): ChequebookTarget {
+  const node = contractChequebookOf(item.nodeId, inventory);
+  if (!node) {
+    throw new FundingRefusedError(
+      'node',
+      isAddedFundingId(item.nodeId)
+        ? `The chequebook ${addedTargetOf(item.nodeId)} is not on the list of added chequebooks, so nothing was sent.`
+        : `The manager has no gateway ${item.nodeId}, so nothing was sent.`,
+    );
+  }
+  const chequebook = node.chequebook ?? null;
+  const availableNow = chequebook !== null && chequebook.readError === null ? chequebook.availablePlur : null;
+  if (chequebook === null || availableNow === null) {
+    throw new FundingRefusedError(
+      'chequebook',
+      chequebook === null
+        ? `${nodeName(node)} has no chequebook, so there is none to deposit into. Nothing was sent.`
+        : `The chequebook of ${nodeName(node)} could not be read, so nothing was sent.${chequebook.readError ? ` ${chequebook.readError}` : ''}`,
+    );
+  }
+  const planned = chequebookMove(request.targetPlur, item.availablePlur);
+  if (!planned) {
+    throw new FundingRefusedError(
+      'chequebook',
+      `The chequebook of ${nodeName(node)} is at the target as the page showed it, so there is nothing to move. Nothing was sent.`,
+    );
+  }
+  if (planned.direction !== 'deposit') {
+    throw new FundingRefusedError(
+      'chequebook',
+      `The chequebook of ${nodeName(node)} takes deposits only: only its own node withdraws from it. Set a target above its balance. Nothing was sent.`,
+    );
+  }
+  const move = chequebookMoveNow(request.targetPlur, item.availablePlur, availableNow);
+  if (!move) {
+    throw new FundingRefusedError(
+      'chequebook',
+      `The chequebook of ${nodeName(node)} holds ${xbzz(availableNow)} xBZZ now, at the target or past it, so there is nothing to move. Read the page again. Nothing was sent.`,
+    );
+  }
+  return { item, route: 'contract', node, move, fromPlur: balanceMovedFrom(request.targetPlur, move) };
 }
 
 /**
@@ -327,7 +411,9 @@ export function checkChequebookFunds(targets: readonly ChequebookTarget[]): void
     depositPlur: bigint;
   }
   const wallets = new Map<string, Wallet>();
-  for (const { node, move } of targets) {
+  for (const { node, move, route } of targets) {
+    // The brand wallet pays for a deposit by contract, and its balance is checked when the deposit is signed.
+    if (route === 'contract') continue;
     if (node.walletAddress === null || node.xdaiWei === null || node.xbzzPlur === null) {
       throw new FundingRefusedError(
         'node',
@@ -420,6 +506,11 @@ function describeItem(row: FundingChequebookRow): string {
 export interface FundingChequebookServiceDeps {
   /** The client of the manager's funding API, or null while the admin has no manager funding settings. */
   manager: FundingChequebookManager | null;
+  /**
+   * The route an item is asked for and read back through ({@link ChequebookOperationRoute}): the node route over
+   * `manager` by default.
+   */
+  routeOf?: (row: FundingChequebookRow) => ChequebookOperationRoute;
   journal: FundingChequebookStore;
   audit: AuditLog;
   /** A new request id or bulk id: `randomUUID` by default. */
@@ -435,6 +526,7 @@ export interface FundingChequebookServiceDeps {
 
 export class FundingChequebookService {
   private readonly manager: FundingChequebookManager | null;
+  private readonly routeOf: ((row: FundingChequebookRow) => ChequebookOperationRoute) | null;
   private readonly journal: FundingChequebookStore;
   private readonly audit: AuditLog;
   private readonly newId: () => string;
@@ -445,6 +537,8 @@ export class FundingChequebookService {
 
   constructor(deps: FundingChequebookServiceDeps) {
     this.manager = deps.manager;
+    const node = deps.manager ? nodeChequebookRoute(deps.manager) : null;
+    this.routeOf = deps.routeOf ?? (node ? () => node : null);
     this.journal = deps.journal;
     this.audit = deps.audit;
     this.newId = deps.newId ?? randomUUID;
@@ -485,7 +579,7 @@ export class FundingChequebookService {
         ...(await this.journal.askedBulkIds(FUNDING_REFRESH_LIMIT)),
         ...(await this.journal.openBulkIds(FUNDING_REFRESH_LIMIT, new Date(this.now()))),
       ]);
-      await this.within(Promise.all([...earlier].map((bulkId) => this.refreshBulk(manager, bulkId))));
+      await this.within(Promise.all([...earlier].map((bulkId) => this.refreshBulk(bulkId))));
       if (await this.journal.hasUnsettled(new Date(this.now()))) throw new FundingBusyError('chequebook bulk');
       const journal: NewFundingChequebookOperation[] = targets.map((target, position) => ({
         requestId: this.newId(),
@@ -534,7 +628,7 @@ export class FundingChequebookService {
       items: journalled.map((row) => toFundingChequebookItem(row, now)),
     };
     // Not waited on: the run never rejects, and a read of the bulk shares it while it goes on.
-    void this.run(bulkId, () => this.relayAll(manager, journalled, actor));
+    void this.run(bulkId, () => this.relayAll(journalled, actor));
     return answer;
   }
 
@@ -546,7 +640,7 @@ export class FundingChequebookService {
   async bulk(bulkId: string): Promise<FundingChequebookBulkAnswer> {
     const rows = await this.journal.listBulk(bulkId);
     if (rows.length === 0) throw new FundingBulkNotFoundError(bulkId, 'chequebook bulk');
-    if (this.manager && rows.some(isChequebookAsked)) await this.within(this.refreshBulk(this.manager, bulkId));
+    if (this.manager && rows.some(isChequebookAsked)) await this.within(this.refreshBulk(bulkId));
     return { items: await this.itemsOf(bulkId) };
   }
 
@@ -556,10 +650,9 @@ export class FundingChequebookService {
    * nothing without manager settings.
    */
   async refreshAsked(): Promise<void> {
-    const manager = this.manager;
-    if (!manager) return;
+    if (!this.manager) return;
     const bulkIds = await this.journal.askedBulkIds(FUNDING_REFRESH_LIMIT);
-    await this.within(Promise.all(bulkIds.map((bulkId) => this.refreshBulk(manager, bulkId))));
+    await this.within(Promise.all(bulkIds.map((bulkId) => this.refreshBulk(bulkId))));
   }
 
   /** The latest chequebook bulk with an item that holds up a new one, or null: the page follows it after a reload. */
@@ -612,10 +705,10 @@ export class FundingChequebookService {
   }
 
   /** A refresh of one bulk, run as {@link run} runs it: shared with the run under way, if any. */
-  private refreshBulk(manager: FundingChequebookManager, bulkId: string): Promise<void> {
+  private refreshBulk(bulkId: string): Promise<void> {
     return this.run(bulkId, async () => {
       const rows = await this.journal.listBulk(bulkId);
-      if (rows.some(isChequebookAsked)) await this.refresh(manager, rows);
+      if (rows.some(isChequebookAsked)) await this.refresh(rows);
     });
   }
 
@@ -623,14 +716,10 @@ export class FundingChequebookService {
    * The relays of a bulk just journalled, in its order. A refusal fails its item, and the next is relayed; a relay
    * the manager could not answer leaves its item and the ones after it `queued`, for a refresh.
    */
-  private async relayAll(
-    manager: FundingChequebookManager,
-    journalled: readonly FundingChequebookRow[],
-    actor: Actor,
-  ): Promise<void> {
+  private async relayAll(journalled: readonly FundingChequebookRow[], actor: Actor): Promise<void> {
     for (const row of journalled) {
       if (row.state !== 'queued') continue;
-      const relayed = await this.relay(manager, row, actor);
+      const relayed = await this.relay(row, actor);
       if (relayed.outcome === 'held') return;
     }
   }
@@ -642,12 +731,12 @@ export class FundingChequebookService {
    * it is, never relayed again, since a second run could move the balance again. The refresh stops at the first item
    * the manager cannot answer for, and leaves it and those after it as they are.
    */
-  private async refresh(manager: FundingChequebookManager, journalled: readonly FundingChequebookRow[]): Promise<void> {
+  private async refresh(journalled: readonly FundingChequebookRow[]): Promise<void> {
     for (const row of journalled) {
       if (!isChequebookAsked(row)) continue;
       let status: FundingChequebookOperationStatus;
       try {
-        status = await manager.chequebookOperationStatus(row.requestId);
+        status = await this.route(row).status(row);
       } catch (error) {
         if (managerCode(error) !== 'unknown_request') {
           logger.warn(
@@ -664,7 +753,7 @@ export class FundingChequebookService {
           continue;
         }
         // The manager holds nothing under the id, so it asked the node for nothing: relayed again as journalled.
-        const relayed = await this.relay(manager, row, FUNDING_SYSTEM);
+        const relayed = await this.relay(row, FUNDING_SYSTEM);
         if (relayed.outcome === 'held') return;
         continue;
       }
@@ -708,10 +797,10 @@ export class FundingChequebookService {
    * manager's sentence; one it answers `failed`, whose move its preflight refused, takes the manager's sentence from a
    * status read, since the answer carries none.
    */
-  private async relay(manager: FundingChequebookManager, row: FundingChequebookRow, actor: Actor): Promise<Relayed> {
+  private async relay(row: FundingChequebookRow, actor: Actor): Promise<Relayed> {
     let answer: FundingChequebookOperationAnswer;
     try {
-      answer = await manager.chequebookOperation(chequebookRequestOf(row));
+      answer = await this.route(row).relay(row);
     } catch (error) {
       const failure = relayFailure(error);
       if (failure) {
@@ -726,7 +815,7 @@ export class FundingChequebookService {
     }
     // Once the answer is back, so at or after the manager's own journal moment: an unknown item's window starts here.
     const answeredAt = new Date(this.now());
-    const error = answer.state === 'failed' ? await this.failureReason(manager, row.requestId) : null;
+    const error = answer.state === 'failed' ? await this.failureReason(row) : null;
     const updated = await this.journal.update(row.requestId, {
       state: answer.state,
       error,
@@ -738,14 +827,22 @@ export class FundingChequebookService {
   }
 
   /** The manager's sentence for an operation it answered failed, or the admin's own when it cannot be read. */
-  private async failureReason(manager: FundingChequebookManager, requestId: string): Promise<string> {
+  private async failureReason(row: FundingChequebookRow): Promise<string> {
     try {
-      const status = await manager.chequebookOperationStatus(requestId);
+      const status = await this.route(row).status(row);
       if (status.error) return status.error;
     } catch (error) {
-      logger.warn(`[Funding] could not read why chequebook operation ${requestId} failed: ${getErrorMessage(error)}`);
+      logger.warn(
+        `[Funding] could not read why chequebook operation ${row.requestId} failed: ${getErrorMessage(error)}`,
+      );
     }
     return FAILED_WITHOUT_REASON;
+  }
+
+  /** The route of an item. Only asked for once a manager is set up, which every route goes through. */
+  private route(row: FundingChequebookRow): ChequebookOperationRoute {
+    if (!this.routeOf) throw new Error(`Chequebook operation ${row.requestId} has no route: funding is not set up.`);
+    return this.routeOf(row);
   }
 
   /**

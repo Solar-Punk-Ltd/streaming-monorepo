@@ -62,10 +62,15 @@ export interface FundingHistorySource {
  *
  * | Kind                                        | Read from                                                          |
  * | ------------------------------------------- | ------------------------------------------------------------------ |
- * | `wallet_send`                               | `funding_transfers`, a line for each row                           |
+ * | `wallet_send`                               | `funding_transfers`, a line for each `xdai` or `xbzz` row          |
+ * | `contract_approve`, `contract_topup`        | `funding_transfers`, its `postage_approve` and `postage_topup`     |
+ * | `contract_deposit`                          | `funding_transfers`, its `chequebook_deposit`                      |
  * | `stamp_topup`, `stamp_dilute`               | `funding_stamp_operations`, by its `kind`                          |
  * | `chequebook_deposit`, `chequebook_withdraw` | `funding_chequebook_operations`, by its `direction`                |
  * | `stamp_buy`                                 | `batch_purchases` and `archive_stamp_purchases`                    |
+ * | `added_add`, `added_remove`                 | `audit_log`, `funding.added.add` and `.remove`                     |
+ * | `added_label`                               | `audit_log`, `funding.added.label`                                 |
+ * | `added_comment`                             | `audit_log`, `funding.added.comment`                               |
  * | `auto_topup_settings`                       | `audit_log`, `funding.auto_topup.settings`                         |
  * | `auto_topup_mark`, `auto_topup_unmark`      | `audit_log`, `funding.auto_topup.mark` and `.unmark`               |
  * | `auto_topup_job`, `auto_topup_run`          | `audit_log`, `funding.auto_topup.job` and `.run`                   |

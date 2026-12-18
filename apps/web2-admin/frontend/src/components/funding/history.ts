@@ -33,14 +33,14 @@ export function historyAmountShort(amount: FundingHistoryAmount): string {
 /**
  * What the Target column says of a line: the node, by the label it had then, and under it the address the action was
  * on, the stamp's batch id or a send's wallet, with what that address is. A line with no node names its stamp by its
- * label, and a change of marks on several stamps counts them. A chequebook move names its node alone, since the admin
- * keeps no chequebook's address.
+ * label, and a change of marks on several stamps counts them. A rename names the item by its new label, and its note
+ * the label before. A chequebook move names its node alone, since the admin keeps no chequebook's address.
  */
 export interface HistoryTarget {
   name: string | null;
   address: string | null;
   /** What the address is, as a copy of it is called: null with no address. */
-  addressLabel: 'Batch id' | 'Wallet address' | null;
+  addressLabel: 'Batch id' | 'Wallet address' | 'Chequebook address' | null;
   note: string | null;
 }
 
@@ -50,11 +50,35 @@ export function historyTarget(line: FundingHistoryLine): HistoryTarget {
       ? line.detail.stamps.length
       : 0;
   const wallet = line.kind === 'wallet_send' ? line.detail.toAddress : null;
+  // A chequebook added or paid into by contract is named by its address.
+  const chequebook =
+    line.kind === 'contract_deposit'
+      ? line.detail.toAddress
+      : (line.kind === 'added_add' ||
+            line.kind === 'added_remove' ||
+            line.kind === 'added_label' ||
+            line.kind === 'added_comment') &&
+          line.detail.added === 'chequebook'
+        ? line.detail.id
+        : null;
   return {
     name: line.node?.label ?? line.stamp?.label ?? null,
-    address: line.stamp?.batchId ?? wallet,
-    addressLabel: line.stamp ? 'Batch id' : wallet !== null ? 'Wallet address' : null,
-    note: stamps === 0 ? null : stamps === 1 ? '1 stamp' : `${stamps} stamps`,
+    address: line.stamp?.batchId ?? wallet ?? chequebook,
+    addressLabel: line.stamp
+      ? 'Batch id'
+      : wallet !== null
+        ? 'Wallet address'
+        : chequebook !== null
+          ? 'Chequebook address'
+          : null,
+    note:
+      line.kind === 'added_label'
+        ? `from ${line.detail.previousLabel}`
+        : stamps === 0
+          ? null
+          : stamps === 1
+            ? '1 stamp'
+            : `${stamps} stamps`,
   };
 }
 

@@ -16,6 +16,8 @@ import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 
 import {
+  FUNDING_ADDED_BATCHES_ADMIN_PATH,
+  FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH,
   FUNDING_CHEQUEBOOK_OPERATIONS_ADMIN_PATH,
   FUNDING_PATH,
   FUNDING_PINS_PATH,
@@ -27,6 +29,8 @@ import {
   type FundingStampOperationsAnswer,
   type FundingTransfersAnswer,
   type FundingView,
+  fundingAddedBatchAdminPath,
+  fundingAddedChequebookAdminPath,
   fundingBulkPath,
   fundingChequebookBulkPath,
   fundingStampBulkPath,
@@ -64,6 +68,7 @@ import {
   InMemoryFundingPinStore,
   InMemoryFundingStampStore,
   InMemoryFundingTransferStore,
+  fundingInventory,
   managerFailure,
   NODE_A,
   NODE_B,
@@ -500,6 +505,224 @@ describe('the Funding page view', () => {
   });
 });
 
+describe('the added batches and chequebooks', () => {
+  const ADDED = `0x${'E4'.repeat(32)}`;
+  const CHEQUEBOOK = '0x2222222222222222222222222222222222222222';
+
+  it('adds a batch without the password, audited with the user', async () => {
+    const res = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      batchId: ADDED,
+      label: '  Partner  ',
+    });
+    assert.equal(res.status, 201);
+    assert.deepEqual(app.manager.addedCalls, [`add batch ${ADDED.toLowerCase()} Partner by ${USERNAME}`]);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.add').map((entry) => entry.details),
+      [{ kind: 'batch', id: ADDED.toLowerCase(), label: 'Partner' }],
+    );
+  });
+
+  it('adds a batch and a chequebook sent with a stray password, which is dropped and passed on to nothing', async () => {
+    const batch = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      password: 'not-the-password',
+      batchId: ADDED,
+      label: 'Partner',
+    });
+    assert.equal(batch.status, 201);
+    const cheque = await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
+      password: 'not-the-password',
+      address: CHEQUEBOOK,
+      label: 'Viewer',
+    });
+    assert.equal(cheque.status, 201);
+    assert.deepEqual(app.manager.addedCalls, [
+      `add batch ${ADDED.toLowerCase()} Partner by ${USERNAME}`,
+      `add chequebook ${CHEQUEBOOK} Viewer by ${USERNAME}`,
+    ]);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.add').map((entry) => entry.details),
+      [
+        { kind: 'batch', id: ADDED.toLowerCase(), label: 'Partner' },
+        { kind: 'chequebook', id: CHEQUEBOOK, label: 'Viewer' },
+      ],
+    );
+    assert.doesNotMatch(JSON.stringify(app.audit.withAction('funding.added.add')), /not-the-password/);
+  });
+
+  it('answers a batch the manager refuses with 409 and its sentence, auditing nothing', async () => {
+    app.manager.addedError = managerFailure('added_refused', 422, 'The batch has expired, so it was not added.');
+    const res = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      batchId: ADDED,
+      label: 'Partner',
+    });
+    assert.equal(res.status, 409);
+    assert.match(JSON.stringify(res.body), /has expired/);
+    assert.deepEqual(app.audit.withAction('funding.added.add'), []);
+  });
+
+  it('adds a chequebook without the password and removes it behind the password, audited with its label', async () => {
+    assert.equal(
+      (
+        await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
+          address: CHEQUEBOOK,
+          label: 'Partner chequebook',
+        })
+      ).status,
+      201,
+    );
+    app.manager.inventoryAnswer = fundingInventory({
+      addedChequebooks: [
+        {
+          address: CHEQUEBOOK,
+          label: 'Partner chequebook',
+          comment: null,
+          totalPlur: '0',
+          readError: null,
+          addedAt: '2026-12-09T10:00:00.000Z',
+        },
+      ],
+    });
+    const noPassword = await fundingCall('DELETE', fundingAddedChequebookAdminPath(CHEQUEBOOK), {});
+    assert.equal(noPassword.status, 400);
+    const removed = await fundingCall('DELETE', fundingAddedChequebookAdminPath(CHEQUEBOOK), { password: PASSWORD });
+    assert.equal(removed.status, 204);
+    assert.deepEqual(app.manager.addedCalls.at(-1), `remove chequebook ${CHEQUEBOOK} by ${USERNAME}`);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.remove').map((entry) => entry.details),
+      [{ kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner chequebook' }],
+    );
+  });
+
+  it('passes the comment of an addition on trimmed, none for an empty one, and refuses one too long', async () => {
+    const add = (label: string, comment: unknown) =>
+      fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, { batchId: ADDED, label, comment });
+    assert.equal((await add('Partner', '  Gateway batch  ')).status, 201);
+    assert.equal((await add('Other', '   ')).status, 201);
+    assert.equal((await add('Third', null)).status, 201);
+    assert.equal((await add('Long', 'x'.repeat(121))).status, 400);
+    assert.equal((await add('Number', 7)).status, 400);
+    const cheque = await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
+      address: CHEQUEBOOK,
+      label: 'Viewer',
+      comment: 'Second viewer',
+    });
+    assert.equal((cheque.body as { comment: string }).comment, 'Second viewer');
+    assert.deepEqual(app.manager.addedCalls, [
+      `add batch ${ADDED.toLowerCase()} Partner "Gateway batch" by ${USERNAME}`,
+      `add batch ${ADDED.toLowerCase()} Other by ${USERNAME}`,
+      `add batch ${ADDED.toLowerCase()} Third by ${USERNAME}`,
+      `add chequebook ${CHEQUEBOOK} Viewer "Second viewer" by ${USERNAME}`,
+    ]);
+  });
+
+  it('sets and clears a comment without the password, each change audited with the label and the comment', async () => {
+    const set = await fundingCall('PATCH', fundingAddedBatchAdminPath(ADDED), { comment: '  Gateway batch ' });
+    assert.equal(set.status, 200);
+    assert.equal((set.body as { comment: string }).comment, 'Gateway batch');
+    const cleared = await fundingCall('PATCH', fundingAddedChequebookAdminPath(CHEQUEBOOK), { comment: '' });
+    assert.equal(cleared.status, 200);
+    assert.equal((cleared.body as { comment: string | null }).comment, null);
+    assert.equal(
+      (await fundingCall('PATCH', fundingAddedChequebookAdminPath(CHEQUEBOOK), { comment: null })).status,
+      200,
+    );
+    assert.deepEqual(app.manager.addedCalls, [
+      `edit batch ${ADDED.toLowerCase()} comment "Gateway batch" by ${USERNAME}`,
+      `edit chequebook ${CHEQUEBOOK} comment cleared by ${USERNAME}`,
+      `edit chequebook ${CHEQUEBOOK} comment cleared by ${USERNAME}`,
+    ]);
+    assert.deepEqual(app.audit.withAction('funding.added.label'), [], 'a comment alone renames nothing');
+    assert.deepEqual(
+      app.audit.withAction('funding.added.comment').map((entry) => entry.details),
+      [
+        { kind: 'batch', id: ADDED.toLowerCase(), label: 'Partner', comment: 'Gateway batch' },
+        { kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner', comment: null },
+        { kind: 'chequebook', id: CHEQUEBOOK, label: 'Partner', comment: null },
+      ],
+    );
+  });
+
+  it('renames without the password, audited with the new label and the one before, and both at once as two', async () => {
+    const renamed = await fundingCall('PATCH', fundingAddedChequebookAdminPath(CHEQUEBOOK), {
+      label: ' Viewer ',
+      password: 'not-the-password',
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal((renamed.body as { label: string }).label, 'Viewer');
+    assert.equal((renamed.body as { previousLabel?: string }).previousLabel, undefined, 'the browser gets the item');
+    const both = await fundingCall('PATCH', fundingAddedBatchAdminPath(ADDED), {
+      label: 'Gateway',
+      comment: 'Paid by the events team',
+    });
+    assert.equal(both.status, 200);
+    assert.deepEqual(app.manager.addedCalls, [
+      `edit chequebook ${CHEQUEBOOK} label "Viewer" by ${USERNAME}`,
+      `edit batch ${ADDED.toLowerCase()} label "Gateway" comment "Paid by the events team" by ${USERNAME}`,
+    ]);
+    assert.deepEqual(
+      app.audit.withAction('funding.added.label').map((entry) => entry.details),
+      [
+        { kind: 'chequebook', id: CHEQUEBOOK, label: 'Viewer', previousLabel: 'Partner' },
+        { kind: 'batch', id: ADDED.toLowerCase(), label: 'Gateway', previousLabel: 'Partner' },
+      ],
+    );
+    assert.deepEqual(
+      app.audit.withAction('funding.added.comment').map((entry) => entry.details),
+      [{ kind: 'batch', id: ADDED.toLowerCase(), label: 'Gateway', comment: 'Paid by the events team' }],
+    );
+    assert.doesNotMatch(JSON.stringify(app.audit.entries), /not-the-password/);
+  });
+
+  it('audits no rename when the manager had the label already', async () => {
+    const same = await fundingCall('PATCH', fundingAddedBatchAdminPath(ADDED), { label: 'Partner' });
+    assert.equal(same.status, 200);
+    assert.deepEqual(app.audit.withAction('funding.added.label'), []);
+  });
+
+  it('refuses a change of the wrong shape with 400, and one the manager refuses with 409', async () => {
+    const path = fundingAddedBatchAdminPath(ADDED);
+    assert.equal((await fundingCall('PATCH', path, {})).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { password: 'x' })).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { comment: 'x'.repeat(121) })).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { label: '   ' })).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { label: 'x'.repeat(65) })).status, 400);
+    assert.equal((await fundingCall('PATCH', path, { label: null })).status, 400);
+    assert.equal(
+      (await fundingCall('PATCH', `${FUNDING_ADDED_BATCHES_ADMIN_PATH}/0x12`, { comment: 'x' })).status,
+      400,
+    );
+    assert.deepEqual(app.manager.addedCalls, []);
+    app.manager.addedError = managerFailure('added_refused', 422, 'This batch is not on the list of added batches.');
+    const refused = await fundingCall('PATCH', path, { comment: 'x' });
+    assert.equal(refused.status, 409);
+    assert.match(JSON.stringify(refused.body), /not on the list/);
+    assert.deepEqual(app.audit.withAction('funding.added.comment'), []);
+    assert.deepEqual(app.audit.withAction('funding.added.label'), []);
+  });
+
+  it('refuses a change without the cross-site header, and one without a session', async () => {
+    const path = fundingAddedChequebookAdminPath(CHEQUEBOOK);
+    const crossSite = await call(app, 'PATCH', path, { cookie, requestedWith: false, body: { comment: 'x' } });
+    assert.equal(crossSite.status, 403);
+    assert.equal((await call(app, 'PATCH', path, { body: { comment: 'x' } })).status, 401);
+    assert.deepEqual(app.manager.addedCalls, []);
+  });
+
+  it('refuses a batch id or an address of the wrong shape with 400', async () => {
+    const bad = await fundingCall('POST', FUNDING_ADDED_BATCHES_ADMIN_PATH, {
+      batchId: '0x12',
+      label: 'Partner',
+    });
+    assert.equal(bad.status, 400);
+    const empty = await fundingCall('POST', FUNDING_ADDED_CHEQUEBOOKS_ADMIN_PATH, {
+      address: CHEQUEBOOK,
+      label: '   ',
+    });
+    assert.equal(empty.status, 400);
+    assert.deepEqual(app.manager.addedCalls, []);
+  });
+});
+
 describe('a stamp request', () => {
   const PRICE = POSTAGE.pricePerChunkPerBlockPlur;
   const TOP_UP = {
@@ -524,6 +747,12 @@ describe('a stamp request', () => {
 
   beforeEach(() => {
     app.manager.inventoryAnswer = stampInventory();
+  });
+
+  it('refuses an added batch with 400, asking the manager nothing: the wizard takes it, behind the password', async () => {
+    const res = await stampRequest({ items: [{ ...TOP_UP, nodeId: `added:${BATCH_STAGE}` }] });
+    assert.equal(res.status, 400);
+    assert.equal(app.manager.calls.inventory, 0);
   });
 
   it('takes no password, and answers 202 at once with the bulk id and every item queued', async () => {
@@ -741,6 +970,15 @@ describe('a chequebook request', () => {
 
   beforeEach(() => {
     app.manager.inventoryAnswer = chequebookInventory();
+  });
+
+  it('refuses a gateway’s chequebook with 400, asking the manager nothing: the wizard takes it, behind the password', async () => {
+    const res = await chequebookRequest({
+      targetPlur: TARGET,
+      items: [{ nodeId: 'stage-1:bee-gateway', availablePlur: '0' }],
+    });
+    assert.equal(res.status, 400);
+    assert.equal(app.manager.calls.inventory, 0);
   });
 
   it('takes no password, and answers 202 at once with the bulk id and every item queued', async () => {

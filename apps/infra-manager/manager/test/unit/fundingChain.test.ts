@@ -29,7 +29,11 @@ import {
 } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 
-import type { FundingInventory, FundingTransferRequest } from '@streaming-monorepo/contracts';
+import type {
+  FundingContractCallRequest,
+  FundingInventory,
+  FundingTransferRequest,
+} from '@streaming-monorepo/contracts';
 
 import type { ChainFeeSuggestion, SentTransaction } from '../../src/domain/chequebook/ChainRpc.js';
 import type { ChainReceipt, ChainTransaction } from '../../src/domain/chequebook/chainEvidence.js';
@@ -39,13 +43,16 @@ import { Logger } from '../../src/domain/Logger.js';
 import type { FundingTransferRow } from '../../src/domain/funding/FundingTransferJournal.js';
 import { FundingApiError } from '../../src/domain/funding/FundingApiError.js';
 import {
+  FUNDING_GAS_BZZ_APPROVE,
   FUNDING_GAS_BZZ_TRANSFER,
   FUNDING_GAS_NATIVE,
+  FUNDING_GAS_POSTAGE_TOPUP,
   FUNDING_UNKNOWN_AFTER_MS,
   type FundingChain,
   FundingChainService,
 } from '../../src/domain/funding/FundingChainService.js';
 import { FUNDING_BZZ_TOKEN } from '../../src/domain/funding/FundingInventoryService.js';
+import { FUNDING_POSTAGE_STAMP, postageTopUpData } from '../../src/domain/funding/postageStamp.js';
 import { InMemoryFundingTransferJournal } from '../support/InMemoryFundingTransferJournal.js';
 
 const brand = privateKeyToAccount(generatePrivateKey());
@@ -144,14 +151,41 @@ class FakeChain implements FundingChain {
   }
 }
 
-function setup(options: { chain?: FakeChain | null; journal?: InMemoryFundingTransferJournal } = {}) {
+/** The added lists the relay asks: a batch id to its depth on the postage contract, and the added chequebooks. */
+interface FakeAdded {
+  depths: Map<string, number>;
+  chequebooks: Set<string>;
+  down: boolean;
+}
+
+function setup(
+  options: {
+    chain?: FakeChain | null;
+    journal?: InMemoryFundingTransferJournal;
+    inventory?: FundingInventory;
+    added?: FakeAdded | null;
+  } = {},
+) {
   const chain = options.chain === undefined ? new FakeChain() : options.chain;
   const journal = options.journal ?? new InMemoryFundingTransferJournal();
+  const inventory = options.inventory ?? INVENTORY;
+  const added = options.added ?? null;
   let now = START;
   const service = new FundingChainService({
     chain,
     journal,
-    inventory: { inventory: async () => INVENTORY },
+    inventory: { inventory: async () => inventory },
+    ...(added
+      ? {
+          added: {
+            addedBatchDepth: async (batchId: string) => {
+              if (added.down) throw new ChainReadError();
+              return added.depths.get(batchId) ?? null;
+            },
+            hasChequebook: async (address: string) => added.chequebooks.has(address),
+          },
+        }
+      : {}),
     now: () => now,
   });
   return { chain: chain as FakeChain, journal, service, advance: (ms: number) => void (now += ms) };
@@ -245,7 +279,15 @@ describe('GET /api/admin-funding/accounts/:address', () => {
       maxPriorityFeePerGasWei: '1000000000',
       gasNative: FUNDING_GAS_NATIVE.toString(),
       gasBzzTransfer: FUNDING_GAS_BZZ_TRANSFER.toString(),
+      gasBzzApprove: FUNDING_GAS_BZZ_APPROVE.toString(),
+      gasPostageTopUp: FUNDING_GAS_POSTAGE_TOPUP.toString(),
     });
+  });
+
+  it('suggests a top-up gas limit with a quarter to spare above the 639,558 gas a top-up took on Gnosis Chain', () => {
+    // The postage contract's tree work, not the batch's size, sets a top-up's gas. The figure is the estimate of a
+    // `topUp` of a depth-18 batch that ran out of gas at a limit of 300,000.
+    assert.ok(FUNDING_GAS_POSTAGE_TOPUP >= (639_558n * 5n) / 4n, `${FUNDING_GAS_POSTAGE_TOPUP} leaves too little room`);
   });
 
   it('answers chain_unreachable when the chain does not answer, or the manager has no endpoint for it', async () => {
@@ -708,5 +750,207 @@ describe('what the review pinned', () => {
     advance(1);
     await service.status(REQUEST);
     assert.equal(chain.receiptReads, 2);
+  });
+});
+
+describe('the brand wallet’s contract calls, for added batches and chequebooks', () => {
+  const BATCH = `0x${'c3'.repeat(32)}`;
+  const CHEQUEBOOK = '0x3333333333333333333333333333333333333333';
+  const GATEWAY_CHEQUEBOOK = '0x1234567890123456789012345678901234567890';
+  const PER_CHUNK = 1_000_000n;
+  /** The cost at depth 20: the amount per chunk times 2^20. */
+  const COST = PER_CHUNK * 2n ** 20n;
+  const fresh = (): FakeAdded => ({ depths: new Map([[BATCH, 20]]), chequebooks: new Set([CHEQUEBOOK]), down: false });
+  const WITH_GATEWAY: FundingInventory = {
+    ...INVENTORY,
+    stages: [
+      {
+        ...INVENTORY.stages[0]!,
+        nodes: [
+          ...INVENTORY.stages[0]!.nodes,
+          {
+            nodeId: 'gw:bee-gateway',
+            label: 'gateway',
+            role: 'gateway',
+            walletAddress: OTHER,
+            xdaiWei: '0',
+            xbzzPlur: '0',
+            readError: null,
+            chequebook: { address: GATEWAY_CHEQUEBOOK, availablePlur: '1', totalPlur: '1', readError: null },
+          },
+        ],
+      },
+    ],
+  };
+
+  const approveSigned = (
+    amount = COST,
+    spender = FUNDING_POSTAGE_STAMP,
+    over: Partial<TransactionSerializableEIP1559> = {},
+  ) =>
+    signed({
+      to: getAddress(FUNDING_BZZ_TOKEN),
+      value: 0n,
+      gas: FUNDING_GAS_BZZ_APPROVE,
+      data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [getAddress(spender), amount] }),
+      ...over,
+    });
+  const topUpSigned = (perChunk = PER_CHUNK, over: Partial<TransactionSerializableEIP1559> = {}) =>
+    signed({
+      to: getAddress(FUNDING_POSTAGE_STAMP),
+      value: 0n,
+      nonce: 8,
+      gas: FUNDING_GAS_POSTAGE_TOPUP,
+      data: postageTopUpData(BATCH, perChunk) as Hex,
+      ...over,
+    });
+  const approveRequest = async (over: Partial<FundingContractCallRequest> = {}, tx?: Hex) =>
+    ({
+      requestId: REQUEST,
+      kind: 'postage_approve',
+      batchId: BATCH,
+      amountPerChunkPlur: PER_CHUNK.toString(),
+      amount: COST.toString(),
+      rawTransaction: tx ?? (await approveSigned()),
+      ...over,
+    }) as FundingContractCallRequest;
+  const topUpRequest = async (over: Partial<FundingContractCallRequest> = {}, tx?: Hex) =>
+    ({
+      requestId: REQUEST,
+      kind: 'postage_topup',
+      batchId: BATCH,
+      amountPerChunkPlur: PER_CHUNK.toString(),
+      rawTransaction: tx ?? (await topUpSigned()),
+      ...over,
+    }) as FundingContractCallRequest;
+  const depositRequest = async (to = CHEQUEBOOK, tx?: Hex) =>
+    ({
+      requestId: REQUEST,
+      kind: 'chequebook_deposit',
+      to,
+      amount: '10000000000000000',
+      rawTransaction: tx ?? (await bzzSigned({}, to)),
+    }) as FundingContractCallRequest;
+
+  it('journals an approval of exactly the cost for the postage contract, with no node, then broadcasts it', async () => {
+    const { chain, journal, service } = setup({ added: fresh() });
+    const answer = await service.transfer(await approveRequest());
+    assert.equal(answer.state, 'submitted');
+    assert.equal(chain.sent.length, 1);
+    const row = journal.rows.get(REQUEST)!;
+    assert.equal(row.nodeId, null);
+    assert.equal(row.kind, 'postage_approve');
+    assert.equal(row.toAddress, FUNDING_POSTAGE_STAMP);
+    assert.equal(row.amount, COST.toString());
+    assert.equal(row.batchId, BATCH);
+    assert.equal(row.amountPerChunk, PER_CHUNK.toString());
+  });
+
+  it('journals a top-up of a listed batch with the xBZZ it takes, the amount per chunk times 2^depth', async () => {
+    const { journal, service } = setup({ added: fresh() });
+    await service.transfer(await topUpRequest());
+    const row = journal.rows.get(REQUEST)!;
+    assert.equal(row.kind, 'postage_topup');
+    assert.equal(row.toAddress, FUNDING_POSTAGE_STAMP);
+    assert.equal(row.amount, COST.toString());
+  });
+
+  it('takes a deposit into an added chequebook, and into a stage gateway’s chequebook', async () => {
+    const added = setup({ added: fresh() });
+    await added.service.transfer(await depositRequest());
+    assert.equal(added.journal.rows.get(REQUEST)!.toAddress, CHEQUEBOOK);
+    assert.equal(added.journal.rows.get(REQUEST)!.nodeId, null);
+    const gateway = setup({ added: fresh(), inventory: WITH_GATEWAY });
+    await gateway.service.transfer(await depositRequest(GATEWAY_CHEQUEBOOK));
+    assert.equal(gateway.chain.sent.length, 1);
+  });
+
+  it('answers the same call again with its state, and a conflict for another body under its request id', async () => {
+    const { chain, service } = setup({ added: fresh() });
+    const request = await approveRequest();
+    await service.transfer(request);
+    assert.equal((await service.transfer(request)).state, 'submitted');
+    await refusedWith(service.transfer({ ...request, amountPerChunkPlur: '2' } as never), 'conflict');
+    assert.equal(chain.sent.length, 1);
+  });
+
+  const refusals: Array<[string, () => Promise<FundingContractCallRequest>, string, RegExp]> = [
+    [
+      'an approval of more than the cost',
+      async () => approveRequest({ amount: (COST + 1n).toString() }, await approveSigned(COST + 1n)),
+      'bad_transaction',
+      /cost/,
+    ],
+    [
+      'an approval for another spender',
+      async () => approveRequest({}, await approveSigned(COST, OTHER)),
+      'bad_transaction',
+      /approve/,
+    ],
+    [
+      'an approval that is no call of the token',
+      async () => approveRequest({}, await approveSigned(COST, FUNDING_POSTAGE_STAMP, { to: getAddress(OTHER) })),
+      'bad_transaction',
+      /BZZ token/,
+    ],
+    [
+      'an approval that sends a value',
+      async () => approveRequest({}, await approveSigned(COST, FUNDING_POSTAGE_STAMP, { value: 1n })),
+      'bad_transaction',
+      /no value/,
+    ],
+    [
+      'a top-up of another amount per chunk',
+      async () => topUpRequest({}, await topUpSigned(PER_CHUNK + 1n)),
+      'bad_transaction',
+      /topUp/,
+    ],
+    [
+      'a top-up that is no call of the postage contract',
+      async () => topUpRequest({}, await topUpSigned(PER_CHUNK, { to: getAddress(FUNDING_BZZ_TOKEN) })),
+      'bad_transaction',
+      /postage contract/,
+    ],
+    [
+      'a top-up with gas over three times the suggestion',
+      async () => topUpRequest({}, await topUpSigned(PER_CHUNK, { gas: FUNDING_GAS_POSTAGE_TOPUP * 3n + 1n })),
+      'bad_transaction',
+      /three times/,
+    ],
+    [
+      'a top-up of a batch that is not listed',
+      async () => topUpRequest({ batchId: `0x${'d4'.repeat(32)}` }),
+      'unknown_node',
+      /added batches/,
+    ],
+    [
+      'a deposit into a chequebook that is neither added nor a gateway’s',
+      async () => depositRequest(OTHER),
+      'unknown_node',
+      /gateway/,
+    ],
+  ];
+  for (const [what, request, code, pattern] of refusals) {
+    it(`refuses ${what}, journalling and sending nothing`, async () => {
+      const { chain, journal, service } = setup({ added: fresh() });
+      await refusedWith(service.transfer(await request()), code, pattern);
+      assert.equal(journal.rows.size, 0);
+      assert.equal(chain.sent.length, 0);
+    });
+  }
+
+  it('refuses every contract call when the manager keeps no added lists', async () => {
+    const { chain, service } = setup();
+    await refusedWith(service.transfer(await topUpRequest()), 'unknown_node');
+    await refusedWith(service.transfer(await depositRequest()), 'unknown_node');
+    assert.equal(chain.sent.length, 0);
+  });
+
+  it('answers chain_unreachable when the postage contract cannot be read for the depth', async () => {
+    const added = fresh();
+    added.down = true;
+    const { chain, service } = setup({ added });
+    await refusedWith(service.transfer(await approveRequest()), 'chain_unreachable');
+    assert.equal(chain.sent.length, 0);
   });
 });

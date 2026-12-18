@@ -25,6 +25,11 @@ import type {
   FundingStampOperationRequest,
   FundingStampOperationStatus,
   FundingTransferAnswer,
+  FundingAddedBatch,
+  FundingAddedBatchEditAnswer,
+  FundingAddedChequebook,
+  FundingAddedChequebookEditAnswer,
+  FundingRelayRequest,
   FundingTransferRequest,
   FundingTransferState,
   FundingTransferStatus,
@@ -68,7 +73,7 @@ import {
   type NewFundingTransfer,
   type SendLockOutcome,
 } from '../../../src/domain/funding/FundingTransferRepository.js';
-import { ManagerFundingError } from '../../../src/domain/funding/ManagerFundingClient.js';
+import { type FundingAddedChange, ManagerFundingError } from '../../../src/domain/funding/ManagerFundingClient.js';
 
 import { STAGE_ID } from './stageFakes.js';
 
@@ -425,7 +430,104 @@ export class FakeFundingManager implements FundingManager, FundingStampManager, 
     return this.accountAnswer(address);
   }
 
-  async relay(transfer: FundingTransferRequest): Promise<FundingTransferAnswer> {
+  /** The list of added items the manager keeps: each add and removal it was asked for, in order. */
+  readonly addedCalls: string[] = [];
+  /** When set, every add is refused with it. */
+  addedError: Error | null = null;
+
+  async addBatch(
+    batchId: string,
+    label: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedBatch> {
+    this.addedCalls.push(`add batch ${batchId} ${label}${commentNote(comment)} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return this.addedBatchOf(batchId, label, comment);
+  }
+
+  /** The batch the fake answers with: depth 20, ten days left. */
+  addedBatchOf(batchId: string, label: string, comment: string | null): FundingAddedBatch {
+    return {
+      batchId,
+      label,
+      comment,
+      owner: null,
+      depth: 20,
+      immutable: false,
+      ttlSeconds: 864_000,
+      state: 'active',
+      readError: null,
+      addedAt: '2026-12-09T10:00:00.000Z',
+    };
+  }
+
+  async removeBatch(batchId: string, requestedBy: string): Promise<void> {
+    this.addedCalls.push(`remove batch ${batchId} by ${requestedBy}`);
+    await Promise.resolve();
+  }
+
+  async addChequebook(
+    address: string,
+    label: string,
+    comment: string | null,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebook> {
+    this.addedCalls.push(`add chequebook ${address} ${label}${commentNote(comment)} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return { address, label, comment, totalPlur: '0', readError: null, addedAt: '2026-12-09T10:00:00.000Z' };
+  }
+
+  /** The label a change finds its item with, which it answers as `previousLabel`. */
+  previousLabel = 'Partner';
+
+  async editBatch(
+    batchId: string,
+    change: FundingAddedChange,
+    requestedBy: string,
+  ): Promise<FundingAddedBatchEditAnswer> {
+    this.addedCalls.push(`edit batch ${batchId}${changeNote(change)} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return {
+      ...this.addedBatchOf(batchId, change.label ?? this.previousLabel, change.comment ?? null),
+      previousLabel: this.previousLabel,
+    };
+  }
+
+  async editChequebook(
+    address: string,
+    change: FundingAddedChange,
+    requestedBy: string,
+  ): Promise<FundingAddedChequebookEditAnswer> {
+    this.addedCalls.push(`edit chequebook ${address}${changeNote(change)} by ${requestedBy}`);
+    await Promise.resolve();
+    if (this.addedError) throw this.addedError;
+    return {
+      previousLabel: this.previousLabel,
+      address,
+      label: change.label ?? this.previousLabel,
+      comment: change.comment ?? null,
+      totalPlur: '0',
+      readError: null,
+      addedAt: '2026-12-09T10:00:00.000Z',
+    };
+  }
+
+  async removeChequebook(address: string, requestedBy: string): Promise<void> {
+    this.addedCalls.push(`remove chequebook ${address} by ${requestedBy}`);
+    await Promise.resolve();
+  }
+
+  /** Every contract call of the brand wallet relayed to it, in order, as it came. */
+  readonly contractCalls: FundingRelayRequest[] = [];
+
+  async relay(request: FundingRelayRequest): Promise<FundingTransferAnswer> {
+    if (request.kind !== 'xdai' && request.kind !== 'xbzz') this.contractCalls.push({ ...request });
+    // The transfer fields every existing test reads; a contract call carries its own.
+    const transfer = request as FundingTransferRequest;
     const call = this.calls.relay;
     this.calls.relay += 1;
     this.onRelay?.(transfer);
@@ -946,4 +1048,17 @@ export class InMemoryFundingChequebookStore implements FundingChequebookStore {
     if (!row) throw new Error(`no such row: ${requestId}`);
     this.rows.set(requestId, { ...row, state, ...over });
   }
+}
+
+/** A comment as a fake call names it: none, or the comment in quotes. */
+function commentNote(comment: string | null): string {
+  return comment === null ? '' : ` "${comment}"`;
+}
+
+/** A change as the fake's calls name it: ` label "…"`, then ` comment "…"` or ` comment cleared`. */
+function changeNote(change: FundingAddedChange): string {
+  const label = change.label === undefined ? '' : ` label "${change.label}"`;
+  const comment =
+    change.comment === undefined ? '' : change.comment === null ? ' comment cleared' : ` comment "${change.comment}"`;
+  return `${label}${comment}`;
 }

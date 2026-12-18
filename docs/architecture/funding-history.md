@@ -23,7 +23,9 @@ A line is one action, and the tab opens with the newest first.
 | Tx             | A link to its transaction on Gnosis Chain, for an action that has one, its hash short    |
 
 A click on a stamp's batch id or a send's wallet copies it whole. A chequebook move's target is its
-node alone: the admin keeps no chequebook's address.
+node alone: the admin keeps no chequebook's address. A deposit by contract and an added chequebook
+are named by their label and their chequebook's address, and an added batch by its label and its
+batch id.
 
 Each column but Tx sorts by its header. Date reads the lines again in its order, the newest first
 or the oldest first. Another column sorts the lines read so far, and the tab says so while more are
@@ -48,7 +50,10 @@ transaction hash in the modal copy as well.
 
 One send from the brand wallet is a line for each of its transfers, and one stamp operation or
 chequebook operation is a line for each of its items, since each has a transaction and a result of
-its own.
+its own. The brand wallet's top-up of an added batch is two lines, "Approve by contract" and "Top-up
+by contract", and its deposit into an added or a gateway's chequebook one, "Chequebook deposit by
+contract" ([funding.md](funding.md#one-top-up-two-routes)). Their details name the contract or the
+chequebook called, the amount per chunk of a top-up, the state, the block and the operation.
 
 ## The filters, the order and the pages
 
@@ -59,19 +64,21 @@ while its filter is on, and Clear empties that filter alone. A change reads the 
   time zone.
 - **Action** picks the groups to show, any number of them:
 
-  | Group                 | Its lines                                                                       |
-  | --------------------- | ------------------------------------------------------------------------------- |
-  | Wallet                | Each transfer of a send from the brand wallet                                   |
-  | Buy stamps            | Each batch bought: a stage's, the catalogue's, an archive stamp                 |
-  | Top-up                | Each stamp's top-up, by a person or by auto top-up                              |
-  | Dilute                | Each stamp's dilution                                                           |
-  | Chequebook deposit    | Each node's chequebook deposit                                                  |
-  | Chequebook withdrawal | Each node's chequebook withdrawal                                               |
-  | Auto top-up settings  | The numbers saved, stamps marked and unmarked, a job paused or resumed, Run now |
-  | Notifications         | Each notice on each channel, and each test notice                               |
+  | Group                         | Its lines                                                                                                |
+  | ----------------------------- | -------------------------------------------------------------------------------------------------------- |
+  | Wallet                        | Each transfer of a send from the brand wallet                                                            |
+  | Buy stamps                    | Each batch bought: a stage's, the catalogue's, an archive stamp                                          |
+  | Top-up                        | Each stamp's top-up, by a person or by auto top-up, and an added batch's approval and top-up by contract |
+  | Dilute                        | Each stamp's dilution                                                                                    |
+  | Chequebook deposit            | Each node's chequebook deposit, and each deposit by contract                                             |
+  | Chequebook withdrawal         | Each node's chequebook withdrawal                                                                        |
+  | Added batches and chequebooks | Each batch or chequebook added to its tab, each one taken off, renamed, and each change of its comment   |
+  | Auto top-up settings          | The numbers saved, stamps marked and unmarked, a job paused or resumed, Run now                          |
+  | Notifications                 | Each notice on each channel, and each test notice                                                        |
 
 - **Target** is a text the line's target holds: the node's name or id, the stamp's batch id with
-  its `0x` or its label, a send's wallet, or a batch id or node a change of marks names.
+  its `0x` or its label, a send's wallet, a batch id or node a change of marks names, or an added
+  item's label, batch id or address.
 - **Executing user** is a text the username holds, or "Auto top-up" for the admin's own.
 - **Result** picks among Success, Pending, Failure and Unknown.
 - **Tx** is a text the transaction hash holds.
@@ -91,19 +98,24 @@ filters, so each page holds only matching lines.
 
 ## Where each line is read from
 
-| Line                           | Read from                                               | Its amount             |
-| ------------------------------ | ------------------------------------------------------- | ---------------------- |
-| Send                           | the send journal, `funding_transfers`                   | the transfer's, either |
-| Top-up                         | the stamp journal, `funding_stamp_operations`           | its cost, xBZZ         |
-| Dilute                         | the stamp journal                                       | none                   |
-| Chequebook deposit, withdrawal | the chequebook journal, `funding_chequebook_operations` | the move's, xBZZ       |
-| Buy stamp                      | `batch_purchases` and `archive_stamp_purchases`         | the batch's cost, xBZZ |
-| Auto top-up settings saved     | the audit log, `funding.auto_topup.settings`            | none                   |
-| Marked, mark taken off         | the audit log, `funding.auto_topup.mark` and `.unmark`  | none                   |
-| Job paused or resumed          | the audit log, `funding.auto_topup.job`                 | none                   |
-| Run jobs now                   | the audit log, `funding.auto_topup.run`                 | none                   |
-| Notice                         | the record of notices, `notification_sends`             | none                   |
-| Test notice                    | the audit log, `notification.channel.test`              | none                   |
+| Line                           | Read from                                                | Its amount              |
+| ------------------------------ | -------------------------------------------------------- | ----------------------- |
+| Send                           | the send journal, `funding_transfers`, `xdai` and `xbzz` | the transfer's, either  |
+| Approve, top-up by contract    | the send journal, `postage_approve` and `postage_topup`  | the top-up's cost, xBZZ |
+| Chequebook deposit by contract | the send journal, `chequebook_deposit`                   | the deposit, xBZZ       |
+| Top-up                         | the stamp journal, `funding_stamp_operations`            | its cost, xBZZ          |
+| Dilute                         | the stamp journal                                        | none                    |
+| Chequebook deposit, withdrawal | the chequebook journal, `funding_chequebook_operations`  | the move's, xBZZ        |
+| Buy stamp                      | `batch_purchases` and `archive_stamp_purchases`          | the batch's cost, xBZZ  |
+| Added to, taken off the list   | the audit log, `funding.added.add` and `.remove`         | none                    |
+| Renamed                        | the audit log, `funding.added.label`                     | none                    |
+| Comment changed                | the audit log, `funding.added.comment`                   | none                    |
+| Auto top-up settings saved     | the audit log, `funding.auto_topup.settings`             | none                    |
+| Marked, mark taken off         | the audit log, `funding.auto_topup.mark` and `.unmark`   | none                    |
+| Job paused or resumed          | the audit log, `funding.auto_topup.job`                  | none                    |
+| Run jobs now                   | the audit log, `funding.auto_topup.run`                  | none                    |
+| Notice                         | the record of notices, `notification_sends`              | none                    |
+| Test notice                    | the audit log, `notification.channel.test`               | none                    |
 
 - A settings save keeps all six numbers in its audit row. Its line shows them against the save
   before it, or against the defaults for the first save, and names the ones that differ.
@@ -115,12 +127,12 @@ filters, so each page holds only matching lines.
 
 ## Results
 
-| Result  | A send, a stamp operation or a chequebook move | A purchase                                       | Anything else                                                   |
-| ------- | ---------------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------- |
-| Pending | `queued`, `submitted`                          | buying, waiting to be usable, restarting, moving |                                                                 |
-| Done    | `confirmed`                                    | done, or an archive stamp that is usable         | a saved change, a notice or test a channel took                 |
-| Failed  | `failed`                                       | failed                                           | a notice or test no channel took, a run that did not go through |
-| Unknown | `unknown`                                      |                                                  |                                                                 |
+| Result  | A send, a stamp operation or a chequebook move | A purchase                                       | Anything else                                                           |
+| ------- | ---------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------- |
+| Pending | `queued`, `submitted`                          | buying, waiting to be usable, restarting, moving |                                                                         |
+| Done    | `confirmed`                                    | done, or an archive stamp that is usable         | a saved change, an addition or removal, a notice or test a channel took |
+| Failed  | `failed`                                       | failed                                           | a notice or test no channel took, a run that did not go through         |
+| Unknown | `unknown`                                      |                                                  |                                                                         |
 
 A failed line carries the reason the source kept: the manager's or the node's sentence for a
 transaction, the channel's for a notice. An unknown transaction is settled on its own tab
@@ -135,15 +147,17 @@ jobs.
 - An amount is kept in base units, PLUR for xBZZ and wei for xDAI, and written as the rest of the
   Funding page writes it: xBZZ with 16 decimals, xDAI with 18.
 - A send's amount is what the transfer moved. A top-up's and a purchase's is the cost the node paid
-  for it in xBZZ. The gas a transaction paid shows on the block explorer, behind its link.
+  for it in xBZZ. An approval's and a top-up's by contract is the top-up's cost, which the approval
+  allows and the top-up takes, and a deposit's by contract what it moved. The gas a transaction paid shows on the block explorer, behind its link.
 - Who is the username the action was recorded under, which stays when the user is renamed or
-  removed. An action of the wallet job or the stamp job reads "Auto top-up".
+  removed. An action of the wallet job or the stamp job reads "Auto top-up", the wallet job's top-ups
+  of added batches among them.
 
 ## The link to Gnosis Chain
 
 A line with a transaction links to it on the block explorer the Balance tab links to:
 `https://gnosis.blockscout.com/tx/` followed by the transaction's hash, `0x` and 64 hex digits.
-A send has its hash from the moment it is signed. A top-up, a dilution, a chequebook move and a
+A send and a contract call have their hash from the moment they are signed. A top-up, a dilution, a chequebook move and a
 purchase have theirs once the node made the transaction. A settings change and a notice have none.
 
 ## Notices
@@ -174,18 +188,18 @@ times the channel was tried, and the first and the last try.
 `GET /api/funding/history`, behind the session, answers one page: the lines, and `nextCursor` for
 the page after it, or null at the end.
 
-| Query    | It is                                                                                                                                  |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `group`  | Groups joined by commas: `wallet`, `buy`, `topup`, `dilute`, `chequebook_deposit`, `chequebook_withdraw`, `auto_topup`, `notification` |
-| `result` | Results joined by commas: `pending`, `done`, `failed`, `unknown`                                                                       |
-| `from`   | The earliest moment to show, ISO 8601                                                                                                  |
-| `to`     | The moment to stop before, ISO 8601                                                                                                    |
-| `target` | A text the line's target holds, in any case, up to 100 characters                                                                      |
-| `user`   | A text the executing user's name holds, in any case, up to 100 characters                                                              |
-| `tx`     | A text the transaction hash holds, in any case, up to 100 characters                                                                   |
-| `order`  | `newest`, the default, or `oldest`                                                                                                     |
-| `limit`  | The lines of a page, 50 by default and 200 at most                                                                                     |
-| `cursor` | The `nextCursor` of the page before, with the same filters and order                                                                   |
+| Query    | It is                                                                                                                                           |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `group`  | Groups joined by commas: `wallet`, `buy`, `topup`, `dilute`, `chequebook_deposit`, `chequebook_withdraw`, `added`, `auto_topup`, `notification` |
+| `result` | Results joined by commas: `pending`, `done`, `failed`, `unknown`                                                                                |
+| `from`   | The earliest moment to show, ISO 8601                                                                                                           |
+| `to`     | The moment to stop before, ISO 8601                                                                                                             |
+| `target` | A text the line's target holds, in any case, up to 100 characters                                                                               |
+| `user`   | A text the executing user's name holds, in any case, up to 100 characters                                                                       |
+| `tx`     | A text the transaction hash holds, in any case, up to 100 characters                                                                            |
+| `order`  | `newest`, the default, or `oldest`                                                                                                              |
+| `limit`  | The lines of a page, 50 by default and 200 at most                                                                                              |
+| `cursor` | The `nextCursor` of the page before, with the same filters and order                                                                            |
 
 Every signed-in user reads it, as the rest of the Funding page. A value outside the table answers
 400 with a sentence for each.

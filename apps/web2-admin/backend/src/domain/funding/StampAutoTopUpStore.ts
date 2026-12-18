@@ -209,10 +209,14 @@ export interface StampAutoTopUpStore {
    */
   lastSystemTopUps(batchIds: readonly string[]): Promise<AutoTopUpJournalledTopUp[]>;
   /**
-   * Each of these stamps' latest confirmed top-up, whoever asked for it, from the stamp journal: the alert job records
-   * a stamp's alert again once one was confirmed after it.
+   * Each of these stamps' latest confirmed top-up, whoever asked for it, from the stamp journal and, for an added
+   * batch, the brand wallet's `topUp` calls: the alert job records a stamp's alert again once one was confirmed after
+   * it.
    */
   lastConfirmedTopUps(batchIds: readonly string[]): Promise<AutoTopUpConfirmedTopUp[]>;
-  /** What the system sent from the brand wallet since `since`, from the send journal: the daily ceiling counts it. */
+  /**
+   * What the system sent from the brand wallet since `since`, from the send journal, the top-ups of added batches by
+   * contract among it: the daily ceiling counts it.
+   */
   systemSendsSince(since: Date): Promise<AutoTopUpJournalledSends>;
 }

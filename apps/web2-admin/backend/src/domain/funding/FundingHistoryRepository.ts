@@ -95,7 +95,8 @@ const TRANSFERS: HistoryPart = {
            tx_hash, state, error, block_number, requested_by, requested_by_kind,
            ${joinedSql('node_label', 'node_id', 'to_address')} AS search_target,
            ${userSql('requested_by_kind', 'requested_by')} AS search_user, tx_hash AS search_tx
-      FROM funding_transfers`,
+      FROM funding_transfers
+     WHERE kind IN ('xdai', 'xbzz')`,
   params: () => [],
   line: (row) => ({
     ...base(row),
@@ -112,6 +113,60 @@ const TRANSFERS: HistoryPart = {
       blockNumber: row.block_number === null ? null : Number(row.block_number),
     },
   }),
+};
+
+/** The brand wallet's contract calls, which funding_transfers keeps beside its sends, by the kind of line each is. */
+const CONTRACT_CALL_KINDS = {
+  postage_approve: 'contract_approve',
+  postage_topup: 'contract_topup',
+  chequebook_deposit: 'contract_deposit',
+} as const satisfies Record<string, FundingHistoryKind>;
+
+const CONTRACT_CALLS: HistoryPart = {
+  kinds: Object.values(CONTRACT_CALL_KINDS),
+  sql: `
+    SELECT CASE kind ${Object.entries(CONTRACT_CALL_KINDS)
+      .map(([call, kind]) => `WHEN '${call}' THEN '${kind}'`)
+      .join(' ')} END AS kind,
+           ${atSql('created_at')} AS at, ${idSql('transfer', 'request_id')} AS id,
+           ${itemResultSql('state')} AS result,
+           bulk_id::text AS bulk_id, node_id, node_label, to_address, amount::text AS amount, batch_id,
+           amount_per_chunk_plur::text AS amount_per_chunk_plur,
+           tx_hash, state, error, block_number, requested_by, requested_by_kind,
+           ${joinedSql('node_label', 'node_id', 'to_address', 'batch_id')} AS search_target,
+           ${userSql('requested_by_kind', 'requested_by')} AS search_user, tx_hash AS search_tx
+      FROM funding_transfers
+     WHERE kind IN (${Object.keys(CONTRACT_CALL_KINDS)
+       .map((call) => `'${call}'`)
+       .join(', ')})`,
+  params: () => [],
+  line: (row) => {
+    const batchId = textOrNull(row.batch_id);
+    const detail = {
+      bulkId: String(row.bulk_id),
+      toAddress: String(row.to_address),
+      amountPerChunkPlur: textOrNull(row.amount_per_chunk_plur),
+      state: row.state as FundingItemState,
+      blockNumber: row.block_number === null ? null : Number(row.block_number),
+    };
+    const common = {
+      ...base(row),
+      node: nodeOf(row),
+      stamp: batchId === null ? null : { batchId: prefixed(batchId), label: textOrNull(row.node_label) },
+      amount: { value: String(row.amount), unit: 'xBZZ' as const },
+      actor: requesterOf(row),
+      txHash: textOrNull(row.tx_hash),
+      detail,
+    };
+    switch (row.kind as FundingHistoryKind) {
+      case 'contract_approve':
+        return { ...common, kind: 'contract_approve' };
+      case 'contract_topup':
+        return { ...common, kind: 'contract_topup' };
+      default:
+        return { ...common, kind: 'contract_deposit' };
+    }
+  },
 };
 
 const STAMP_OPERATIONS: HistoryPart = {
@@ -241,6 +296,10 @@ const PURCHASES: HistoryPart = {
  * written, its result in SQL over `details`. Another action is one more entry here and its case in `auditLine`.
  */
 const AUDIT_ENTRIES: readonly { action: string; kind: FundingHistoryKind; resultSql?: string }[] = [
+  { action: 'funding.added.add', kind: 'added_add' },
+  { action: 'funding.added.remove', kind: 'added_remove' },
+  { action: 'funding.added.label', kind: 'added_label' },
+  { action: 'funding.added.comment', kind: 'added_comment' },
   { action: 'funding.auto_topup.settings', kind: 'auto_topup_settings' },
   { action: 'funding.auto_topup.mark', kind: 'auto_topup_mark' },
   { action: 'funding.auto_topup.unmark', kind: 'auto_topup_unmark' },
@@ -271,6 +330,10 @@ const MARKED_STAMPS_SQL = `(SELECT string_agg(${joinedSql(hexSql("stamp ->> 'bat
 const UNMARKED_STAMPS_SQL = `(SELECT string_agg(${hexSql('batch_id')}, chr(10))
        FROM jsonb_array_elements_text(${detailsArraySql('batchIds')}) AS batch_id)`;
 
+/** What an add, a removal or a comment names in its `details`: the label and the batch id or chequebook address. */
+const ADDED_TARGET_SQL = `CASE WHEN action LIKE 'funding.added.%'
+       THEN ${joinedSql("details ->> 'label'", "details ->> 'id'")} END`;
+
 const AUDIT: HistoryPart = {
   kinds: AUDIT_ENTRIES.map((entry) => entry.kind),
   sql: `
@@ -288,7 +351,7 @@ const AUDIT: HistoryPart = {
              .map((entry) => `WHEN '${entry.action}' THEN ${entry.resultSql}`)
              .join(' ')} ELSE 'done' END AS result,
            actor_kind, actor_name, details, before_settings,
-           ${joinedSql(MARKED_STAMPS_SQL, UNMARKED_STAMPS_SQL)} AS search_target,
+           ${joinedSql(MARKED_STAMPS_SQL, UNMARKED_STAMPS_SQL, ADDED_TARGET_SQL)} AS search_target,
            ${userSql('actor_kind', 'actor_name')} AS search_user, NULL::text AS search_tx
       FROM entries`,
   // The actions of the kinds asked for, every row of each, so a settings line's `before` is the save before it
@@ -367,6 +430,44 @@ function auditLine(row: Row): FundingHistoryLine {
     txHash: null,
   };
   switch (row.kind as FundingHistoryKind) {
+    case 'added_add':
+    case 'added_remove': {
+      const added = details.kind === 'chequebook' ? 'chequebook' : 'batch';
+      const id = prefixed(String(details.id));
+      const label = textOrNull(details.label);
+      const target = {
+        ...common,
+        node: { id: `added:${id}`, label: label ?? id },
+        stamp: added === 'batch' ? { batchId: id, label } : null,
+        detail: { added, id },
+      } as const;
+      return row.kind === 'added_add' ? { ...target, kind: 'added_add' } : { ...target, kind: 'added_remove' };
+    }
+    case 'added_label': {
+      const added = details.kind === 'chequebook' ? 'chequebook' : 'batch';
+      const id = prefixed(String(details.id));
+      const label = textOrNull(details.label) ?? id;
+      const previousLabel = textOrNull(details.previousLabel) ?? id;
+      return {
+        ...common,
+        kind: 'added_label',
+        node: { id: `added:${id}`, label },
+        stamp: added === 'batch' ? { batchId: id, label } : null,
+        detail: { added, id, previousLabel, label },
+      };
+    }
+    case 'added_comment': {
+      const added = details.kind === 'chequebook' ? 'chequebook' : 'batch';
+      const id = prefixed(String(details.id));
+      const label = textOrNull(details.label);
+      return {
+        ...common,
+        kind: 'added_comment',
+        node: { id: `added:${id}`, label: label ?? id },
+        stamp: added === 'batch' ? { batchId: id, label } : null,
+        detail: { added, id, comment: textOrNull(details.comment) },
+      };
+    }
     case 'auto_topup_settings': {
       const before = row.before_settings === null ? AUTO_TOPUP_DEFAULTS : settingsOf(row.before_settings);
       const after = settingsOf(details.settings);
@@ -512,7 +613,14 @@ function auditActorOf(row: Row): FundingHistoryActor {
 
 // ------------------------------------------------------------------ the store
 
-const PARTS: readonly HistoryPart[] = [TRANSFERS, STAMP_OPERATIONS, CHEQUEBOOK_OPERATIONS, PURCHASES, AUDIT];
+const PARTS: readonly HistoryPart[] = [
+  TRANSFERS,
+  CONTRACT_CALLS,
+  STAMP_OPERATIONS,
+  CHEQUEBOOK_OPERATIONS,
+  PURCHASES,
+  AUDIT,
+];
 
 /**
  * The history's lines from the admin's own journals, its purchases and its audit log, in Postgres: the

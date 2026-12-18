@@ -904,6 +904,7 @@ describe('The funding run wizard: a stamp run at Run', () => {
 
     const listed = within(await first.wizard.findByRole('table', { name: 'Top-ups to ask for' }));
     expect(listed.getByRole('row', { name: /catalogue-node .* 30 days 1\.30459631616 xBZZ/ })).toBeInTheDocument();
+    expect(listed.getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
     expect(first.wizard.getByText('In all: 1.30459631616 xBZZ.')).toBeInTheDocument();
     expect(first.wizard.getByText(TOP_UP_NOTE)).toBeInTheDocument();
     fireEvent.click(first.wizard.getByRole('button', { name: 'Top up' }));
@@ -917,6 +918,7 @@ describe('The funding run wizard: a stamp run at Run', () => {
     expect(
       progress.getByRole('row', { name: /catalogue-node .* Top up 30 days, 1\.30459631616 xBZZ Sent/ }),
     ).toBeInTheDocument();
+    expect(progress.getByRole('button', { name: 'copy batch id' })).toBeInTheDocument();
   });
 
   it('confirms a dilution, which costs only gas, with no password', async () => {
@@ -1139,5 +1141,68 @@ describe('The funding run wizard: an archive stamp at Run', () => {
     expect(await wizard.findByText(unavailable)).toBeInTheDocument();
     expect(wizard.queryByRole('button', { name: /^Buy for/ })).not.toBeInTheDocument();
     expect(context.ask).not.toHaveBeenCalled();
+  });
+});
+
+describe('The funding run wizard: what the brand wallet pays for by contract', () => {
+  /** A chequebook run at Run that deposits into the main stage gateway's chequebook. */
+  function gatewayRun() {
+    serve({ view: () => makeChequebookView() });
+    return atConfirm({
+      kind: 'chequebooks',
+      title: 'Apply to 1 chequebook',
+      choice: { kind: 'chequebooks', targetPlur: xbzz('2'), nodeIds: ['stage-1:bee-gateway'] },
+      holds: [{ kind: 'chequebook', key: 'stage-1:bee-gateway' }],
+    });
+  }
+
+  async function openPassword(ask: FundingRunsContextValue['ask']) {
+    const { wizard } = drawWizard(gatewayRun(), { ask });
+    fireEvent.click(await wizard.findByRole('button', { name: 'Apply' }));
+    return within(await screen.findByRole('dialog', { name: 'The brand wallet pays for this' }));
+  }
+
+  it('asks for the password of the user who presses Run, and sends it with the operation', async () => {
+    const ask = vi.fn<FundingRunsContextValue['ask']>(async () => undefined);
+    const dialog = await openPassword(ask);
+    expect(ask).not.toHaveBeenCalled();
+
+    fireEvent.change(dialog.getByLabelText('Your password'), { target: { value: 'secret' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Run' }));
+
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    expect(ask.mock.calls[0]![1]).toMatchObject({
+      kind: 'chequebooks',
+      password: 'secret',
+      request: { targetPlur: xbzz('2'), items: [expect.objectContaining({ nodeId: 'stage-1:bee-gateway' })] },
+    });
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'The brand wallet pays for this' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('says a wrong password and empties the field for another try', async () => {
+    const ask = vi
+      .fn<FundingRunsContextValue['ask']>()
+      .mockRejectedValueOnce(new ApiError('The password is not right.', 'invalid_credentials', 401));
+    const dialog = await openPassword(ask);
+
+    const field = dialog.getByLabelText('Your password');
+    fireEvent.change(field, { target: { value: 'wrong' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Run' }));
+
+    expect(await dialog.findByText('The password is not right.')).toBeInTheDocument();
+    expect(field).toHaveValue('');
+  });
+
+  it('asks for nothing when the dialog is closed', async () => {
+    const ask = vi.fn<FundingRunsContextValue['ask']>(async () => undefined);
+    const dialog = await openPassword(ask);
+    fireEvent.click(dialog.getByRole('button', { name: 'close the dialog' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'The brand wallet pays for this' })).not.toBeInTheDocument(),
+    );
+    expect(ask).not.toHaveBeenCalled();
   });
 });

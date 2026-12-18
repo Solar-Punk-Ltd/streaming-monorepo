@@ -180,7 +180,7 @@ export class AutoTopUpTick {
       // Asked again before each job, so a pause made while an earlier job ran holds this one.
       if (!runner || !(await this.unpaused()).includes(job)) continue;
       const at = new Date(this.now());
-      const stamps = markedStampsOf(funding.inventory, await this.store.marks());
+      const stamps = markedStampsOf(funding.inventory, await this.store.marks(), funding.brandWallet);
       let result: AutoTopUpJobResult;
       try {
         result = await runner.run({ now, settings, funding, stamps });

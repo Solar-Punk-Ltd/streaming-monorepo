@@ -37,7 +37,8 @@ export function jobsThatRun(): AutoTopUpJobRunner[] {
  * `0x` and 64 lower-case hex digits.
  *
  * `lastSystemTopUps` and `systemSendsSince` read the in-memory journals it is given, the rows the system asked for, as
- * the SQL reads the two tables, and `lastConfirmedTopUps` the stamp journal's confirmed top-ups, whoever asked. Without
+ * the SQL reads the two tables, and `lastConfirmedTopUps` the confirmed top-ups, whoever asked, in the stamp journal and
+ * as the brand wallet's `topUp` calls. Without
  * them all three answer nothing.
  */
 export class InMemoryStampAutoTopUpStore implements StampAutoTopUpStore {
@@ -221,6 +222,14 @@ export class InMemoryStampAutoTopUpStore implements StampAutoTopUpStore {
       const known = latest.get(row.batchId);
       if (known === undefined || row.updatedAt.getTime() > known.getTime()) latest.set(row.batchId, row.updatedAt);
     }
+    // An added batch's top-up by contract, as the brand wallet's `topUp` call.
+    for (const row of this.journals.transfers?.rows.values() ?? []) {
+      const batchId = row.batchId ?? null;
+      if (row.kind !== 'postage_topup' || row.state !== 'confirmed' || batchId === null) continue;
+      if (!batchIds.includes(batchId)) continue;
+      const known = latest.get(batchId);
+      if (known === undefined || row.updatedAt.getTime() > known.getTime()) latest.set(batchId, row.updatedAt);
+    }
     return batchIds.flatMap((batchId) => {
       const confirmedAt = latest.get(batchId);
       return confirmedAt ? [{ batchId, confirmedAt }] : [];
@@ -233,8 +242,9 @@ export class InMemoryStampAutoTopUpStore implements StampAutoTopUpStore {
     for (const row of this.journals.transfers?.rows.values() ?? []) {
       if (row.requestedByKind !== 'system' || row.state === 'failed') continue;
       if (row.createdAt.getTime() < since.getTime()) continue;
-      if (row.kind === 'xbzz') xbzz += BigInt(row.amount);
-      else gasNodeIds.add(row.nodeId);
+      // A top-up by contract counts once, by its topUp: its approval allows the same amount.
+      if (row.kind === 'xbzz' || row.kind === 'postage_topup') xbzz += BigInt(row.amount);
+      else if (row.kind === 'xdai') gasNodeIds.add(row.nodeId);
     }
     return { xbzzPlur: xbzz.toString(), gasNodeIds: [...gasNodeIds].sort() };
   }

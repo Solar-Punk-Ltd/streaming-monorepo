@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState, type Dispatch, type SetStateAction } fr
 import { Alert, Box, Button, InputAdornment, Paper, Stack, TextField, Typography } from '@mui/material';
 import { XBZZ_DECIMALS, type FundingChequebookItem, type FundingView } from '@streaming-monorepo/web2-admin-common';
 
+import { AddAddedButton, AddedEditDialog, RemoveAddedDialog, type AddedEdit, type AddedRemoval } from './AddedItems';
 import { acceptsAmountTyping, formatShort, formatUnits } from './amounts';
 import { fundingOnly } from './balance';
 import { followBulk, type FollowedBulk } from './BulkProgress';
@@ -200,6 +201,10 @@ export function ChequebooksTab({
   const runStart = useFundingRunStart();
 
   const groups = useMemo(() => (view ? chequebookGroups(view) : []), [view]);
+  // The added chequebook whose removal from the list is asked for.
+  const [removingAdded, setRemovingAdded] = useState<AddedRemoval | null>(null);
+  // The added chequebook being renamed or commented on.
+  const [editingAdded, setEditingAdded] = useState<AddedEdit | null>(null);
   const movable = useMemo(() => [...new Set(groups.flatMap((group) => movableChequebooks(group)))], [groups]);
   const check = useMemo(() => (view ? checkChequebooks(view, selection) : null), [view, selection]);
 
@@ -273,6 +278,24 @@ export function ChequebooksTab({
               check={check}
               onTick={tick}
               onTicks={setTicks}
+              {...(group.added
+                ? {
+                    footer: <AddAddedButton kind="chequebook" onAdded={load} />,
+                    onRemoveAdded: (node) =>
+                      setRemovingAdded({
+                        kind: 'chequebook',
+                        id: node.chequebook?.address ?? '',
+                        label: node.label,
+                      }),
+                    onEditAdded: (node) =>
+                      setEditingAdded({
+                        kind: 'chequebook',
+                        id: node.chequebook?.address ?? '',
+                        label: node.label,
+                        comment: group.comments?.get(node.nodeId) ?? null,
+                      }),
+                  }
+                : {})}
             />
           ))}
           {check ? (
@@ -285,6 +308,26 @@ export function ChequebooksTab({
             />
           ) : null}
         </>
+      ) : null}
+      {removingAdded ? (
+        <RemoveAddedDialog
+          removal={removingAdded}
+          onClose={() => setRemovingAdded(null)}
+          onRemoved={() => {
+            setRemovingAdded(null);
+            load();
+          }}
+        />
+      ) : null}
+      {editingAdded ? (
+        <AddedEditDialog
+          edit={editingAdded}
+          onClose={() => setEditingAdded(null)}
+          onSaved={() => {
+            setEditingAdded(null);
+            load();
+          }}
+        />
       ) : null}
     </Stack>
   );

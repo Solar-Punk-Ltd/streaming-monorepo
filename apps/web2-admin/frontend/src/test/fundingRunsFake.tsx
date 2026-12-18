@@ -101,36 +101,49 @@ export function startedWith(runs: FakeFundingRuns, index = 0): FundingRunStartRe
 }
 
 /**
- * The funding runs around `children`, as the provider offers them, with `changes` held here so a test can move a run
- * on: `moveOn` makes it grow, as a read of the runs that finds a run at another step does.
+ * The funding runs around `children`, as the provider offers them, with the list and `changes` held here so a test
+ * can move a run on: `moveOn` makes `changes` grow, as a read of the runs that finds a run at another step does, and
+ * `setRuns` puts a list in place of the one read last, as such a read does too.
  */
 function Runs({
   runs,
   children,
   onMoveOn,
+  onSetRuns,
 }: {
   runs: FundingRunsContextValue;
   children: ReactNode;
   onMoveOn: (moveOn: () => void) => void;
+  onSetRuns: (setRuns: (next: FundingRun[]) => void) => void;
 }) {
   const [changes, setChanges] = useState(runs.changes);
+  const [list, setList] = useState(runs.runs);
   onMoveOn(() => setChanges((count) => count + 1));
-  return <FundingRunsContext.Provider value={{ ...runs, changes }}>{children}</FundingRunsContext.Provider>;
+  onSetRuns((next) => {
+    setList(next);
+    setChanges((count) => count + 1);
+  });
+  return <FundingRunsContext.Provider value={{ ...runs, runs: list, changes }}>{children}</FundingRunsContext.Provider>;
 }
 
 /**
  * Draws `ui` as `renderWithProviders` does, under `runs` (`fakeFundingRuns`), and answers what it answers with
- * `moveOn`, which tells the parts under it that a run moved on.
+ * `moveOn`, which tells the parts under it that a run moved on, and `setRuns`, which reads them a list of runs in place
+ * of the one they had, such as one where a run finished.
  */
 export function renderWithRuns(ui: ReactNode, runs: FundingRunsContextValue, options?: { route?: string }) {
   let moveOn: () => void = () => undefined;
+  let setRuns: (next: FundingRun[]) => void = () => undefined;
   const result = renderWithProviders(
-    <Runs runs={runs} onMoveOn={(next) => (moveOn = next)}>
+    <Runs runs={runs} onMoveOn={(next) => (moveOn = next)} onSetRuns={(next) => (setRuns = next)}>
       {ui}
     </Runs>,
     options,
   );
-  return Object.assign(result, { moveOn: () => act(() => moveOn()) });
+  return Object.assign(result, {
+    moveOn: () => act(() => moveOn()),
+    setRuns: (next: FundingRun[]) => act(() => setRuns(next)),
+  });
 }
 
 /** The funding runs around `children` as they are, for a test that draws its own providers. */

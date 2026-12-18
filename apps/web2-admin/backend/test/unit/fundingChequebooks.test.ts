@@ -32,10 +32,12 @@ import {
   FundingRefusedError,
   RequestShapeError,
 } from '../../src/domain/errors/index.js';
+import type { FundingChequebookRow } from '../../src/domain/funding/FundingChequebookRepository.js';
 import {
   FundingChequebookService,
   toFundingChequebookItem,
 } from '../../src/domain/funding/FundingChequebookService.js';
+import type { ChequebookOperationRoute } from '../../src/domain/funding/fundingRoutes.js';
 import { FUNDING_SYSTEM, FundingService } from '../../src/domain/funding/FundingService.js';
 import { FundingStampService } from '../../src/domain/funding/FundingStampService.js';
 
@@ -80,10 +82,17 @@ const clock = { now: 0 };
 const THIRTY_MINUTES = 30 * 60 * 1000;
 
 /** Builds the services over the same fakes: the chequebook and stamp services, and the page's that answers with both. */
-function build(over: { manager?: FakeFundingManager | null; waitMs?: number } = {}): void {
+function build(
+  over: {
+    manager?: FakeFundingManager | null;
+    waitMs?: number;
+    routeOf?: (row: FundingChequebookRow) => ChequebookOperationRoute;
+  } = {},
+): void {
   const builtManager = over.manager === undefined ? manager : over.manager;
   chequebooks = new FundingChequebookService({
     manager: builtManager,
+    ...(over.routeOf ? { routeOf: over.routeOf } : {}),
     journal,
     audit,
     now: () => clock.now,
@@ -707,6 +716,39 @@ describe('refusing a request, nothing journalled', () => {
       [[NODE_RUNG, 'Main stage 720p rung', 'withdraw']],
     );
     assert.equal(manager.chequebookRuns.length, 1);
+  });
+});
+
+describe('the route an item goes through', () => {
+  it('asks for each item and reads it back through the route it is given, and not through the manager', async () => {
+    const seen: string[] = [];
+    const route: ChequebookOperationRoute = {
+      route: 'node',
+      relay: async (row) => {
+        seen.push(`relay ${row.nodeId}`);
+        return { requestId: row.requestId, direction: row.direction, state: 'failed', txHash: null };
+      },
+      status: async (row) => {
+        seen.push(`status ${row.nodeId}`);
+        return {
+          requestId: row.requestId,
+          direction: row.direction,
+          state: 'failed',
+          txHash: null,
+          error: 'The route refused it.',
+        };
+      },
+    };
+    build({ routeOf: () => route });
+
+    const answer = await requested(toTarget(STAGE_NODE));
+
+    assert.deepEqual(seen, [`relay ${NODE_A}`, `status ${NODE_A}`]);
+    assert.deepEqual(
+      answer.items.map((one) => [one.state, one.error]),
+      [['failed', 'The route refused it.']],
+    );
+    assert.deepEqual(manager.chequebookCalls, { operation: 0, status: 0 });
   });
 });
 

@@ -36,16 +36,25 @@ describe('the history kinds and groups', () => {
   });
 
   it('filter chequebook deposits and chequebook withdrawals as a group each', () => {
-    assert.deepEqual(fundingHistoryKindsOf(['chequebook_deposit']), ['chequebook_deposit']);
+    assert.deepEqual(fundingHistoryKindsOf(['chequebook_deposit']), ['chequebook_deposit', 'contract_deposit']);
     assert.deepEqual(fundingHistoryKindsOf(['chequebook_withdraw']), ['chequebook_withdraw']);
     assert.deepEqual(fundingHistoryKindsOf(['chequebook_deposit', 'chequebook_withdraw']), [
       'chequebook_deposit',
       'chequebook_withdraw',
+      'contract_deposit',
     ]);
     assert.equal(FUNDING_HISTORY_GROUP_NAMES.chequebook_deposit, FUNDING_HISTORY_KIND_NAMES.chequebook_deposit);
     assert.equal(FUNDING_HISTORY_GROUP_NAMES.chequebook_withdraw, FUNDING_HISTORY_KIND_NAMES.chequebook_withdraw);
     assert.equal(isFundingHistoryGroup('chequebook'), false);
-    assert.deepEqual(fundingHistoryKindsOf(['topup', 'dilute']), ['stamp_topup', 'stamp_dilute']);
+    assert.deepEqual(fundingHistoryKindsOf(['topup', 'dilute']), [
+      'stamp_topup',
+      'stamp_dilute',
+      'contract_approve',
+      'contract_topup',
+    ]);
+    assert.deepEqual(fundingHistoryKindsOf(['added']), ['added_add', 'added_remove', 'added_label', 'added_comment']);
+    assert.equal(FUNDING_HISTORY_KIND_NAMES.added_comment, 'Comment changed');
+    assert.equal(FUNDING_HISTORY_KIND_NAMES.added_label, 'Renamed');
     assert.deepEqual(fundingHistoryKindsOf(['notification']), ['notice', 'test_notice']);
   });
 

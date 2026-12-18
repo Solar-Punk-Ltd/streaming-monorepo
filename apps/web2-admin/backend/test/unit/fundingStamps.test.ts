@@ -26,7 +26,9 @@ import {
 } from '../../src/domain/errors/index.js';
 import { FundingChequebookService } from '../../src/domain/funding/FundingChequebookService.js';
 import { FUNDING_SYSTEM, FundingService } from '../../src/domain/funding/FundingService.js';
+import type { FundingStampRow } from '../../src/domain/funding/FundingStampRepository.js';
 import { FundingStampService, toFundingStampItem } from '../../src/domain/funding/FundingStampService.js';
+import type { StampOperationRoute } from '../../src/domain/funding/fundingRoutes.js';
 
 import { InMemoryAuditLog, TEST_OPERATOR } from './support/fakes.js';
 import {
@@ -67,10 +69,17 @@ const clock = { now: 0 };
 const THIRTY_MINUTES = 30 * 60 * 1000;
 
 /** Builds both services over the same fakes: the stamp service, and the Funding page's service that answers with it. */
-function build(over: { manager?: FakeFundingManager | null; waitMs?: number } = {}): void {
+function build(
+  over: {
+    manager?: FakeFundingManager | null;
+    waitMs?: number;
+    routeOf?: (row: FundingStampRow) => StampOperationRoute;
+  } = {},
+): void {
   const builtManager = over.manager === undefined ? manager : over.manager;
   stamps = new FundingStampService({
     manager: builtManager,
+    ...(over.routeOf ? { routeOf: over.routeOf } : {}),
     journal,
     audit,
     now: () => clock.now,
@@ -879,6 +888,39 @@ describe('refusing a request, nothing journalled', () => {
         ['Main stage catalogue node', BATCH_CATALOGUE, 'confirmed'],
       ],
     );
+  });
+});
+
+describe('the route an item goes through', () => {
+  it('asks for each item and reads it back through the route it is given, and not through the manager', async () => {
+    const seen: string[] = [];
+    const route: StampOperationRoute = {
+      route: 'node',
+      relay: async (row) => {
+        seen.push(`relay ${row.batchId}`);
+        return { requestId: row.requestId, kind: row.kind, state: 'failed', txHash: null };
+      },
+      status: async (row) => {
+        seen.push(`status ${row.batchId}`);
+        return {
+          requestId: row.requestId,
+          kind: row.kind,
+          state: 'failed',
+          txHash: null,
+          error: 'The route refused it.',
+        };
+      },
+    };
+    build({ routeOf: () => route });
+
+    const answer = await requested([topUp(NODE_A, BATCH_STAGE, 20, 30)]);
+
+    assert.deepEqual(seen, [`relay ${BATCH_STAGE}`, `status ${BATCH_STAGE}`]);
+    assert.deepEqual(
+      answer.items.map((item) => [item.state, item.error]),
+      [['failed', 'The route refused it.']],
+    );
+    assert.deepEqual(manager.stampCalls, { operation: 0, status: 0 });
   });
 });
 
