@@ -257,7 +257,9 @@ describe("a batch whose node's wallet was not read", () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Stamps' }));
     await screen.findByRole('heading', { name: 'Catalogue batch' });
     expect(rowOf('Batches of Second stage', 'pool-360p').queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(summary('To top up: 1 batch, 30 days more each, 1.305 xBZZ in all.')).toBeInTheDocument();
+    expect(
+      summary('To top up: 1 batch, 30 days more each, 1.436 xBZZ in all (with 0.131 xBZZ margin).'),
+    ).toBeInTheDocument();
     expect(screen.queryByText('The wallet of pool-360p could not be read.')).not.toBeInTheDocument();
     expect(startWizard()).toBeEnabled();
 
@@ -467,9 +469,11 @@ describe('topping up', () => {
     expect(catalogue.getByText('70 days')).toBeInTheDocument();
     expect(catalogue.getByText('1.305 xBZZ')).toHaveAttribute('title', '1.30459631616 xBZZ');
     expect(catalogue.getByText('3.695 xBZZ')).toHaveAttribute('title', '3.69540368384 xBZZ');
-    // The total to three decimals, as the rows have their amounts, and the exact amount on hover.
-    const total = within(summary('To top up: 1 batch, 30 days more each, 1.305 xBZZ in all.')).getByText('1.305 xBZZ');
-    expect(total).toHaveAttribute('title', '1.30459631616 xBZZ');
+    // The total with the wizard's 10% margin, and the margin, to three decimals as the rows have their amounts, and the
+    // exact amounts on hover: 1.30459631616 xBZZ plus 10% of it is 1.435055947776, which the wizard sends as 1.436.
+    const line = within(summary('To top up: 1 batch, 30 days more each, 1.436 xBZZ in all (with 0.131 xBZZ margin).'));
+    expect(line.getByText('1.436 xBZZ')).toHaveAttribute('title', '1.436 xBZZ');
+    expect(line.getByText('0.131 xBZZ')).toHaveAttribute('title', '0.13140368384 xBZZ');
     expect(startWizard()).toBeEnabled();
 
     tick('catalogue-node');
@@ -503,7 +507,10 @@ describe('topping up', () => {
     typeDays('400');
     expect(slider).toHaveAttribute('aria-valuenow', '365');
     expect(catalogue.getByText('440 days')).toBeInTheDocument();
-    expect(summary('To top up: 2 batches, 400 days more each, 34.789 xBZZ in all.')).toBeInTheDocument();
+    // 17.3946175488 xBZZ on each of two nodes: 19.135 each with the margin, rounded up.
+    expect(
+      summary('To top up: 2 batches, 400 days more each, 38.270 xBZZ in all (with 3.481 xBZZ margin).'),
+    ).toBeInTheDocument();
 
     // Only digits reach the field.
     typeDays('40.5');
@@ -811,7 +818,9 @@ describe('the selection, while the page stays open', () => {
     expect(rowOf('Batches of Second stage', 'pool-360p').queryByRole('checkbox')).not.toBeInTheDocument();
     expect(rowOf('Batches of Second stage', 'pool-360p').getByText(EXPIRED_TEXT)).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Top up the batch of catalogue-node' })).toBeChecked();
-    expect(summary('To top up: 1 batch, 30 days more each, 1.305 xBZZ in all.')).toBeInTheDocument();
+    expect(
+      summary('To top up: 1 batch, 30 days more each, 1.436 xBZZ in all (with 0.131 xBZZ margin).'),
+    ).toBeInTheDocument();
 
     const request = await startRun(runs);
     expect(request?.choice).toEqual(topUp({ nodeId: 'catalogue:bee', batchId: BATCH.catalogue }));
@@ -908,6 +917,27 @@ describe('Start Wizard, on the Stamps tab', () => {
       needs: [{ nodeId: 'stage-1:bee', fundPlur: xbzz('0.741'), noGas: false }],
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('says in its line what the run sends nodes that hold no xBZZ, the margin included', async () => {
+    const view = makeStampView();
+    if (view.catalogue) view.catalogue = { ...view.catalogue, xbzzPlur: '0' };
+    const [uploader, ...others] = view.stages[0]?.nodes ?? [];
+    if (view.stages[0] && uploader) view.stages[0].nodes = [{ ...uploader, xbzzPlur: '0' }, ...others];
+    serve(() => view);
+    const runs = await openStampsAlone();
+    tick('catalogue-node');
+    tick('stage-1-uploader');
+
+    // 1.30459631616 and 5.21838526464 xBZZ, each with 10% of it and rounded up as it is sent: 1.436 and 5.741, where
+    // their 6.5229815808 in all with 10% would be 7.17527973888.
+    expect(
+      summary('To top up: 2 batches, 30 days more each, 7.177 xBZZ in all (with 0.654 xBZZ margin).'),
+    ).toBeInTheDocument();
+    expect((await startRun(runs))?.needs).toEqual([
+      { nodeId: 'catalogue:bee', fundPlur: xbzz('1.436'), noGas: false },
+      { nodeId: 'stage-1:bee', fundPlur: xbzz('5.741'), noGas: false },
+    ]);
   });
 
   it('starts a run for a dilution whose node holds no xDAI, for the gas alone', async () => {

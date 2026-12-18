@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   checkSend,
+  costWithMargin,
   fundAll,
   FUND_PRICE_MARGIN_PERCENT,
   fundingOnly,
@@ -271,6 +272,17 @@ describe('the price margin of a stamp operation', () => {
 
   it('asks for nothing from a node that holds the cost, even under the cost plus the margin', () => {
     expect(fundWithMargin(xbzz('5'), null)).toBeNull();
+  });
+
+  it('brings a cost to itself plus 10%, rounded up to three decimals: what a node that holds no xBZZ is sent', () => {
+    // 5.21838526464 xBZZ plus 10% of it is 5.740223791104.
+    expect(costWithMargin(xbzz('5.21838526464'))).toBe(xbzz('5.741'));
+    expect(costWithMargin(xbzz('5.21838526464'))).toBe(fundWithMargin(xbzz('5.21838526464'), xbzz('5.21838526464')));
+    // More than a node that holds some of the cost is sent.
+    expect(BigInt(costWithMargin(xbzz('5.21838526464')))).toBeGreaterThan(
+      BigInt(fundWithMargin(xbzz('5.21838526464'), xbzz('0.21838526464')) ?? '0'),
+    );
+    expect(costWithMargin('0')).toBe('0');
   });
 });
 

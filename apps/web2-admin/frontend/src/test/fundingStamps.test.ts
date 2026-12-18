@@ -18,6 +18,7 @@ import {
   stampFundNeeds,
   tickableBatches,
   TOP_UP_ONLY_TEXT,
+  topUpWithMargin,
   WALLET_UNREAD_TEXT,
   whyNoTickBox,
   whyNotOperable,
@@ -35,6 +36,7 @@ import {
   POSTAGE,
   THIRTY_DAYS_DEPTH_20,
   unreadBatch,
+  xbzz,
 } from './fundingFixtures';
 
 /** The price of postage the view shows, which every top-up is quoted at and asked for with. */
@@ -553,5 +555,59 @@ describe('what the funding wizard sends for a stamp operation', () => {
     if (view.catalogue) view.catalogue = { ...view.catalogue, xdaiWei: '0' };
     const check = checkStamps(view, selection([BATCH.catalogue], { operation: 'dilute' }));
     expect([...stampFundNeeds(check.ledgerOf)]).toEqual([['catalogue:bee', { fundPlur: null, noGas: true }]]);
+  });
+});
+
+describe('what the ticked top-ups come to with the price margin', () => {
+  /** The stamp view with the catalogue node and the main stage's uploader holding no xBZZ. */
+  function emptyWallets(): FundingView {
+    const view = makeStampView();
+    if (view.catalogue) view.catalogue = { ...view.catalogue, xbzzPlur: '0' };
+    const [uploader, ...others] = view.stages[0]?.nodes ?? [];
+    if (view.stages[0] && uploader) view.stages[0].nodes = [{ ...uploader, xbzzPlur: '0' }, ...others];
+    return view;
+  }
+
+  /** What the funding wizard sends the nodes in all, in PLUR. */
+  function sentInAll(check: ReturnType<typeof checkStamps>): string {
+    return [...stampFundNeeds(check.ledgerOf).values()]
+      .reduce((sum, need) => sum + BigInt(need.fundPlur ?? '0'), 0n)
+      .toString();
+  }
+
+  it("adds 10% to a node's top-ups, rounded up to three decimals as the wizard sends it, and what that adds", () => {
+    const check = checkStamps(makeStampView(), selection([BATCH.catalogue]));
+    // 1.30459631616 xBZZ plus 10% of it is 1.435055947776, sent as 1.436.
+    expect(topUpWithMargin(check)).toEqual({ totalPlur: xbzz('1.436'), marginPlur: xbzz('0.13140368384') });
+  });
+
+  it('is what the wizard sends nodes that hold no xBZZ, rounded up node by node rather than on the total', () => {
+    const check = checkStamps(emptyWallets(), selection([BATCH.catalogue, BATCH.stage]));
+    // 1.436 and 5.741, where the 6.5229815808 of both with 10% would be 7.17527973888.
+    expect(topUpWithMargin(check)).toEqual({ totalPlur: xbzz('7.177'), marginPlur: xbzz('0.6540184192') });
+    expect(sentInAll(check)).toBe(xbzz('7.177'));
+  });
+
+  it('is more than the wizard sends a node that holds some of the cost', () => {
+    // The uploader holds 5 of its batch's 5.21838526464 xBZZ, so the wizard sends it 0.741.
+    const check = checkStamps(makeStampView(), selection([BATCH.stage]));
+    expect(topUpWithMargin(check)?.totalPlur).toBe(xbzz('5.741'));
+    expect(sentInAll(check)).toBe(xbzz('0.741'));
+  });
+
+  it("adds up a node's ticked top-ups before the margin, as the wizard funds each node once", () => {
+    // The catalogue node holds the archive stamp as well as the catalogue batch.
+    const view = { ...emptyWallets(), archiveStamps: [makeArchiveStamp()] };
+    const check = checkStamps(view, selection([BATCH.catalogue, ARCHIVE.talks]));
+    expect(check.lines).toHaveLength(2);
+    expect([...check.ledgerOf.keys()]).toEqual(['catalogue:bee']);
+    expect(topUpWithMargin(check)?.totalPlur).toBe(sentInAll(check));
+  });
+
+  it('is null for a dilution and while a top-up is not priced', () => {
+    const dilution = checkStamps(makeStampView(), selection([BATCH.catalogue], { operation: 'dilute' }));
+    expect(topUpWithMargin(dilution)).toBeNull();
+    expect(topUpWithMargin(checkStamps(makeStampView({ postage: null }), selection([BATCH.catalogue])))).toBeNull();
+    expect(topUpWithMargin(checkStamps(makeStampView(), selection([BATCH.catalogue], { days: '' })))).toBeNull();
   });
 });

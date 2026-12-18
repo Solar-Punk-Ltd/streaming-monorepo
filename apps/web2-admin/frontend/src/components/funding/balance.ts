@@ -124,6 +124,11 @@ export function fundNeeds(ledgers: ReadonlyMap<string, FundNeed>): ReadonlyMap<s
  */
 export const FUND_PRICE_MARGIN_PERCENT = 10;
 
+/** {@link FUND_PRICE_MARGIN_PERCENT} of a stamp operation's cost, rounded up to a whole PLUR. */
+function priceMarginOf(costPlur: string): bigint {
+  return (BigInt(costPlur) * BigInt(FUND_PRICE_MARGIN_PERCENT) + 99n) / 100n;
+}
+
 /**
  * The xBZZ the funding wizard sends a node short of it for a stamp operation: enough to bring the node to the
  * operation's cost plus {@link FUND_PRICE_MARGIN_PERCENT} of that cost, `cost × 1.10 − what it holds`, rounded up to
@@ -132,8 +137,16 @@ export const FUND_PRICE_MARGIN_PERCENT = 10;
  */
 export function fundWithMargin(costPlur: string, shortPlur: string | null): string | null {
   if (shortPlur === null) return null;
-  const margin = (BigInt(costPlur) * BigInt(FUND_PRICE_MARGIN_PERCENT) + 99n) / 100n;
-  return roundUpUnits(BigInt(shortPlur) + margin, FUNDING_KIND_DECIMALS.xbzz).toString();
+  return roundUpUnits(BigInt(shortPlur) + priceMarginOf(costPlur), FUNDING_KIND_DECIMALS.xbzz).toString();
+}
+
+/**
+ * A node's stamp operations that cost `costPlur`, with the price margin, in PLUR: the cost plus
+ * {@link FUND_PRICE_MARGIN_PERCENT} of it, rounded up to three decimals. It is what {@link fundWithMargin} has the
+ * funding wizard send the node when it holds no xBZZ, and never less than what it sends when it holds some.
+ */
+export function costWithMargin(costPlur: string): string {
+  return roundUpUnits(BigInt(costPlur) + priceMarginOf(costPlur), FUNDING_KIND_DECIMALS.xbzz).toString();
 }
 
 /**
